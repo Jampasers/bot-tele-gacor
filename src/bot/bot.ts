@@ -1,8 +1,10 @@
 import { Bot, InlineKeyboard, InputFile, type Context } from "grammy";
+import mongoose from "mongoose";
 import { loadConfig } from "../config/env.js";
 import { UserModel, ProductModel, OrderModel, PaymentModel, AuditLogModel } from "../database/models/index.js";
 import { GoBizGateway } from "../integrations/payment/gobiz.js";
 import { allocateUniqueAmount } from "../modules/payments/settlement.js";
+import { reserveInventory, restoreInventory } from "../modules/orders/inventory-reservation.js";
 import { adminOnly, writeAdminAudit } from "../modules/admin/auth.js";
 import { parseProductInput, parseStockInput } from "../modules/admin/input.js";
 import { createQueues, createRedisConnection } from "../workers/queues/index.js";
@@ -55,29 +57,98 @@ telegramBot.callbackQuery(/^product:([a-f\d]{24})$/, async (ctx) => {
 });
 telegramBot.callbackQuery(/^buy:([a-f\d]{24}):(\d{1,3})$/, async (ctx) => {
   await ctx.answerCallbackQuery();
-  const product = await ProductModel.findOne({ _id: ctx.match[1], isActive: true }).lean();
   const quantity = Number(ctx.match[2]);
-  if (!product || !Number.isSafeInteger(quantity) || quantity < 1 || product.stock.length < quantity) return ctx.reply("Stok atau jumlah tidak valid.");
+  if (!Number.isSafeInteger(quantity) || quantity < 1) return ctx.reply("Stok atau jumlah tidak valid.");
   if (!ctx.from) return ctx.reply("Pengguna tidak teridentifikasi.");
   const telegramId = String(ctx.from.id);
   const idempotencyKey = `checkout:${telegramId}:${ctx.callbackQuery.id}`;
   const existing = await OrderModel.findOne({ idempotencyKey }).lean();
   if (existing) return ctx.reply(`Pesanan ${existing.orderNumber} sudah dibuat.`);
+  const product = await ProductModel.findOne({ _id: ctx.match[1], isActive: true }).select("name price").lean();
+  if (!product) return ctx.reply("Stok atau jumlah tidak valid.");
   const baseAmount = product.price * quantity;
   const existingAmounts = await PaymentModel.distinct("amount", { status: "PENDING", expiresAt: { $gt: new Date() } });
   const amount = allocateUniqueAmount(baseAmount, new Set(existingAmounts));
   const orderNumber = `ORD-${crypto.randomUUID().replaceAll("-", "").slice(0, 8).toUpperCase()}`;
-  const order = await OrderModel.create({ orderNumber, userId: (await UserModel.findOne({ telegramId }).select("_id").lean())?._id, items: [{ productId: product._id, name: product.name, unitPrice: product.price, quantity }], subtotal: baseAmount, total: baseAmount, expiresAt: new Date(Date.now() + config.PAYMENT_EXPIRY_MINUTES * 60_000), idempotencyKey });
+  const expiresAt = new Date(Date.now() + config.PAYMENT_EXPIRY_MINUTES * 60_000);
+  const session = await mongoose.startSession();
+  let checkout: { orderId: string; productName: string } | undefined;
   try {
-    const invoice = await gateway.createInvoice({ amount, reference: orderNumber });
-    const payment = await PaymentModel.create({ orderId: order._id, provider: "gobiz", providerReference: orderNumber, merchantId: config.GOPAY_MERCHANT_ID, amount, baseAmount, uniqueCode: amount - baseAmount, expiresAt: invoice.expiresAt, qrisPayload: "", qrisImage: invoice.imageDataUri });
-    order.paymentId = payment._id;
-    await order.save();
-    await ctx.replyWithPhoto(new InputFile(Buffer.from(invoice.imageDataUri.split(",")[1] ?? "", "base64"), "qris.png"), { caption: `🛒 ORDER DETAILS\n\nOrder ID: #${orderNumber}\nProduct: ${product.name}\nQuantity: ${quantity}\nPrice: Rp${product.price.toLocaleString("id-ID")}\nTotal: Rp${baseAmount.toLocaleString("id-ID")}\n\nTransfer tepat Rp${amount.toLocaleString("id-ID")} via QRIS. Selisih kode unik menjadi saldo toko.\nBerlaku 15 menit.`, reply_markup: new InlineKeyboard().text("Cek Transaksi", "orders") });
+    await session.withTransaction(async () => {
+      checkout = undefined;
+      const claimedProduct = await ProductModel.findOneAndUpdate(
+        { _id: product._id, isActive: true, price: product.price, $expr: { $gte: [{ $size: "$stock" }, quantity] } },
+        [{ $set: { stock: { $slice: ["$stock", quantity, { $size: "$stock" }] } } }],
+        { new: false, session },
+      ).select("name price stock").lean();
+      if (!claimedProduct) return;
+      const reservedStock = reserveInventory(claimedProduct.stock, quantity);
+      if (!reservedStock) return;
+      const user = await UserModel.findOne({ telegramId }).select("_id").session(session).lean();
+      if (!user) throw new Error("Checkout user not found");
+      const order = new OrderModel({
+        orderNumber,
+        userId: user._id,
+        items: [{ productId: claimedProduct._id, name: claimedProduct.name, unitPrice: claimedProduct.price, quantity }],
+        reservedStock,
+        subtotal: baseAmount,
+        total: baseAmount,
+        expiresAt,
+        idempotencyKey,
+      });
+      await order.save({ session });
+      const payment = new PaymentModel({
+        orderId: order._id,
+        provider: "gobiz",
+        providerReference: orderNumber,
+        merchantId: config.GOPAY_MERCHANT_ID,
+        amount,
+        baseAmount,
+        uniqueCode: amount - baseAmount,
+        expiresAt,
+        qrisPayload: "",
+        qrisImage: "",
+      });
+      await payment.save({ session });
+      order.paymentId = payment._id;
+      await order.save({ session });
+      checkout = { orderId: String(order._id), productName: claimedProduct.name };
+    });
+  } finally {
+    await session.endSession();
+  }
+  if (!checkout) return ctx.reply("Stok atau jumlah tidak valid.");
+  const completedCheckout = checkout;
+  let invoice;
+  try {
+    invoice = await gateway.createInvoice({ amount, reference: orderNumber });
   } catch (error: unknown) {
-    await OrderModel.updateOne({ _id: order._id, status: "PENDING_PAYMENT" }, { $set: { status: "FAILED" } });
+    const failureSession = await mongoose.startSession();
+    try {
+      await failureSession.withTransaction(async () => {
+        const failedOrder = await OrderModel.findOneAndUpdate(
+          { _id: completedCheckout.orderId, status: "PENDING_PAYMENT" },
+          { $set: { status: "FAILED", reservedStock: [] } },
+          { new: false, session: failureSession },
+        ).select("+reservedStock items").lean();
+        if (!failedOrder) return;
+        await PaymentModel.updateOne({ orderId: completedCheckout.orderId, status: "PENDING" }, { $set: { status: "CANCELLED" } }, { session: failureSession });
+        const productId = failedOrder.items[0]?.productId;
+        if (productId && failedOrder.reservedStock.length > 0) {
+          await ProductModel.updateOne(
+            { _id: productId },
+            { $push: { stock: { $each: restoreInventory([], failedOrder.reservedStock) } } },
+            { session: failureSession },
+          );
+        }
+      });
+    } finally {
+      await failureSession.endSession();
+    }
     throw error;
   }
+  await PaymentModel.updateOne({ orderId: completedCheckout.orderId }, { $set: { expiresAt: invoice.expiresAt, qrisImage: invoice.imageDataUri } });
+  await ctx.replyWithPhoto(new InputFile(Buffer.from(invoice.imageDataUri.split(",")[1] ?? "", "base64"), "qris.png"), { caption: `🛒 ORDER DETAILS\n\nOrder ID: #${orderNumber}\nProduct: ${checkout.productName}\nQuantity: ${quantity}\nPrice: Rp${product.price.toLocaleString("id-ID")}\nTotal: Rp${baseAmount.toLocaleString("id-ID")}\n\nTransfer tepat Rp${amount.toLocaleString("id-ID")} via QRIS. Selisih kode unik menjadi saldo toko.\nBerlaku 15 menit.`, reply_markup: new InlineKeyboard().text("Cek Transaksi", "orders") });
 });
 telegramBot.callbackQuery("orders", async (ctx) => {
   await ctx.answerCallbackQuery();

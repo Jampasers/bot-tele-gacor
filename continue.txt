@@ -1,0 +1,46 @@
+# Continue on another laptop
+
+Repository: `https://github.com/Jampasers/bot-tele-gacor`
+Branch: `feat/stock-reservation`
+
+## Start
+
+```sh
+git clone https://github.com/Jampasers/bot-tele-gacor.git
+cd bot-tele-gacor
+git fetch origin
+git switch --track origin/feat/stock-reservation
+pnpm install
+```
+
+If the repo is already cloned, run:
+
+```sh
+git fetch origin
+git switch feat/stock-reservation
+git pull --ff-only
+```
+
+## Current pushed state
+
+- `main` bootstrap commit: `eec35ba`
+- Feature commit: `7ca0bff feat: reserve inventory during checkout`
+- Task 1 reserves stock codes and creates the pending order/payment in a Mongo transaction; failed GoBiz invoice creation restores codes guarded by the pending-order state.
+- `reservedStock` is excluded by default from ordinary Mongoose selects.
+- The pushed branch passed typecheck, lint, and 9 unit tests at the Task 1 commit.
+- No PR has been created. Do not merge directly into `main`.
+
+## Continue next
+
+1. Review Task 1’s transaction semantics. MongoDB integration/race testing could not run on the previous machine (no `MONGODB_URI`, `mongod`, or Docker). Add meaningful regression tests without claiming replica-set behavior was verified.
+2. Complete plan Task 2: fulfillment must use the codes reserved on that order, not pull additional product stock. On invoice expiry, atomically expire only pending order/payment and restore reserved codes once. A settled/paid order must never have its codes restored; fulfillment retries reuse its reservation.
+3. Add tests for once-only expiry release, settlement-versus-expiry state guard, and fulfillment using the reserved codes.
+4. Run `pnpm typecheck`, `pnpm lint`, `pnpm test`, and `pnpm build`.
+5. Review the full branch diff for secret exposure, transaction races, reserved-code leaks, and status transitions before pushing any new commits.
+
+## Important workspace note
+
+The previous laptop has an uncommitted experiment in `src/bot/bot.ts`, `src/modules/orders/inventory-reservation.ts`, and `tests/unit/inventory-reservation.test.ts`. It is **not pushed** and currently fails typecheck because checkout imports were changed without finishing the refactor. This continuation file and GitHub branch intentionally reflect only the last clean pushed commit (`7ca0bff`); do not assume that local experiment exists on this laptop.
+
+Plan: `docs/superpowers/plans/2026-11-30-checkout-stock-reservation.md`
+Design: `docs/superpowers/specs/2026-11-30-checkout-stock-reservation-design.md`
