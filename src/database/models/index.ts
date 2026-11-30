@@ -30,6 +30,7 @@ const orderSchema = new Schema({
   orderNumber: { type: String, required: true, unique: true, index: true },
   userId: { type: Schema.Types.ObjectId, ref: "User", required: true, index: true },
   items: { type: [orderItemSchema], required: true },
+  reservedStock: { type: [String], default: [], select: false },
   subtotal: { type: Number, required: true, min: 1 },
   total: { type: Number, required: true, min: 1 },
   status: { type: String, enum: orderStatuses, default: "PENDING_PAYMENT", index: true },
@@ -115,6 +116,7 @@ export interface OrderRecord {
   orderNumber: string;
   userId: Types.ObjectId;
   items: OrderItemRecord[];
+  reservedStock: string[];
   subtotal: number;
   total: number;
   status: import("../../modules/orders/order-state.js").OrderStatus;
