@@ -1,0 +1,66 @@
+import { createServer, type Server } from "node:http";
+import type { Worker } from "bullmq";
+import mongoose from "mongoose";
+import { loadConfig } from "./config/env.js";
+import { telegramBot, redis, queues, gateway } from "./bot/bot.js";
+import { logger } from "./shared/logger.js";
+import type { QueuePayload } from "./workers/queues/index.js";
+import { startPaymentVerificationWorker, startRecoveryWorker, schedulePaymentPolling } from "./workers/processors/payments.js";
+import { startFulfillmentWorker, startNotificationWorker } from "./workers/processors/orders.js";
+
+const config = loadConfig();
+const role = process.env.APP_ROLE ?? "all";
+const workers: Worker<QueuePayload>[] = [];
+let server: Server | undefined;
+
+async function start(): Promise<void> {
+  if (!["bot", "worker", "all"].includes(role)) throw new Error("APP_ROLE must be bot, worker, or all");
+  await mongoose.connect(config.MONGODB_URI);
+
+  if (role !== "worker") {
+    server = createServer((request, response) => {
+      if (request.url === "/health" || request.url === "/ready") {
+        const ready = mongoose.connection.readyState === 1 && redis.status === "ready";
+        response.writeHead(ready ? 200 : 503, { "content-type": "application/json" });
+        response.end(JSON.stringify({ status: ready ? "ok" : "unavailable" }));
+        return;
+      }
+      response.writeHead(404).end();
+    });
+    server.listen(config.PORT);
+  }
+
+  if (role !== "worker") void telegramBot.start().catch((error: unknown) => logger.error({ err: error }, "Telegram polling failed"));
+
+  if (role !== "bot") {
+    const enqueueFulfillment = async (orderId: string): Promise<void> => {
+      await queues["order-fulfillment"].add("fulfill-order", { orderId }, { jobId: `fulfill:${orderId}` });
+    };
+    await schedulePaymentPolling(queues["payment-verification"], config.PAYMENT_INTERVAL_MS);
+    await queues["order-recovery"].add("recover-orders", { task: "recover" }, { repeat: { every: 60_000 }, jobId: "recover-orders" });
+    workers.push(
+      startPaymentVerificationWorker(redis, gateway, enqueueFulfillment),
+      startRecoveryWorker(redis, enqueueFulfillment),
+      startFulfillmentWorker(redis, telegramBot),
+      startNotificationWorker(redis, telegramBot),
+    );
+  }
+}
+
+async function shutdown(signal: string): Promise<void> {
+  logger.info({ signal }, "Shutting down");
+  await telegramBot.stop();
+  await Promise.all(workers.map((worker) => worker.close()));
+  await Promise.all(Object.values(queues).map((queue) => queue.close()));
+  if (server) await new Promise<void>((resolve, reject) => server?.close((error) => error ? reject(error) : resolve()));
+  await redis.quit();
+  await mongoose.disconnect();
+}
+
+process.once("SIGINT", () => { void shutdown("SIGINT").finally(() => process.exit(0)); });
+process.once("SIGTERM", () => { void shutdown("SIGTERM").finally(() => process.exit(0)); });
+
+start().catch((error: unknown) => {
+  logger.fatal({ err: error }, "Application startup failed");
+  process.exitCode = 1;
+});
