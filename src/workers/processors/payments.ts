@@ -1,6 +1,7 @@
 import { Queue, Worker } from "bullmq";
 import { Redis } from "ioredis";
 import { PaymentModel, OrderModel, UserModel } from "../../database/models/index.js";
+import { expirePendingInvoice } from "../../modules/orders/invoice-expiration.js";
 import type { GoBizGateway } from "../../integrations/payment/gobiz.js";
 import { applySettlement } from "../../modules/payments/apply-settlement.js";
 import { logger } from "../../shared/logger.js";
@@ -16,8 +17,7 @@ export function startPaymentVerificationWorker(connection: Redis, gateway: GoBiz
     const payments = await PaymentModel.find({ status: "PENDING" }).sort({ createdAt: 1 }).limit(20);
     for (const payment of payments) {
       if (payment.expiresAt.getTime() <= Date.now()) {
-        await PaymentModel.updateOne({ _id: payment._id, status: "PENDING" }, { $set: { status: "EXPIRED" } });
-        await OrderModel.updateOne({ _id: payment.orderId, status: "PENDING_PAYMENT" }, { $set: { status: "EXPIRED" } });
+        await expirePendingInvoice(String(payment._id), String(payment.orderId));
         continue;
       }
       const settlement = await gateway.getPaymentStatus({ amount: payment.amount, createdAt: payment.createdAt, expiresAt: payment.expiresAt, merchantId: payment.merchantId });

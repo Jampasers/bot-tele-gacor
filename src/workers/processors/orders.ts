@@ -1,7 +1,7 @@
 import { Worker } from "bullmq";
 import { Redis } from "ioredis";
 import { Bot } from "grammy";
-import { OrderModel, PaymentModel, FulfillmentModel } from "../../database/models/index.js";
+import { OrderModel, FulfillmentModel } from "../../database/models/index.js";
 import { InternalStockProvider, fulfillPaidOrder } from "../../modules/fulfillments/provider.js";
 import { createWorker, type QueuePayload } from "../queues/index.js";
 
@@ -34,8 +34,10 @@ export async function retryFailedFulfillment(orderId: string): Promise<boolean> 
     let retried = false;
     await session.withTransaction(async () => {
       const updatedOrder = await OrderModel.updateOne({ _id: orderId, status: "FAILED" }, { $set: { status: "PAID" } }, { session });
+      if (updatedOrder.modifiedCount !== 1) return;
       const updatedFulfillment = await FulfillmentModel.updateOne({ orderId, status: "FAILED" }, { $set: { status: "PENDING", error: undefined } }, { session });
-      retried = updatedOrder.modifiedCount === 1 && updatedFulfillment.modifiedCount === 1;
+      if (updatedFulfillment.modifiedCount !== 1) throw new Error("Failed fulfillment changed during retry");
+      retried = true;
     });
     return retried;
   } finally {
@@ -43,9 +45,4 @@ export async function retryFailedFulfillment(orderId: string): Promise<boolean> 
   }
 }
 
-export async function expirePendingInvoices(): Promise<number> {
-  const expired = await PaymentModel.find({ status: "PENDING", expiresAt: { $lte: new Date() } }).select("_id orderId").lean();
-  await PaymentModel.updateMany({ _id: { $in: expired.map((payment) => payment._id) }, status: "PENDING" }, { $set: { status: "EXPIRED" } });
-  await OrderModel.updateMany({ _id: { $in: expired.map((payment) => payment.orderId) }, status: "PENDING_PAYMENT" }, { $set: { status: "EXPIRED" } });
-  return expired.length;
-}
+export { expirePendingInvoices } from "../../modules/orders/invoice-expiration.js";
