@@ -67,29 +67,24 @@ telegramBot.command("start", async (ctx) => {
   const fullName = [from.first_name, from.last_name].filter(Boolean).join(" ") || "—";
   const username = from.username ? `@${from.username}` : "—";
   const language = from.language_code ?? "—";
-  const accountType = from.is_bot ? "Bot" : "User";
   const premium = from.is_premium ? "Ya ⭐" : "Tidak";
-  const chatType = ctx.chat?.type ?? "private";
   const balance = `Rp${user.balance.toLocaleString("id-ID")}`;
-  const databaseId = String(user._id);
 
   const text =
-    `👤 <b>INFORMASI USER</b>\\n` +
+    `👋 <b>SELAMAT DATANG DI DANKA STUR</b>\\n` +
     `━━━━━━━━━━━━━━━━━━━━\\n\\n` +
-    `🪪 <b>Telegram ID</b>    <code>${telegramId}</code>\\n` +
-    `💬 <b>Chat ID</b>        <code>${ctx.chat?.id ?? "—"}</code>\\n` +
-    `📛 <b>Nama</b>           ${fullName}\\n` +
-    `🔗 <b>Username</b>       ${username}\\n` +
-    `🌐 <b>Bahasa</b>         ${language}\\n` +
-    `🤖 <b>Tipe akun</b>      ${accountType}\\n` +
-    `⭐ <b>Premium</b>        ${premium}\\n` +
-    `💬 <b>Tipe chat</b>      ${chatType}\\n` +
-    `🗄️ <b>Database ID</b>    <code>${databaseId}</code>\\n\\n` +
-    `📊 <b>DATA TOKO</b>\\n` +
+    `👤 <b>PROFIL</b>\\n\\n` +
+    `📛 Nama          ${fullName}\\n` +
+    `🔗 Username      ${username}\\n` +
+    `🪪 Telegram ID   <code>${telegramId}</code>\\n` +
+    `🌐 Bahasa        ${language}\\n` +
+    `⭐ Premium       ${premium}\\n\\n` +
     `━━━━━━━━━━━━━━━━━━━━\\n\\n` +
-    `💰 <b>Saldo</b>          ${balance}\\n` +
-    `🛒 <b>Total pesanan</b>  ${totalOrders}\\n` +
-    `\\n<i>Data di atas diambil dari akun Telegram yang mengirim /start.</i>`;
+    `🛒 <b>AKUN TOKO</b>\\n\\n` +
+    `💰 Saldo         ${balance}\\n` +
+    `📦 Pesanan       ${totalOrders}\\n\\n` +
+    `━━━━━━━━━━━━━━━━━━━━\\n\\n` +
+    `Silakan pilih menu di bawah untuk mulai. 🛍️`;
 
   await ctx.reply(text, {
     parse_mode: "HTML",
