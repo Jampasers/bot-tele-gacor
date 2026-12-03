@@ -2,9 +2,9 @@ import { Queue, Worker, type JobsOptions } from "bullmq";
 import { Redis } from "ioredis";
 import { loadConfig } from "../../config/env.js";
 
-export const queueNames = ["payment-verification", "order-fulfillment", "order-recovery", "notification"] as const;
+export const queueNames = ["payment-verification", "order-fulfillment", "order-recovery", "notification", "vps-install"] as const;
 export type QueueName = (typeof queueNames)[number];
-export type QueuePayload = { orderId: string } | { paymentId: string } | { telegramId: string; text: string } | { task: "poll" | "recover" };
+export type QueuePayload = { orderId: string } | { paymentId: string } | { telegramId: string; text: string } | { task: "poll" | "recover" } | { vpsInstallOrderId: string };
 
 export function createRedisConnection(url = loadConfig().REDIS_URL): Redis {
   return new Redis(url, { maxRetriesPerRequest: null, enableReadyCheck: true });
