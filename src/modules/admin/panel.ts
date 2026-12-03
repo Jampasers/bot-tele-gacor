@@ -510,19 +510,25 @@ async function handleAction(ctx: AdminContext, input: string): Promise<boolean> 
     }
     keyboard.text("⬅️ Products", "panel:products:1");
 
-    await ctx.reply(
-      products.length
-        ? "🔎 <b>HASIL PENCARIAN</b>\n\n<code>" +
-          products.map((product) =>
-            compact(product.name, 30).padEnd(30, " ") + "  Rp" +
-            product.price.toLocaleString("id-ID").padStart(10, " ") + "  " +
-            String(product.stock.length).padStart(3, " ") + "  " +
-            (product.isActive ? "ON" : "OFF"),
-          ).join("\n") +
-          "</pre>"
-        : "Produk tidak ditemukan.",
-      { parse_mode: "HTML", reply_markup: keyboard },
-    );
+    const searchText = products.length
+      ? "🔎 <b>HASIL PENCARIAN</b>\n\n<pre>" +
+        products
+          .map((product) => {
+            return (
+              compact(product.name, 30).padEnd(30, " ") + "  Rp" +
+              product.price.toLocaleString("id-ID").padStart(10, " ") + "  " +
+              String(product.stock.length).padStart(3, " ") + "  " +
+              (product.isActive ? "ON" : "OFF")
+            );
+          })
+          .join("\n") +
+        "</pre>"
+      : "Produk tidak ditemukan.";
+
+    await ctx.reply(searchText, {
+      parse_mode: "HTML",
+      reply_markup: keyboard,
+    });
     return true;
   }
 
