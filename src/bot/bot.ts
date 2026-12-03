@@ -44,8 +44,51 @@ function mainKeyboard(): InlineKeyboard {
 }
 
 telegramBot.command("start", async (ctx) => {
-  const name = ctx.from?.first_name;
-  await ctx.reply(`Selamat datang${name ? `, ${name}` : ""} di toko digital.`, { reply_markup: mainKeyboard() });
+  const from = ctx.from;
+  if (!from) return;
+
+  const telegramId = String(from.id);
+  const [user, totalOrders] = await Promise.all([
+    UserModel.findOne({ telegramId }).lean(),
+    UserModel.countDocuments({ telegramId }),
+  ]);
+
+  if (!user) {
+    await ctx.reply("❌ Data user belum berhasil dibuat. Silakan coba /start lagi.");
+    return;
+  }
+
+  const fullName = [from.first_name, from.last_name].filter(Boolean).join(" ") || "—";
+  const username = from.username ? `@${from.username}` : "—";
+  const language = from.language_code ?? "—";
+  const accountType = from.is_bot ? "Bot" : "User";
+  const premium = from.is_premium ? "Ya ⭐" : "Tidak";
+  const chatType = ctx.chat?.type ?? "private";
+  const balance = `Rp${user.balance.toLocaleString("id-ID")}`;
+  const databaseId = String(user._id);
+
+  const text =
+    `👤 <b>INFORMASI USER</b>\\n` +
+    `━━━━━━━━━━━━━━━━━━━━\\n\\n` +
+    `🪪 <b>Telegram ID</b>    <code>${telegramId}</code>\\n` +
+    `💬 <b>Chat ID</b>        <code>${ctx.chat?.id ?? "—"}</code>\\n` +
+    `📛 <b>Nama</b>           ${fullName}\\n` +
+    `🔗 <b>Username</b>       ${username}\\n` +
+    `🌐 <b>Bahasa</b>         ${language}\\n` +
+    `🤖 <b>Tipe akun</b>      ${accountType}\\n` +
+    `⭐ <b>Premium</b>        ${premium}\\n` +
+    `💬 <b>Tipe chat</b>      ${chatType}\\n` +
+    `🗄️ <b>Database ID</b>    <code>${databaseId}</code>\\n\\n` +
+    `📊 <b>DATA TOKO</b>\\n` +
+    `━━━━━━━━━━━━━━━━━━━━\\n\\n` +
+    `💰 <b>Saldo</b>          ${balance}\\n` +
+    `🛒 <b>Total pesanan</b>  ${totalOrders}\\n` +
+    `\\n<i>Data di atas diambil dari akun Telegram yang mengirim /start.</i>`;
+
+  await ctx.reply(text, {
+    parse_mode: "HTML",
+    reply_markup: mainKeyboard(),
+  });
 });
 telegramBot.callbackQuery("shop", async (ctx) => { await ctx.answerCallbackQuery(); await showCatalog(ctx); });
 telegramBot.callbackQuery(/^product:([a-f\d]{24})$/, async (ctx) => {
