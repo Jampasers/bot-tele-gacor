@@ -17,8 +17,12 @@ let server: Server | undefined;
 
 async function start(): Promise<void> {
   if (!["bot", "worker", "all"].includes(role)) throw new Error("APP_ROLE must be bot, worker, or all");
+  logger.info({ role }, "Starting application");
+  logger.info("Connecting to MongoDB");
   await mongoose.connect(config.MONGODB_URI, { dbName: config.MONGODB_DATABASE_NAME });
+  logger.info("MongoDB connected");
   await seedVpsImages();
+  logger.info("VPS image catalog ready");
 
   if (role !== "worker") {
     server = createServer((request, response) => {
@@ -30,10 +34,17 @@ async function start(): Promise<void> {
       }
       response.writeHead(404).end();
     });
-    server.listen(config.PORT);
+    server.listen(config.PORT, () => {
+      logger.info({ port: config.PORT }, "Health server listening");
+    });
   }
 
-  if (role !== "worker") void telegramBot.start().catch((error: unknown) => logger.error({ err: error }, "Telegram polling failed"));
+  if (role !== "worker") {
+    logger.info("Starting Telegram bot polling");
+    void telegramBot.start({
+      onStart: (botInfo) => logger.info({ username: botInfo.username, id: botInfo.id }, "Telegram bot started"),
+    }).catch((error: unknown) => logger.error({ err: error }, "Telegram polling failed"));
+  }
 
   if (role !== "bot") {
     const enqueueFulfillment = async (orderId: string): Promise<void> => {
@@ -41,6 +52,7 @@ async function start(): Promise<void> {
     };
     await schedulePaymentPolling(queues["payment-verification"], config.PAYMENT_INTERVAL_MS);
     await queues["order-recovery"].add("recover-orders", { task: "recover" }, { repeat: { every: 60_000 }, jobId: "recover-orders" });
+    logger.info("Starting background workers");
     workers.push(
       startPaymentVerificationWorker(redis, gateway, enqueueFulfillment),
       startRecoveryWorker(redis, enqueueFulfillment),
@@ -48,6 +60,10 @@ async function start(): Promise<void> {
       startNotificationWorker(redis, telegramBot),
       startVpsWorker(redis, telegramBot),
     );
+    logger.info({ workers: workers.length }, "Background workers started");
+  }
+
+  logger.info({ role }, "Application ready");
   }
 }
 
