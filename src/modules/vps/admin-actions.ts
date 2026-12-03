@@ -1,6 +1,7 @@
 import { InlineKeyboard, type Bot } from "grammy";
 import { VpsImageModel, VpsInstallOrderModel } from "../../database/models/index.js";
 import { adminOnly, writeAdminAudit } from "../admin/auth.js";
+import { encryptSecret } from "./crypto.js";
 import type { AdminContext } from "../admin/panel.js";
 
 type VpsAdminAction =
@@ -8,7 +9,8 @@ type VpsAdminAction =
   | { type: "vps_edit"; imageId: string }
   | { type: "vps_url"; imageId: string; firmware: "bios" | "uefi" }
   | { type: "vps_price"; imageId: string }
-  | { type: "vps_req"; imageId: string };
+  | { type: "vps_req"; imageId: string }
+  | { type: "vps_postinstall"; imageId: string };
 
 export async function handleVpsAdminAction(ctx: AdminContext, input: string): Promise<boolean> {
   const action = ctx.session.adminAction as VpsAdminAction | undefined;
@@ -88,6 +90,20 @@ export async function handleVpsAdminAction(ctx: AdminContext, input: string): Pr
     return true;
   }
 
+  if (action.type === "vps_postinstall") {
+    const p = input.split("|").map((v) => v.trim());
+    const [rdpUsername, rdpPassword, wallpaperUrl] = p;
+    if (!rdpUsername || !rdpPassword || !/^https?:\\/\\//i.test(wallpaperUrl ?? "")) {
+      await ctx.reply("Format: <code>rdpUsername | rdpPassword | wallpaperURL</code>", { parse_mode: "HTML" });
+      return true;
+    }
+    await VpsImageModel.updateOne({ _id: action.imageId }, { $set: { rdpUsername, rdpPasswordEncrypted: encryptSecret(rdpPassword), wallpaperUrl } });
+    ctx.session.adminAction = undefined;
+    await writeAdminAudit({ actorId: String(ctx.from?.id ?? "unknown"), action: "VPS_IMAGE_POSTINSTALL_UPDATE", resource: "vps-image", resourceId: action.imageId, metadata: { rdpUsername, wallpaperConfigured: true } });
+    await ctx.reply("✅ RDP credential + wallpaper config diperbarui.", { reply_markup: new InlineKeyboard().text("🖥️ VPS Images", "vpsadmin:list") });
+    return true;
+  }
+
   if (action.type === "vps_req") {
     const p = input.split("|").map((v) => Number(v.trim()));
     if (p.length !== 3 || !p.every((v) => Number.isSafeInteger(v) && v > 0)) {
@@ -138,6 +154,7 @@ export function registerVpsAdminPanel(bot: Bot<AdminContext>): void {
       .text("✏️ Edit", "vpsadmin:edit:" + image._id).text("💰 Price", "vpsadmin:price:" + image._id).row()
       .text("🔗 BIOS URL", "vpsadmin:url:bios:" + image._id).text("🔗 UEFI URL", "vpsadmin:url:uefi:" + image._id).row()
       .text("⚙️ Requirements", "vpsadmin:req:" + image._id).row()
+      .text("🖥️ RDP + Wallpaper", "vpsadmin:postinstall:" + image._id).row()
       .text(image.isActive ? "🔴 Disable" : "🟢 Enable", "vpsadmin:toggle:" + image._id).row()
       .text("⬅️ Images", "vpsadmin:list");
     await ctx.reply(text, { parse_mode: "HTML", reply_markup: kb });
@@ -169,6 +186,12 @@ export function registerVpsAdminPanel(bot: Bot<AdminContext>): void {
     await ctx.answerCallbackQuery();
     ctx.session.adminAction = { type: "vps_price", imageId: ctx.match[1] };
     await ctx.reply("💰 Kirim harga baru dalam Rupiah.");
+  });
+
+  bot.callbackQuery(/^vpsadmin:postinstall:([a-f\\d]{24})$/i, adminOnly, async (ctx) => {
+    await ctx.answerCallbackQuery();
+    ctx.session.adminAction = { type: "vps_postinstall", imageId: ctx.match[1] };
+    await ctx.reply("🖥️ <b>RDP + WALLPAPER</b>\n\n<code>rdpUsername | rdpPassword | wallpaperURL</code>\n\nPassword tidak akan masuk audit log.", { parse_mode: "HTML" });
   });
 
   bot.callbackQuery(/^vpsadmin:req:([a-f\\d]{24})$/i, adminOnly, async (ctx) => {
