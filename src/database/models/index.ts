@@ -205,6 +205,7 @@ export interface VpsImageRecord {
   architecture: "x64" | "arm64" | "any";
   wallpaperUrl: string;
   rdpUsername: string;
+  rdpPasswordEncrypted?: string;
   checksum: string;
   checksumType: "" | "sha256" | "sha512";
   isActive: boolean;
