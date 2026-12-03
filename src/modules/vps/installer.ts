@@ -60,14 +60,14 @@ export async function preflightVps(target: SshTarget): Promise<VpsPreflight> {
 
 export function imageForFirmware(image: { biosUrl: string; uefiUrl: string }, firmware: "bios" | "uefi"): string {
   const url = firmware === "uefi" ? image.uefiUrl : image.biosUrl;
-  if (!/^https?:\\/\\//i.test(url)) throw new Error("Image URL for detected firmware is not configured");
+  if (!/^https?:\/\//i.test(url)) throw new Error("Image URL for detected firmware is not configured");
   return url;
 }
 
 export function checkImageCompatibility(image: { minStorageGB: number; minRamGB: number; minCpuCores: number; architecture: string; biosUrl?: string; uefiUrl?: string }, preflight: VpsPreflight): string[] {
   const failures: string[] = [];
   const selectedUrl = preflight.firmware === "uefi" ? image.uefiUrl : image.biosUrl;
-  if (!selectedUrl || !/^https?:\\/\\//i.test(selectedUrl)) failures.push("Image URL untuk firmware terdeteksi belum dikonfigurasi.");
+  if (!selectedUrl || !/^https?:\/\//i.test(selectedUrl)) failures.push("Image URL untuk firmware terdeteksi belum dikonfigurasi.");
   if (!preflight.directDisk) failures.push("Root disk is not a direct block disk; automatic raw-image install is blocked.");
   if (!preflight.toolsReady) failures.push("VPS requires curl, zstd and dd.");
   if (preflight.diskBytes < image.minStorageGB * 1024 ** 3) failures.push("Storage is below image requirement.");
@@ -175,7 +175,7 @@ function runProcess(command: string, args: string[], stdin?: string): Promise<vo
 async function rdpAuth(host: string, username: string, password: string): Promise<void> {
   const args = ["/v:" + host + ":3389", "/u:" + username, "/auth-only", "/cert:ignore", "/from-stdin:force"];
   try {
-    await runProcess("xfreerdp", args, password + "\\n");
+    await runProcess("xfreerdp", args, password + "\n");
   } catch (error: unknown) {
     if (error instanceof Error && /ENOENT|not found/i.test(error.message)) {
       throw new Error("RDP authentication probe requires xfreerdp on the worker host");
@@ -188,7 +188,7 @@ async function applyWallpaper(host: string, username: string, password: string, 
   const safeUrl = wallpaperUrl.replaceAll("'", "''");
   const command = `powershell.exe -NoProfile -NonInteractive -Command "$u='${safeUrl}';$p='C:\\Windows\\Web\\Wallpaper\\Danka\\wallpaper.jpg';New-Item -ItemType Directory -Force -Path (Split-Path $p) | Out-Null;Invoke-WebRequest -UseBasicParsing -Uri $u -OutFile $p;Set-ItemProperty -Path 'HKCU:\\Control Panel\\Desktop' -Name Wallpaper -Value $p;RUNDLL32.EXE user32.dll,UpdatePerUserSystemParameters 1,True"`;
   try {
-    await runProcess("xfreerdp", ["/v:" + host + ":3389", "/u:" + username, "/cert:ignore", "/from-stdin:force", "/app:program:cmd.exe,cmd:" + command], password + "\\n");
+    await runProcess("xfreerdp", ["/v:" + host + ":3389", "/u:" + username, "/cert:ignore", "/from-stdin:force", "/app:program:cmd.exe,cmd:" + command], password + "\n");
   } catch {
     throw new Error("Wallpaper configuration failed through RDP");
   }
