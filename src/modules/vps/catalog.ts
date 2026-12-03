@@ -9,13 +9,14 @@ const defaults = [
   ["windows-client", "Windows 10 Gaming", "https://windows.dankastur.com/w10gs-bios.vhd.zst", "https://windows.dankastur.com/w10gs-uefi.vhdx.zst", 25000, 64, 4, 2],
   ["windows-client", "Windows 11", "https://windows.dankastur.com/w11-bios.vhd.zst", "https://windows.dankastur.com/w11-uefi.vhdx.zst", 25000, 64, 4, 2],
   ["windows-client", "Windows 11 Gaming", "https://windows.dankastur.com/w11gs-bios.vhd.zst", "https://windows.dankastur.com/w11gs-uefi.vhdx.zst", 30000, 64, 4, 2],
+  ["ghost-spectre", "Ghost Spectre Windows", "", "", 25000, 40, 4, 2],
 ] as const;
 
 export async function seedVpsImages(): Promise<void> {
   for (const [category, name, biosUrl, uefiUrl, price, minStorageGB, minRamGB, minCpuCores] of defaults) {
     await VpsImageModel.updateOne(
       { name },
-      { $setOnInsert: { category, name, biosUrl, uefiUrl, price, minStorageGB, minRamGB, minCpuCores, architecture: "x64", isActive: true } },
+      { $setOnInsert: { category, name, biosUrl, uefiUrl, price, minStorageGB, minRamGB, minCpuCores, architecture: "x64", isActive: category !== "ghost-spectre" } },
       { upsert: true },
     );
   }
