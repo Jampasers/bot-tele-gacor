@@ -1,4 +1,6 @@
 import { createHash } from "node:crypto";
+import { spawn } from "node:child_process";
+import net from "node:net";
 import { VpsImageModel, VpsInstallOrderModel } from "../../database/models/index.js";
 import { decryptSecret } from "./crypto.js";
 import { execSsh, type SshTarget } from "./ssh.js";
@@ -78,7 +80,7 @@ export function checkImageCompatibility(image: { minStorageGB: number; minRamGB:
 export async function installVps(orderId: string, report: (progress: number, step: string, log: string) => Promise<void>): Promise<void> {
   const order = await VpsInstallOrderModel.findById(orderId).select("+sshPasswordEncrypted").lean();
   if (!order) throw new Error("VPS install order not found");
-  const image = await VpsImageModel.findById(order.imageId).lean();
+  const image = await VpsImageModel.findById(order.imageId).select("+rdpPasswordEncrypted").lean();
   if (!image) throw new Error("VPS image no longer exists");
   if (!order.sshPasswordEncrypted) throw new Error("SSH password is missing");
   const target: SshTarget = {
@@ -116,4 +118,77 @@ export async function installVps(orderId: string, report: (progress: number, ste
   await report(84, "reboot", "Rebooting VPS into Windows");
   await execSsh(target, "nohup sh -c 'sleep 2; reboot' >/dev/null 2>&1 &", 10_000).catch(() => undefined);
   await report(88, "waiting_boot", "Waiting for Windows to boot");
+  await waitForTcpPort(order.sshHost, 3389, 10 * 60_000);
+  await report(94, "rdp_port", "RDP port 3389 is reachable");
+  if (image.rdpUsername && image.rdpPasswordEncrypted) {
+    await report(96, "rdp_auth", "Checking RDP authentication");
+    await rdpAuth(order.sshHost, image.rdpUsername, decryptSecret(image.rdpPasswordEncrypted));
+    await report(98, "rdp_auth", "RDP authentication succeeded");
+    if (image.wallpaperUrl) {
+      await report(99, "wallpaper", "Applying configured wallpaper");
+      await applyWallpaper(order.sshHost, image.rdpUsername, decryptSecret(image.rdpPasswordEncrypted), image.wallpaperUrl);
+      await report(100, "ready", "RDP and wallpaper checks completed");
+    } else {
+      await report(100, "ready", "RDP check completed; no wallpaper configured");
+    }
+  } else {
+    await report(100, "ready", "RDP port reachable; RDP credentials are not configured for authentication probe");
+  }
+
+}
+
+
+async function waitForTcpPort(host: string, port: number, timeoutMs: number): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const remaining = Math.max(1000, deadline - Date.now());
+    const ok = await new Promise<boolean>((resolve) => {
+      const socket = net.createConnection({ host, port, timeout: Math.min(5000, remaining) });
+      const done = (value: boolean) => { socket.destroy(); resolve(value); };
+      socket.once("connect", () => done(true));
+      socket.once("error", () => done(false));
+      socket.once("timeout", () => done(false));
+    });
+    if (ok) return;
+    await new Promise((resolve) => setTimeout(resolve, 5000));
+  }
+  throw new Error("RDP port 3389 did not become reachable before timeout");
+}
+
+function runProcess(command: string, args: string[], stdin?: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, { stdio: ["pipe", "ignore", "pipe"] });
+    let stderr = "";
+    child.stderr.on("data", (chunk: Buffer) => { stderr += chunk.toString("utf8"); });
+    child.once("error", reject);
+    child.once("close", (code) => code === 0 ? resolve() : reject(new Error(stderr.trim() || `${command} exited with code ${code ?? "unknown"}`)));
+    if (stdin !== undefined) {
+      child.stdin.write(stdin);
+      child.stdin.end();
+    } else {
+      child.stdin.end();
+    }
+  });
+}
+
+async function rdpAuth(host: string, username: string, password: string): Promise<void> {
+  const args = ["/v:" + host + ":3389", "/u:" + username, "/auth-only", "/cert:ignore", "/from-stdin:force"];
+  try {
+    await runProcess("xfreerdp", args, password + "\\n");
+  } catch (error: unknown) {
+    if (error instanceof Error && /ENOENT|not found/i.test(error.message)) {
+      throw new Error("RDP authentication probe requires xfreerdp on the worker host");
+    }
+    throw new Error("RDP authentication failed");
+  }
+}
+
+async function applyWallpaper(host: string, username: string, password: string, wallpaperUrl: string): Promise<void> {
+  const safeUrl = wallpaperUrl.replaceAll("'", "''");
+  const command = `powershell.exe -NoProfile -NonInteractive -Command "$u='${safeUrl}';$p='C:\\Windows\\Web\\Wallpaper\\Danka\\wallpaper.jpg';New-Item -ItemType Directory -Force -Path (Split-Path $p) | Out-Null;Invoke-WebRequest -UseBasicParsing -Uri $u -OutFile $p;Set-ItemProperty -Path 'HKCU:\\Control Panel\\Desktop' -Name Wallpaper -Value $p;RUNDLL32.EXE user32.dll,UpdatePerUserSystemParameters 1,True"`;
+  try {
+    await runProcess("xfreerdp", ["/v:" + host + ":3389", "/u:" + username, "/cert:ignore", "/from-stdin:force", "/app:program:cmd.exe,cmd:" + command], password + "\\n");
+  } catch {
+    throw new Error("Wallpaper configuration failed through RDP");
+  }
 }
