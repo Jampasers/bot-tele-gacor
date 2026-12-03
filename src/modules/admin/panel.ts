@@ -196,16 +196,16 @@ async function renderTransactions(ctx: AdminContext, edit = false): Promise<void
     .limit(20)
     .lean();
 
+  const orderLines = orders.length
+    ? orders.map((order) => "#" + order.orderNumber + " · " + order.status + " · Rp" + order.total.toLocaleString("id-ID"))
+    : ["Belum ada transaksi."];
+
   const text = [
     "🧾 <b>TRANSACTIONS</b>",
     "━━━━━━━━━━━━━━━━━━━━",
     "",
-    orders.length
-      ? ...orders.map((order) => {
-          return "#" + order.orderNumber + " · " + order.status + " · Rp" + order.total.toLocaleString("id-ID");
-        })
-      : "Belum ada transaksi.",
-  ].flat().join("\n");
+    ...orderLines,
+  ].join("\n");
 
   const keyboard = new InlineKeyboard()
     .text("🔎 Cari Order", "panel:searchorder")
@@ -512,7 +512,11 @@ async function handleAction(ctx: AdminContext, input: string): Promise<boolean> 
   return false;
 }
 
-export function registerAdminPanel(bot: { command: Function; callbackQuery: Function; on: Function }): void {
+export function registerAdminPanel(bot: {
+  command: (...args: any[]) => unknown;
+  callbackQuery: (...args: any[]) => unknown;
+  on: (...args: any[]) => unknown;
+}): void {
   bot.command("panel", adminOnly, async (ctx: AdminContext) => {
     if (!ctx.from) return;
     await writeAdminAudit({
