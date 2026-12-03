@@ -290,7 +290,7 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
     }
 
     const finalFailures = checkImageCompatibility(final.image, final.preflight);
-    let order;
+    let order: Awaited<ReturnType<typeof VpsInstallOrderModel.create>>;
     try {
       order = await VpsInstallOrderModel.create({
       orderNumber,
