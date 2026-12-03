@@ -225,6 +225,7 @@ export interface VpsInstallOrderRecord {
   sshHost: string;
   sshPort: number;
   sshUsername: string;
+  sshPasswordEncrypted?: string;
   status: string;
   currentStep: string;
   progress: number;

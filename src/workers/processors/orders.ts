@@ -1,11 +1,12 @@
 import { Worker } from "bullmq";
 import { Redis } from "ioredis";
 import { Bot } from "grammy";
+import type { AdminContext } from "../../modules/admin/panel.js";
 import { OrderModel, PaymentModel, FulfillmentModel } from "../../database/models/index.js";
 import { InternalStockProvider, fulfillPaidOrder } from "../../modules/fulfillments/provider.js";
 import { createWorker, type QueuePayload } from "../queues/index.js";
 
-export function startFulfillmentWorker(connection: Redis, bot: Bot): Worker<QueuePayload> {
+export function startFulfillmentWorker(connection: Redis, bot: Bot<AdminContext>): Worker<QueuePayload> {
   const provider = new InternalStockProvider();
   return createWorker({ name: "order-fulfillment", connection, concurrency: 2, processor: async (payload) => {
     if (!("orderId" in payload)) return;
@@ -18,7 +19,7 @@ export function startFulfillmentWorker(connection: Redis, bot: Bot): Worker<Queu
   } });
 }
 
-export function startNotificationWorker(connection: Redis, bot: Bot): Worker<QueuePayload> {
+export function startNotificationWorker(connection: Redis, bot: Bot<AdminContext>): Worker<QueuePayload> {
   return createWorker({ name: "notification", connection, concurrency: 5, processor: async (payload) => {
     if (!("telegramId" in payload) || !/^\d+$/.test(payload.telegramId)) return;
     await bot.api.sendMessage(Number(payload.telegramId), payload.text);

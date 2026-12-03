@@ -15,7 +15,7 @@ export type AdminPanelAction =
   | { type: "vps_edit"; imageId: string }
   | { type: "vps_url"; imageId: string; firmware: "bios" | "uefi" }
   | { type: "vps_price"; imageId: string }
-  | { type: "vps_req"; imageId: string };
+  | { type: "vps_req"; imageId: string }\n  | { type: "vps_postinstall"; imageId: string }\n  | { type: "vps_advanced"; imageId: string };
 
 export type VpsUserAction =
   | "choose_ip"
