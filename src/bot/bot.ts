@@ -21,7 +21,7 @@ const gateway = new GoBizGateway({
   accessToken: async () => config.GOPAY_ACCESS_TOKEN ?? "",
 });
 
-telegramBot.use(session<AdminSession, AdminContext>({ initial: (): AdminSession => ({}) }));
+telegramBot.use(session({ initial: (): AdminSession => ({}) }));
 
 telegramBot.use(async (ctx, next) => {
   const user = ctx.from;
