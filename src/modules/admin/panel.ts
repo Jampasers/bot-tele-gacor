@@ -31,6 +31,7 @@ export interface AdminSession {
   vpsPort?: number;
   vpsUsername?: string;
   vpsPassword?: string;
+  vpsOrderId?: string;
 }
 
 export type AdminContext = Context & SessionFlavor<AdminSession>;
