@@ -84,12 +84,11 @@ export async function installVps(orderId: string, report: (progress: number, ste
   if (!order) throw new Error("VPS install order not found");
   const image = await VpsImageModel.findById(order.imageId).select("+rdpPasswordEncrypted").lean();
   if (!image) throw new Error("VPS image no longer exists");
-  if (!order.sshPasswordEncrypted) throw new Error("SSH password is missing");
   const target: SshTarget = {
     host: order.sshHost,
     port: order.sshPort,
     username: order.sshUsername,
-    password: decryptSecret(order.sshPasswordEncrypted),
+    ...(order.sshPasswordEncrypted ? { password: decryptSecret(order.sshPasswordEncrypted) } : {}),
   };
 
   await report(5, "ssh_check", "Connecting to VPS via SSH");
