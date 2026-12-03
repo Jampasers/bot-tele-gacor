@@ -2,6 +2,7 @@ import { Bot, InlineKeyboard, type Context, type SessionFlavor } from "grammy";
 import { AuditLogModel, OrderModel, ProductModel, UserModel } from "../../database/models/index.js";
 import { adminOnly, writeAdminAudit } from "./auth.js";
 import { parseProductInput, parseStockInput } from "./input.js";
+import { handleVpsAdminAction, registerVpsAdminPanel } from "../vps/admin-actions.js";
 
 export type AdminPanelAction =
   | { type: "add_product" }
@@ -9,7 +10,12 @@ export type AdminPanelAction =
   | { type: "add_stock"; productId: string }
   | { type: "remove_stock"; productId: string }
   | { type: "search_product" }
-  | { type: "search_order" };
+  | { type: "search_order" }
+  | { type: "vps_add" }
+  | { type: "vps_edit"; imageId: string }
+  | { type: "vps_url"; imageId: string; firmware: "bios" | "uefi" }
+  | { type: "vps_price"; imageId: string }
+  | { type: "vps_req"; imageId: string };
 
 export interface AdminSession {
   adminAction?: AdminPanelAction;
@@ -42,6 +48,8 @@ function mainKeyboard(): InlineKeyboard {
     .row()
     .text("📋 Audit Log", "panel:audit:1")
     .text("🔎 Search Product", "panel:search")
+    .row()
+    .text("🖥️ VPS Installer", "vpsadmin:list")
     .row()
     .text("🔄 Refresh", "panel:home");
 }
@@ -536,6 +544,7 @@ async function handleAction(ctx: AdminContext, input: string): Promise<boolean> 
     return true;
   }
 
+  if (await handleVpsAdminAction(ctx, input)) return true;
   return false;
 }
 
@@ -709,6 +718,8 @@ export function registerAdminPanel(bot: Bot<AdminContext>): void {
 
     await renderProduct(ctx, id);
   });
+
+  registerVpsAdminPanel(bot);
 
   bot.on("message:text", adminOnly, async (ctx) => {
     if (!ctx.from || ctx.message.text.startsWith("/")) return;
