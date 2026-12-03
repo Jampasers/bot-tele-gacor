@@ -1,6 +1,18 @@
 import "dotenv/config";
 import { z } from "zod";
 
+const optionalString = () =>
+  z.preprocess(
+    (value) => (value === "" ? undefined : value),
+    z.string().min(1).optional(),
+  );
+
+const optionalEmail = () =>
+  z.preprocess(
+    (value) => (value === "" ? undefined : value),
+    z.string().email().optional(),
+  );
+
 const envSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   PORT: z.coerce.number().int().min(1).max(65535).default(3000),
@@ -10,12 +22,12 @@ const envSchema = z.object({
   REDIS_URL: z.string().url(),
   ADMIN_TELEGRAM_IDS: z.string().default(""),
   PAYMENT_PROVIDER: z.literal("gobiz").default("gobiz"),
-  GOPAY_MERCHANT_ID: z.string().min(1).optional(),
-  GOJEK_EMAIL: z.string().email().optional(),
-  GOJEK_PASSWORD: z.string().min(1).optional(),
-  GOPAY_ACCESS_TOKEN: z.string().min(1).optional(),
-  QRIS_STATIC_PAYLOAD: z.string().min(1).optional(),
-  QRIS_IMAGE_PATH: z.string().min(1).optional(),
+  GOPAY_MERCHANT_ID: optionalString(),
+  GOJEK_EMAIL: optionalEmail(),
+  GOJEK_PASSWORD: optionalString(),
+  GOPAY_ACCESS_TOKEN: optionalString(),
+  QRIS_STATIC_PAYLOAD: optionalString(),
+  QRIS_IMAGE_PATH: optionalString(),
   PAYMENT_INTERVAL_MS: z.coerce.number().int().min(1000).default(5000),
   PAYMENT_EXPIRY_MINUTES: z.coerce.number().int().min(1).max(60).default(15),
   DEFAULT_CURRENCY: z.string().length(3).default("IDR"),
