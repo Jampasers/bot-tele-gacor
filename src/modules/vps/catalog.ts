@@ -22,5 +22,4 @@ export async function seedVpsImages(): Promise<void> {
 
   // Remove the old placeholder seed; GS images are the actual Ghost Spectre entries above.
   await VpsImageModel.deleteOne({ name: "Ghost Spectre Windows", category: "ghost-spectre" });
-  }
 }
