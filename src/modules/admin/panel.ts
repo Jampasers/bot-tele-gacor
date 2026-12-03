@@ -17,8 +17,20 @@ export type AdminPanelAction =
   | { type: "vps_price"; imageId: string }
   | { type: "vps_req"; imageId: string };
 
+export type VpsUserAction =
+  | "choose_ip"
+  | "choose_port"
+  | "choose_username"
+  | "choose_password";
+
 export interface AdminSession {
   adminAction?: AdminPanelAction;
+  vpsAction?: VpsUserAction;
+  vpsImageId?: string;
+  vpsHost?: string;
+  vpsPort?: number;
+  vpsUsername?: string;
+  vpsPassword?: string;
 }
 
 export type AdminContext = Context & SessionFlavor<AdminSession>;
