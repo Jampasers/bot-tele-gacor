@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { Bot, InlineKeyboard } from "grammy";
 import { VpsImageModel, VpsInstallOrderModel, UserModel } from "../../database/models/index.js";
 import type { AdminContext } from "../admin/panel.js";
@@ -281,7 +282,7 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
       return void await ctx.reply("💰 Saldo tidak cukup. Harga install: Rp" + result.image.price.toLocaleString("id-ID") + "\nSaldo: Rp" + (user?.balance ?? 0).toLocaleString("id-ID"));
     }
 
-    const orderNumber = "VPS-" + crypto.randomUUID().replaceAll("-", "").slice(0, 10).toUpperCase();
+    const orderNumber = "VPS-" + randomUUID().replaceAll("-", "").slice(0, 10).toUpperCase();
     const charged = await chargeVpsBalance(user.telegramId, result.image.price, orderNumber);
     if (!charged) return void await ctx.reply("Saldo berubah saat proses pembayaran. Silakan coba lagi.");
 
