@@ -119,8 +119,8 @@ const auditLogSchema = new Schema({
 
 const walletLedgerSchema = new Schema({
   telegramId: { type: String, required: true, index: true },
-  paymentId: { type: Schema.Types.ObjectId, ref: "Payment", required: true, unique: true },
-  amount: { type: Number, required: true, min: 0 },
+  paymentId: { type: Schema.Types.ObjectId, ref: "Payment", unique: true, sparse: true },
+  amount: { type: Number, required: true },
   kind: { type: String, enum: ["UNIQUE_CODE_CREDIT", "VPS_INSTALL_CHARGE", "VPS_INSTALL_REFUND"], required: true },
   referenceId: { type: String, unique: true, sparse: true },
 }, { timestamps: { createdAt: true, updatedAt: false } });
