@@ -48,9 +48,11 @@ export function startVpsWorker(connection: Redis, bot: Bot<AdminContext>): Worke
         const message = error instanceof Error ? error.message : String(error);
         await VpsInstallOrderModel.updateOne({ _id: orderId }, { $set: { status: "FAILED", currentStep: "failed", failureReason: message }, $push: { logs: message } });
         const current = await VpsInstallOrderModel.findById(orderId).select("userId imageName sshHost").populate("userId", "telegramId").lean();
-        const user = current?.userId as unknown as { telegramId?: string } | undefined;
-        if (user?.telegramId) {
-          await bot.api.sendMessage(Number(user.telegramId), `❌ VPS installation gagal.\n\nImage: ${current.imageName}\nTarget: ${current.sshHost}\nReason: ${message}`).catch(() => undefined);
+        if (current) {
+          const user = current.userId as unknown as { telegramId?: string } | undefined;
+          if (user?.telegramId) {
+            await bot.api.sendMessage(Number(user.telegramId), `❌ VPS installation gagal.\\n\\nImage: ${current.imageName}\\nTarget: ${current.sshHost}\\nReason: ${message}`).catch(() => undefined);
+          }
         }
         throw error;
       }
