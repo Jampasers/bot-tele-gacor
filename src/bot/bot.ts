@@ -10,6 +10,7 @@ import { openAdminPanel, registerAdminPanel, type AdminContext, type AdminSessio
 import { parseProductInput, parseStockInput } from "../modules/admin/input.js";
 import { createQueues, createRedisConnection } from "../workers/queues/index.js";
 import { registerVpsUser } from "../modules/vps/user.js";
+import { mainKeyboard } from "./keyboards.js";
 
 const config = loadConfig();
 const telegramBot = new Bot<AdminContext>(config.BOT_TOKEN);
@@ -41,15 +42,6 @@ async function showCatalog(ctx: Context): Promise<void> {
   await ctx.reply("Pilih produk:", { reply_markup: keyboard });
 }
 
-function mainKeyboard(isAdmin = false): InlineKeyboard {
-  const keyboard = new InlineKeyboard()
-    .text("Beli Produk", "shop").text("Pesanan Saya", "orders").row()
-    .text("Cek Transaksi", "check").text("Bantuan", "help").row()
-    .text("🖥️ VPS Installer", "vps:catalog").row()
-    .text("Hubungi Admin", "admin-contact");
-  if (isAdmin) keyboard.row().text("⚙️ Admin Panel", "admin-panel");
-  return keyboard;
-}
 
 telegramBot.command("start", async (ctx) => {
   const from = ctx.from;
@@ -92,6 +84,14 @@ telegramBot.command("start", async (ctx) => {
   await ctx.reply(text, {
     parse_mode: "HTML",
     reply_markup: keyboard,
+  });
+});
+telegramBot.callbackQuery("main-menu", async (ctx) => {
+  if (!ctx.from) return;
+  await ctx.answerCallbackQuery();
+  await ctx.reply("🏠 <b>MENU UTAMA</b>\\n\\nSilakan pilih menu di bawah.", {
+    parse_mode: "HTML",
+    reply_markup: mainKeyboard(config.adminTelegramIds.has(String(ctx.from.id))),
   });
 });
 telegramBot.callbackQuery("shop", async (ctx) => { await ctx.answerCallbackQuery(); await showCatalog(ctx); });
