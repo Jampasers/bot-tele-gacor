@@ -33,6 +33,7 @@ const envSchema = z.object({
   DEFAULT_CURRENCY: z.string().length(3).default("IDR"),
   ADMIN_CONTACT: z.string().default(""),
   VPS_CREDENTIAL_SECRET: z.string().min(16),
+  VPS_SSH_PRIVATE_KEY_PATH: optionalString(),
 }).superRefine((env, ctx) => {
   const hasGojekCredentials = Boolean(env.GOJEK_EMAIL && env.GOJEK_PASSWORD);
   const hasAccessToken = Boolean(env.GOPAY_ACCESS_TOKEN);
