@@ -1,11 +1,12 @@
 import { Worker } from "bullmq";
 import { Redis } from "ioredis";
 import { Bot } from "grammy";
+import type { AdminContext } from "../../modules/admin/panel.js";
 import { VpsInstallOrderModel } from "../../database/models/index.js";
 import { installVps } from "../../modules/vps/installer.js";
 import { createWorker, type QueuePayload } from "../queues/index.js";
 
-export function startVpsWorker(connection: Redis, bot: Bot): Worker<QueuePayload> {
+export function startVpsWorker(connection: Redis, bot: Bot<AdminContext>): Worker<QueuePayload> {
   return createWorker({
     name: "vps-install",
     connection,
