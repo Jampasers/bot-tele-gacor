@@ -6,6 +6,7 @@ const envSchema = z.object({
   PORT: z.coerce.number().int().min(1).max(65535).default(3000),
   BOT_TOKEN: z.string().min(1),
   MONGODB_URI: z.string().min(1),
+  MONGODB_DATABASE_NAME: z.string().min(1),
   REDIS_URL: z.string().url(),
   ADMIN_TELEGRAM_IDS: z.string().default(""),
   PAYMENT_PROVIDER: z.literal("gobiz").default("gobiz"),
