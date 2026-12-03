@@ -70,7 +70,7 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
     await showCatalog(ctx);
   });
 
-  bot.callbackQuery(/^vps:image:([a-f\\d]{24})$/i, async (ctx) => {
+  bot.callbackQuery(/^vps:image:([a-f\d]{24})$/i, async (ctx) => {
     await ctx.answerCallbackQuery();
     const image = await VpsImageModel.findOne({ _id: ctx.match[1], isActive: true }).lean();
     if (!image) return void await ctx.reply("Image tidak tersedia.");
@@ -86,7 +86,7 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
     );
   });
 
-  bot.callbackQuery(/^vps:start:([a-f\\d]{24})$/i, async (ctx) => {
+  bot.callbackQuery(/^vps:start:([a-f\d]{24})$/i, async (ctx) => {
     await ctx.answerCallbackQuery();
     ctx.session.vpsImageId = ctx.match[1];
     ctx.session.vpsAction = "choose_ip";
@@ -114,7 +114,7 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
     await showCatalog(ctx);
   });
 
-  bot.callbackQuery(/^vps:swap-image:([a-f\\d]{24})$/i, async (ctx) => {
+  bot.callbackQuery(/^vps:swap-image:([a-f\d]{24})$/i, async (ctx) => {
     await ctx.answerCallbackQuery({ text: "Memeriksa image..." });
     if (!ctx.from || !ctx.session.vpsOrderId) return void await ctx.reply("Order installer tidak ditemukan.");
     const order = await VpsInstallOrderModel.findById(ctx.session.vpsOrderId).lean();
@@ -162,7 +162,7 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
     }
   });
 
-  bot.callbackQuery(/^vps:refund:([a-f\\d]{24})$/i, async (ctx) => {
+  bot.callbackQuery(/^vps:refund:([a-f\d]{24})$/i, async (ctx) => {
     await ctx.answerCallbackQuery({ text: "Memproses refund..." });
     const order = await VpsInstallOrderModel.findById(ctx.match[1]).lean();
     if (!order || !ctx.from || order.status === "REFUNDED" || order.status === "INSTALLING" || order.status === "READY") {
