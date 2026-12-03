@@ -1,0 +1,269 @@
+import { Bot, InlineKeyboard } from "grammy";
+import { VpsImageModel, VpsInstallOrderModel, UserModel } from "../../database/models/index.js";
+import type { AdminContext } from "../admin/panel.js";
+import { encryptSecret } from "./crypto.js";
+import { checkImageCompatibility, imageForFirmware, preflightVps, type VpsPreflight } from "./installer.js";
+import { refundVpsBalance, chargeVpsBalance } from "./wallet.js";
+import type { Queue } from "bullmq";
+import type { QueuePayload } from "../../workers/queues/index.js";
+
+function clearVpsSession(ctx: AdminContext): void {
+  ctx.session.vpsAction = undefined;
+  ctx.session.vpsImageId = undefined;
+  ctx.session.vpsHost = undefined;
+  ctx.session.vpsPort = undefined;
+  ctx.session.vpsUsername = undefined;
+  ctx.session.vpsPassword = undefined;
+}
+
+function formatPreflight(image: { name: string; minStorageGB: number; minRamGB: number; minCpuCores: number }, p: VpsPreflight, failures: string[]): string {
+  return [
+    "🔍 <b>VPS PREFLIGHT</b>",
+    "━━━━━━━━━━━━━━━━━━━━",
+    "",
+    "Image: <b>" + image.name + "</b>",
+    "Firmware: <b>" + p.firmware.toUpperCase() + "</b> (otomatis)",
+    "Disk: " + (p.diskBytes / 1024 ** 3).toFixed(1) + " GB · min " + image.minStorageGB + " GB " + (p.diskBytes >= image.minStorageGB * 1024 ** 3 ? "✅" : "❌"),
+    "RAM: " + (p.ramBytes / 1024 ** 3).toFixed(1) + " GB · min " + image.minRamGB + " GB " + (p.ramBytes >= image.minRamGB * 1024 ** 3 ? "✅" : "❌"),
+    "CPU: " + p.cpuCores + " core · min " + image.minCpuCores + " " + (p.cpuCores >= image.minCpuCores ? "✅" : "❌"),
+    "Arch: " + p.architecture + " · " + (image as { architecture: string }).architecture,
+    "Direct disk: " + (p.directDisk ? "✅" : "❌"),
+    "Tools: " + (p.toolsReady ? "✅" : "❌"),
+    "",
+    failures.length ? "❌ <b>INSTALLASI DIBLOKIR</b>\n" + failures.map((x) => "• " + x).join("\n") : "✅ <b>VPS KOMPATIBEL</b>",
+  ].join("\n");
+}
+
+async function preflightCurrent(ctx: AdminContext): Promise<{ image: NonNullable<Awaited<ReturnType<typeof VpsImageModel.findById>>>; preflight: VpsPreflight } | null> {
+  const imageId = ctx.session.vpsImageId;
+  const host = ctx.session.vpsHost;
+  if (!imageId || !host || !ctx.session.vpsUsername || !ctx.session.vpsPassword) return null;
+  const image = await VpsImageModel.findOne({ _id: imageId, isActive: true });
+  if (!image) {
+    await ctx.reply("Image tidak tersedia.");
+    clearVpsSession(ctx);
+    return null;
+  }
+  const preflight = await preflightVps({ host, port: ctx.session.vpsPort ?? 22, username: ctx.session.vpsUsername, password: ctx.session.vpsPassword });
+  return { image, preflight };
+}
+
+function optionsKeyboard(orderId?: string): InlineKeyboard {
+  const kb = new InlineKeyboard()
+    .text("🪟 Ganti Image", "vps:change-image")
+    .text("🖥️ Ganti VPS", "vps:change-vps")
+    .row();
+  if (orderId) kb.text("💰 Refund ke Saldo", "vps:refund:" + orderId).row();
+  kb.text("❌ Batal", "vps:cancel");
+  return kb;
+}
+
+export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayload>): void {
+  bot.command("vps", async (ctx) => {
+    await showCatalog(ctx);
+  });
+
+  bot.callbackQuery("vps:catalog", async (ctx) => {
+    await ctx.answerCallbackQuery();
+    await showCatalog(ctx);
+  });
+
+  bot.callbackQuery(/^vps:image:([a-f\\d]{24})$/i, async (ctx) => {
+    await ctx.answerCallbackQuery();
+    const image = await VpsImageModel.findOne({ _id: ctx.match[1], isActive: true }).lean();
+    if (!image) return void await ctx.reply("Image tidak tersedia.");
+    await ctx.reply(
+      "🖥️ <b>" + image.name + "</b>\n\n" +
+      (image.description ? image.description + "\n\n" : "") +
+      "💰 Harga: <b>Rp" + image.price.toLocaleString("id-ID") + "</b>\n" +
+      "💾 Storage: " + image.minStorageGB + " GB\n" +
+      "🧠 RAM: " + image.minRamGB + " GB\n" +
+      "⚙️ CPU: " + image.minCpuCores + " core\n\n" +
+      "Boot mode akan dideteksi otomatis dari VPS.",
+      { parse_mode: "HTML", reply_markup: new InlineKeyboard().text("🚀 Mulai Install", "vps:start:" + image._id).row().text("⬅️ Images", "vps:catalog") },
+    );
+  });
+
+  bot.callbackQuery(/^vps:start:([a-f\\d]{24})$/i, async (ctx) => {
+    await ctx.answerCallbackQuery();
+    ctx.session.vpsImageId = ctx.match[1];
+    ctx.session.vpsAction = "choose_ip";
+    await ctx.reply("🔐 <b>VPS CONNECTION</b>\n\nKirim IP/hostname VPS.\nContoh: <code>123.123.123.123</code>", { parse_mode: "HTML" });
+  });
+
+  bot.callbackQuery("vps:change-vps", async (ctx) => {
+    await ctx.answerCallbackQuery();
+    if (!ctx.session.vpsImageId) return void await ctx.reply("Sesi installer tidak ditemukan.");
+    ctx.session.vpsAction = "choose_ip";
+    await ctx.reply("🖥️ Ganti VPS\n\nKirim IP/hostname VPS baru.");
+  });
+
+  bot.callbackQuery("vps:change-image", async (ctx) => {
+    await ctx.answerCallbackQuery();
+    await showCatalog(ctx);
+  });
+
+  bot.callbackQuery(/^vps:refund:([a-f\\d]{24})$/i, async (ctx) => {
+    await ctx.answerCallbackQuery({ text: "Memproses refund..." });
+    const order = await VpsInstallOrderModel.findById(ctx.match[1]).lean();
+    if (!order || !ctx.from || order.status === "REFUNDED" || order.status === "INSTALLING" || order.status === "READY") {
+      return void await ctx.reply("Refund tidak tersedia untuk order ini.");
+    }
+    const user = await UserModel.findOne({ telegramId: String(ctx.from.id) }).lean();
+    if (!user || String(order.userId) !== String(user._id)) return void await ctx.reply("Order bukan milik akun Anda.");
+    const refunded = await refundVpsBalance(user.telegramId, order.price, order.orderNumber + ":refund");
+    if (!refunded) return void await ctx.reply("Refund sudah diproses atau gagal diproses.");
+    await VpsInstallOrderModel.updateOne({ _id: order._id, status: { $in: ["PAID", "PREFLIGHT_FAILED"] } }, { $set: { status: "REFUNDED", currentStep: "refunded", progress: 0 } });
+    clearVpsSession(ctx);
+    await ctx.reply("💰 <b>REFUND BERHASIL</b>\n\nRp" + order.price.toLocaleString("id-ID") + " dikembalikan ke saldo bot Anda.", { parse_mode: "HTML", reply_markup: new InlineKeyboard().text("🖥️ VPS Installer", "vps:catalog") });
+  });
+
+  bot.callbackQuery("vps:cancel", async (ctx) => {
+    await ctx.answerCallbackQuery();
+    clearVpsSession(ctx);
+    await ctx.reply("❌ VPS installer dibatalkan.");
+  });
+
+  bot.on("message:text", async (ctx, next) => {
+    const action = ctx.session.vpsAction;
+    if (!action || ctx.message.text.startsWith("/")) return next();
+    const input = ctx.message.text.trim();
+
+    if (action === "choose_ip") {
+      if (!/^[a-zA-Z0-9][a-zA-Z0-9.:-]{2,253}$/.test(input)) {
+        await ctx.reply("IP/hostname tidak valid.");
+        return;
+      }
+      ctx.session.vpsHost = input;
+      ctx.session.vpsAction = "choose_port";
+      await ctx.reply("🔌 Port SSH?\nKirim <code>22</code> untuk default.", { parse_mode: "HTML" });
+      return;
+    }
+
+    if (action === "choose_port") {
+      const port = input.toLowerCase() === "default" ? 22 : Number(input);
+      if (!Number.isSafeInteger(port) || port < 1 || port > 65535) {
+        await ctx.reply("Port tidak valid.");
+        return;
+      }
+      ctx.session.vpsPort = port;
+      ctx.session.vpsAction = "choose_username";
+      await ctx.reply("👤 Username SSH?\nKirim <code>default</code> untuk root.", { parse_mode: "HTML" });
+      return;
+    }
+
+    if (action === "choose_username") {
+      const username = input.toLowerCase() === "default" ? "root" : input;
+      if (!/^[a-zA-Z0-9._-]{1,64}$/.test(username)) {
+        await ctx.reply("Username tidak valid.");
+        return;
+      }
+      ctx.session.vpsUsername = username;
+      ctx.session.vpsAction = "choose_password";
+      await ctx.reply("🔑 Password SSH?\nPassword akan dienkripsi dan tidak ditampilkan di log.\n\nKirim password, atau <code>skip</code> jika autentikasi password tidak tersedia.", { parse_mode: "HTML" });
+      return;
+    }
+
+    if (action === "choose_password") {
+      if (input.toLowerCase() === "skip") {
+        await ctx.reply("Untuk versi ini SSH password authentication wajib agar bot dapat terhubung otomatis.");
+        return;
+      }
+      if (!ctx.session.vpsHost || !ctx.session.vpsUsername || !ctx.session.vpsImageId) return;
+      ctx.session.vpsPassword = input;
+      ctx.session.vpsAction = undefined;
+      await ctx.reply("🔍 Menguji SSH dan melakukan preflight VPS...");
+      try {
+        const result = await preflightCurrent(ctx);
+        if (!result) return;
+        const failures = checkImageCompatibility(result.image, result.preflight);
+        await ctx.reply(formatPreflight(result.image, result.preflight, failures), {
+          parse_mode: "HTML",
+          reply_markup: failures.length ? optionsKeyboard() : new InlineKeyboard().text("💳 Bayar & Install", "vps:pay").row().text("🪟 Ganti Image", "vps:change-image").text("🖥️ Ganti VPS", "vps:change-vps"),
+        });
+      } catch (error: unknown) {
+        ctx.session.vpsAction = "choose_ip";
+        await ctx.reply("❌ SSH/preflight gagal: " + (error instanceof Error ? error.message : String(error)) + "\n\n[ 🔄 Coba VPS Lain ]");
+      }
+      return;
+    }
+
+    await next();
+  });
+
+  bot.callbackQuery("vps:pay", async (ctx) => {
+    await ctx.answerCallbackQuery({ text: "Memvalidasi VPS..." });
+    if (!ctx.from || !ctx.session.vpsImageId || !ctx.session.vpsHost || !ctx.session.vpsUsername || !ctx.session.vpsPassword) return void await ctx.reply("Sesi installer tidak lengkap. Mulai ulang.");
+    const result = await preflightCurrent(ctx);
+    if (!result) return;
+    const failures = checkImageCompatibility(result.image, result.preflight);
+    if (failures.length) {
+      return void await ctx.reply(formatPreflight(result.image, result.preflight, failures), { parse_mode: "HTML", reply_markup: optionsKeyboard() });
+    }
+
+    const user = await UserModel.findOne({ telegramId: String(ctx.from.id) }).lean();
+    if (!user || user.balance < result.image.price) {
+      return void await ctx.reply("💰 Saldo tidak cukup. Harga install: Rp" + result.image.price.toLocaleString("id-ID") + "\nSaldo: Rp" + (user?.balance ?? 0).toLocaleString("id-ID"));
+    }
+
+    const orderNumber = "VPS-" + crypto.randomUUID().replaceAll("-", "").slice(0, 10).toUpperCase();
+    const charged = await chargeVpsBalance(user.telegramId, result.image.price, orderNumber);
+    if (!charged) return void await ctx.reply("Saldo berubah saat proses pembayaran. Silakan coba lagi.");
+
+    const final = await preflightCurrent(ctx);
+    if (!final) {
+      await refundVpsBalance(user.telegramId, result.image.price, orderNumber + ":final-preflight");
+      return void await ctx.reply("❌ Final preflight gagal. Saldo dikembalikan.", { reply_markup: new InlineKeyboard().text("🖥️ VPS Installer", "vps:catalog") });
+    }
+
+    const finalFailures = checkImageCompatibility(final.image, final.preflight);
+    const order = await VpsInstallOrderModel.create({
+      orderNumber,
+      userId: user._id,
+      imageId: final.image._id,
+      imageName: final.image.name,
+      imageUrl: imageForFirmware(final.image, final.preflight.firmware),
+      firmware: final.preflight.firmware,
+      price: final.image.price,
+      sshHost: ctx.session.vpsHost,
+      sshPort: ctx.session.vpsPort ?? 22,
+      sshUsername: ctx.session.vpsUsername,
+      sshPasswordEncrypted: encryptSecret(ctx.session.vpsPassword),
+      status: finalFailures.length ? "PREFLIGHT_FAILED" : "PAID",
+      currentStep: finalFailures.length ? "preflight_failed" : "queued",
+      progress: finalFailures.length ? 0 : 1,
+      wallpaperUrl: final.image.wallpaperUrl || undefined,
+      logs: finalFailures,
+    });
+
+    if (finalFailures.length) {
+      await ctx.reply(formatPreflight(final.image, final.preflight, finalFailures) + "\n\nPembayaran sudah ditahan. Pilih tindakan:", { parse_mode: "HTML", reply_markup: optionsKeyboard(String(order._id)) });
+      return;
+    }
+
+    await queue.add("vps-install", { vpsInstallOrderId: String(order._id) }, { jobId: "vps:" + order._id });
+    clearVpsSession(ctx);
+    await ctx.reply("💳 Pembayaran berhasil.\n\n🚀 VPS installation dimulai. Progress akan dikirim otomatis.");
+  });
+}
+
+async function showCatalog(ctx: AdminContext): Promise<void> {
+  const images = await VpsImageModel.find({ isActive: true }).sort({ category: 1, name: 1 }).lean();
+  if (!images.length) {
+    await ctx.reply("Belum ada VPS image yang aktif.", { reply_markup: new InlineKeyboard().text("⬅️ Menu", "shop") });
+    return;
+  }
+  const groups = new Map<string, typeof images>();
+  for (const image of images) {
+    const group = groups.get(image.category) ?? [];
+    group.push(image);
+    groups.set(image.category, group);
+  }
+  const labels: Record<string, string> = { "windows-server": "🪟 WINDOWS SERVER", "windows-client": "💻 WINDOWS CLIENT", "ghost-spectre": "👻 GHOST SPECTRE", "custom": "🧩 CUSTOM" };
+  const kb = new InlineKeyboard();
+  for (const [category, list] of groups) {
+    for (const image of list) kb.text(image.name + " · Rp" + image.price.toLocaleString("id-ID"), "vps:image:" + image._id).row();
+    if (list.length) kb.text(labels[category] ?? category, "vps:catalog").row();
+  }
+  await ctx.reply("🖥️ <b>VPS WINDOWS INSTALLER</b>\n\nPilih image. BIOS/UEFI akan ditentukan otomatis setelah SSH terhubung.", { parse_mode: "HTML", reply_markup: kb });
+}
