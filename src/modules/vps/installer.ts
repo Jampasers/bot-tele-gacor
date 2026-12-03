@@ -1,0 +1,119 @@
+import { createHash } from "node:crypto";
+import { VpsImageModel, VpsInstallOrderModel } from "../../database/models/index.js";
+import { decryptSecret } from "./crypto.js";
+import { execSsh, type SshTarget } from "./ssh.js";
+
+export interface VpsPreflight {
+  firmware: "bios" | "uefi";
+  diskBytes: number;
+  ramBytes: number;
+  cpuCores: number;
+  architecture: string;
+  rootDisk: string;
+  directDisk: boolean;
+  toolsReady: boolean;
+}
+
+function shell(value: string): string {
+  return "'" + value.replaceAll("'", "'\\''") + "'";
+}
+
+function parsePreflight(raw: string): VpsPreflight {
+  const data = JSON.parse(raw) as Record<string, string>;
+  const diskBytes = Number(data.diskBytes);
+  const ramBytes = Number(data.ramBytes);
+  const cpuCores = Number(data.cpuCores);
+  if (!Number.isSafeInteger(diskBytes) || diskBytes < 1 || !Number.isSafeInteger(ramBytes) || ramBytes < 1 || !Number.isSafeInteger(cpuCores) || cpuCores < 1) {
+    throw new Error("VPS hardware information is invalid");
+  }
+  return {
+    firmware: data.firmware === "uefi" ? "uefi" : "bios",
+    diskBytes,
+    ramBytes,
+    cpuCores,
+    architecture: data.architecture ?? "unknown",
+    rootDisk: data.rootDisk ?? "",
+    directDisk: data.directDisk === "1",
+    toolsReady: data.toolsReady === "1",
+  };
+}
+
+export async function preflightVps(target: SshTarget): Promise<VpsPreflight> {
+  const raw = await execSsh(target, [
+    "set -eu",
+    "firmware=\"bios\"; test -d /sys/firmware/efi && firmware=\"uefi\" || true",
+    "root=$(findmnt -no SOURCE / || true)",
+    "pk=$(lsblk -no PKNAME \"$root\" 2>/dev/null || true)",
+    "disk=\"\"; type=\"\"; size=0",
+    "if [ -n \"$pk\" ]; then disk=\"/dev/$pk\"; type=$(lsblk -no TYPE \"$disk\" 2>/dev/null || true); size=$(lsblk -b -dn -o SIZE \"$disk\" 2>/dev/null || echo 0); fi",
+    "ram=$(awk '/MemTotal:/ {print $2*1024}' /proc/meminfo)",
+    "cpu=$(nproc)",
+    "arch=$(uname -m)",
+    "tools=1; command -v curl >/dev/null 2>&1 || tools=0; command -v zstd >/dev/null 2>&1 || tools=0; command -v dd >/dev/null 2>&1 || tools=0",
+    "direct=0; [ \"$type\" = \"disk\" ] && direct=1 || true",
+    "printf '{\"firmware\":\"%s\",\"diskBytes\":%s,\"ramBytes\":%s,\"cpuCores\":%s,\"architecture\":\"%s\",\"rootDisk\":\"%s\",\"directDisk\":\"%s\",\"toolsReady\":\"%s\"}\\n' \"$firmware\" \"$size\" \"$ram\" \"$cpu\" \"$arch\" \"$disk\" \"$direct\" \"$tools\"",
+  ].join("\n"));
+  return parsePreflight(raw);
+}
+
+export function imageForFirmware(image: { biosUrl: string; uefiUrl: string }, firmware: "bios" | "uefi"): string {
+  const url = firmware === "uefi" ? image.uefiUrl : image.biosUrl;
+  if (!/^https?:\\/\\//i.test(url)) throw new Error("Image URL for detected firmware is not configured");
+  return url;
+}
+
+export function checkImageCompatibility(image: { minStorageGB: number; minRamGB: number; minCpuCores: number; architecture: string }, preflight: VpsPreflight): string[] {
+  const failures: string[] = [];
+  if (!preflight.directDisk) failures.push("Root disk is not a direct block disk; automatic raw-image install is blocked.");
+  if (!preflight.toolsReady) failures.push("VPS requires curl, zstd and dd.");
+  if (preflight.diskBytes < image.minStorageGB * 1024 ** 3) failures.push("Storage is below image requirement.");
+  if (preflight.ramBytes < image.minRamGB * 1024 ** 3) failures.push("RAM is below image requirement.");
+  if (preflight.cpuCores < image.minCpuCores) failures.push("CPU cores are below image requirement.");
+  if (image.architecture !== "any" && image.architecture !== preflight.architecture && !(image.architecture === "x64" && ["x86_64", "amd64"].includes(preflight.architecture))) {
+    failures.push("CPU architecture is incompatible.");
+  }
+  return failures;
+}
+
+export async function installVps(orderId: string, report: (progress: number, step: string, log: string) => Promise<void>): Promise<void> {
+  const order = await VpsInstallOrderModel.findById(orderId).select("+sshPasswordEncrypted").lean();
+  if (!order) throw new Error("VPS install order not found");
+  const image = await VpsImageModel.findById(order.imageId).lean();
+  if (!image) throw new Error("VPS image no longer exists");
+  if (!order.sshPasswordEncrypted) throw new Error("SSH password is missing");
+  const target: SshTarget = {
+    host: order.sshHost,
+    port: order.sshPort,
+    username: order.sshUsername,
+    password: decryptSecret(order.sshPasswordEncrypted),
+  };
+
+  await report(5, "ssh_check", "Connecting to VPS via SSH");
+  const preflight = await preflightVps(target);
+  const url = imageForFirmware(image, preflight.firmware);
+  const failures = checkImageCompatibility(image, preflight);
+  if (failures.length) throw new Error(failures.join(" "));
+  await report(12, "download", "Downloading selected Windows image");
+  const tmp = "/var/tmp/danka-vps-image.zst";
+  await execSsh(target, "rm -f " + shell(tmp) + " && curl -fL --retry 3 --connect-timeout 15 " + shell(url) + " -o " + shell(tmp), 30 * 60_000);
+  await report(42, "verify", "Verifying compressed image");
+  if (image.checksum && image.checksumType) {
+    const expected = image.checksum.toLowerCase();
+    const actual = image.checksumType === "sha512"
+      ? createHash("sha512")
+      : createHash("sha256");
+    void actual;
+    const command = image.checksumType === "sha512" ? "sha512sum" : "sha256sum";
+    const result = await execSsh(target, command + " " + shell(tmp));
+    if (!result.toLowerCase().startsWith(expected)) throw new Error("Image checksum mismatch");
+  } else {
+    await execSsh(target, "zstd -t " + shell(tmp), 10 * 60_000);
+  }
+  await report(55, "write_disk", "Writing Windows image to " + preflight.rootDisk);
+  await execSsh(target, "zstd -d -c " + shell(tmp) + " | dd of=" + shell(preflight.rootDisk) + " bs=16M status=progress conv=fsync", 60 * 60_000);
+  await report(78, "sync", "Flushing disk writes");
+  await execSsh(target, "sync && rm -f " + shell(tmp));
+  await report(84, "reboot", "Rebooting VPS into Windows");
+  await execSsh(target, "nohup sh -c 'sleep 2; reboot' >/dev/null 2>&1 &", 10_000).catch(() => undefined);
+  await report(88, "waiting_boot", "Waiting for Windows to boot");
+}
