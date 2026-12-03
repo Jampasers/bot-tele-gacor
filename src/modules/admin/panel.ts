@@ -63,8 +63,6 @@ function productActions(productId: string, active: boolean): InlineKeyboard {
     .text("🧹 Clear Stock", "panel:confirm:clear:" + productId)
     .text(active ? "🔴 Disable" : "🟢 Enable", active ? "panel:confirm:disable:" + productId : "panel:status:on:" + productId)
     .row()
-    .text(active ? "🗑️ Delete/Disable" : "♻️ Restore Product", active ? "panel:confirm:disable:" + productId : "panel:status:on:" + productId)
-    .row()
     .text("⬅️ Products", "panel:products:1")
     .text("🏠 Panel", "panel:home");
 }
