@@ -24,6 +24,20 @@ async function start(): Promise<void> {
   await seedVpsImages();
   logger.info("VPS image catalog ready");
 
+  await telegramBot.api.setMyCommands([
+    { command: "start", description: "Buka menu utama" },
+  ]);
+  for (const adminTelegramId of config.adminTelegramIds) {
+    await telegramBot.api.setMyCommands(
+      [
+        { command: "start", description: "Buka menu utama" },
+        { command: "panel", description: "Buka Admin Panel" },
+      ],
+      { type: "chat", chat_id: Number(adminTelegramId) },
+    );
+  }
+  logger.info("Telegram command menu configured");
+
   if (role !== "worker") {
     server = createServer((request, response) => {
       if (request.url === "/health" || request.url === "/ready") {
