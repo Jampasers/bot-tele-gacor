@@ -64,7 +64,6 @@ async function start(): Promise<void> {
   }
 
   logger.info({ role }, "Application ready");
-  }
 }
 
 async function shutdown(signal: string): Promise<void> {
