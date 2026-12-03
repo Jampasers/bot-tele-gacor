@@ -91,6 +91,8 @@ export interface UserRecord {
   firstName: string;
   lastName?: string;
   balance: number;
+  createdAt: Date;
+  updatedAt: Date;
 }
 
 export interface ProductRecord {
@@ -102,6 +104,8 @@ export interface ProductRecord {
   provider: string;
   providerProductId?: string;
   stock: string[];
+  createdAt: Date;
+  updatedAt: Date;
 }
 
 export interface OrderItemRecord {
