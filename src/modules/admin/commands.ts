@@ -61,7 +61,7 @@ async function productId(ctx: Context): Promise<string | null> {
   return id;
 }
 
-export function registerAdminCommands(bot: Bot<Context>): void {
+export function registerAdminCommands(bot: Bot<any>): void {
   bot.command("admin", adminOnly, async (ctx) => {
     if (!ctx.from) return;
 
