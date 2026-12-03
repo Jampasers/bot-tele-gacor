@@ -27,7 +27,8 @@ export function startVpsWorker(connection: Redis, bot: Bot<AdminContext>): Worke
             { $set: { currentStep: step, progress }, $push: { logs: log } },
           );
           const current = await VpsInstallOrderModel.findById(orderId).select("userId imageName sshHost progress currentStep").populate("userId", "telegramId").lean();
-          if (!current) return;\n          const user = current.userId as unknown as { telegramId?: string } | undefined;
+          if (!current) return;
+          const user = current.userId as unknown as { telegramId?: string } | undefined;
           if (user?.telegramId && (progress === 5 || progress === 42 || progress === 55 || progress === 78 || progress === 84 || progress === 88)) {
             await bot.api.sendMessage(Number(user.telegramId), `🖥️ VPS INSTALL\n\nImage: ${current.imageName}\nTarget: ${current.sshHost}\nProgress: ${progress}%\nStep: ${step}\n\n${log}`).catch(() => undefined);
           }
@@ -38,7 +39,8 @@ export function startVpsWorker(connection: Redis, bot: Bot<AdminContext>): Worke
           { $set: { status: "READY", currentStep: "ready", progress: 100, completedAt: new Date() } },
         );
         const current = await VpsInstallOrderModel.findById(orderId).select("userId imageName sshHost").populate("userId", "telegramId").lean();
-        if (!current) return;\n        const user = current.userId as unknown as { telegramId?: string } | undefined;
+        if (!current) return;
+        const user = current.userId as unknown as { telegramId?: string } | undefined;
         if (user?.telegramId) {
           await bot.api.sendMessage(Number(user.telegramId), `✅ VPS READY\n\nImage: ${current.imageName}\nTarget: ${current.sshHost}:3389\nRDP port: OPEN\nProgress: 100%`).catch(() => undefined);
         }
