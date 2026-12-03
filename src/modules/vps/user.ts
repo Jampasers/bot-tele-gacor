@@ -14,6 +14,7 @@ function clearVpsSession(ctx: AdminContext): void {
   ctx.session.vpsPort = undefined;
   ctx.session.vpsUsername = undefined;
   ctx.session.vpsPassword = undefined;
+  ctx.session.vpsOrderId = undefined;
 }
 
 function formatPreflight(image: { name: string; minStorageGB: number; minRamGB: number; minCpuCores: number }, p: VpsPreflight, failures: string[]): string {
@@ -100,7 +101,64 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
 
   bot.callbackQuery("vps:change-image", async (ctx) => {
     await ctx.answerCallbackQuery();
+    const orderId = ctx.session.vpsOrderId;
+    if (orderId) {
+      const kb = new InlineKeyboard();
+      const images = await VpsImageModel.find({ isActive: true }).sort({ category: 1, name: 1 }).lean();
+      for (const image of images) kb.text(image.name + " · Rp" + image.price.toLocaleString("id-ID"), "vps:swap-image:" + image._id).row();
+      kb.text("💰 Refund ke Saldo", "vps:refund:" + orderId).row().text("❌ Batal", "vps:cancel");
+      await ctx.reply("🪟 <b>GANTI IMAGE</b>\n\nPembayaran order tetap dipakai. Pilih image pengganti:", { parse_mode: "HTML", reply_markup: kb });
+      return;
+    }
     await showCatalog(ctx);
+  });
+
+  bot.callbackQuery(/^vps:swap-image:([a-f\\d]{24})$/i, async (ctx) => {
+    await ctx.answerCallbackQuery({ text: "Memeriksa image..." });
+    if (!ctx.from || !ctx.session.vpsOrderId) return void await ctx.reply("Order installer tidak ditemukan.");
+    const order = await VpsInstallOrderModel.findById(ctx.session.vpsOrderId).lean();
+    const image = await VpsImageModel.findOne({ _id: ctx.match[1], isActive: true }).lean();
+    if (!order || order.status !== "PREFLIGHT_FAILED" || !image) return void await ctx.reply("Order/image tidak tersedia.");
+    if (String(order.userId) !== String((await UserModel.findOne({ telegramId: String(ctx.from.id) }).select("_id").lean())?._id)) return void await ctx.reply("Akses order ditolak.");
+    ctx.session.vpsImageId = String(image._id);
+    try {
+      const result = await preflightCurrent(ctx);
+      if (!result) return;
+      const failures = checkImageCompatibility(image, result.preflight);
+      if (failures.length) {
+        await ctx.reply(formatPreflight(image, result.preflight, failures), { parse_mode: "HTML", reply_markup: optionsKeyboard(String(order._id)) });
+        return;
+      }
+      const diff = image.price - order.price;
+      if (diff > 0) {
+        const user = await UserModel.findOne({ telegramId: String(ctx.from.id) }).lean();
+        if (!user || user.balance < diff || !(await chargeVpsBalance(user.telegramId, diff, order.orderNumber + ":upgrade:" + image._id))) {
+          return void await ctx.reply("Saldo tidak cukup untuk upgrade image. Tambahkan saldo atau pilih image lain.");
+        }
+      } else if (diff < 0) {
+        await refundVpsBalance(String(ctx.from.id), -diff, order.orderNumber + ":downgrade:" + image._id);
+      }
+      const updated = await VpsInstallOrderModel.findByIdAndUpdate(order._id, {
+        $set: {
+          imageId: image._id,
+          imageName: image.name,
+          imageUrl: imageForFirmware(image, result.preflight.firmware),
+          firmware: result.preflight.firmware,
+          price: image.price,
+          status: "PAID",
+          currentStep: "queued",
+          progress: 1,
+          failureReason: undefined,
+          logs: [],
+        },
+      }, { new: true });
+      if (!updated) return;
+      await queue.add("vps-install", { vpsInstallOrderId: String(order._id) }, { jobId: "vps:" + order._id });
+      clearVpsSession(ctx);
+      await ctx.reply("✅ Image diganti. Pembayaran disesuaikan dengan harga image baru. Instalasi dimulai.");
+    } catch (error: unknown) {
+      await ctx.reply("❌ Preflight gagal: " + (error instanceof Error ? error.message : String(error)));
+    }
   });
 
   bot.callbackQuery(/^vps:refund:([a-f\\d]{24})$/i, async (ctx) => {
@@ -177,6 +235,23 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
         const result = await preflightCurrent(ctx);
         if (!result) return;
         const failures = checkImageCompatibility(result.image, result.preflight);
+        if (ctx.session.vpsOrderId) {
+          if (failures.length) {
+            await ctx.reply(formatPreflight(result.image, result.preflight, failures), { parse_mode: "HTML", reply_markup: optionsKeyboard(ctx.session.vpsOrderId) });
+            return;
+          }
+          const order = await VpsInstallOrderModel.findById(ctx.session.vpsOrderId).lean();
+          if (!order || order.status !== "PREFLIGHT_FAILED") {
+            clearVpsSession(ctx);
+            await ctx.reply("Order installer tidak lagi menunggu perubahan VPS.");
+            return;
+          }
+          await VpsInstallOrderModel.updateOne({ _id: order._id }, { $set: { sshHost: ctx.session.vpsHost, sshPort: ctx.session.vpsPort ?? 22, sshUsername: ctx.session.vpsUsername, sshPasswordEncrypted: encryptSecret(ctx.session.vpsPassword), imageUrl: imageForFirmware(result.image, result.preflight.firmware), firmware: result.preflight.firmware, status: "PAID", currentStep: "queued", progress: 1, failureReason: undefined, logs: [] } });
+          await queue.add("vps-install", { vpsInstallOrderId: String(order._id) }, { jobId: "vps:" + order._id });
+          clearVpsSession(ctx);
+          await ctx.reply("✅ VPS diganti. Image tetap. Instalasi dimulai.");
+          return;
+        }
         await ctx.reply(formatPreflight(result.image, result.preflight, failures), {
           parse_mode: "HTML",
           reply_markup: failures.length ? optionsKeyboard() : new InlineKeyboard().text("💳 Bayar & Install", "vps:pay").row().text("🪟 Ganti Image", "vps:change-image").text("🖥️ Ganti VPS", "vps:change-vps"),
@@ -237,6 +312,7 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
     });
 
     if (finalFailures.length) {
+      ctx.session.vpsOrderId = String(order._id);
       await ctx.reply(formatPreflight(final.image, final.preflight, finalFailures) + "\n\nPembayaran sudah ditahan. Pilih tindakan:", { parse_mode: "HTML", reply_markup: optionsKeyboard(String(order._id)) });
       return;
     }
