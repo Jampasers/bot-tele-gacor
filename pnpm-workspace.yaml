@@ -2,3 +2,5 @@ packages: []
 allowBuilds:
   esbuild: true
   msgpackr-extract: true
+  ssh2: true
+  cpu-features: false
