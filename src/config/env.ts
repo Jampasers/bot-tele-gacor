@@ -32,6 +32,7 @@ const envSchema = z.object({
   PAYMENT_EXPIRY_MINUTES: z.coerce.number().int().min(1).max(60).default(15),
   DEFAULT_CURRENCY: z.string().length(3).default("IDR"),
   ADMIN_CONTACT: z.string().default(""),
+  VPS_CREDENTIAL_SECRET: z.string().min(16),
 }).superRefine((env, ctx) => {
   const hasGojekCredentials = Boolean(env.GOJEK_EMAIL && env.GOJEK_PASSWORD);
   const hasAccessToken = Boolean(env.GOPAY_ACCESS_TOKEN);
