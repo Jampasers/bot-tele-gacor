@@ -7,6 +7,7 @@ import { logger } from "./shared/logger.js";
 import type { QueuePayload } from "./workers/queues/index.js";
 import { startPaymentVerificationWorker, startRecoveryWorker, schedulePaymentPolling } from "./workers/processors/payments.js";
 import { startFulfillmentWorker, startNotificationWorker } from "./workers/processors/orders.js";
+import { startVpsWorker } from "./workers/processors/vps.js";
 
 const config = loadConfig();
 const role = process.env.APP_ROLE ?? "all";
@@ -43,6 +44,7 @@ async function start(): Promise<void> {
       startRecoveryWorker(redis, enqueueFulfillment),
       startFulfillmentWorker(redis, telegramBot),
       startNotificationWorker(redis, telegramBot),
+      startVpsWorker(redis, telegramBot),
     );
   }
 }
