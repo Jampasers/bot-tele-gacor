@@ -92,6 +92,7 @@ export async function handleVpsAdminAction(ctx: AdminContext, input: string): Pr
   }
 
   if (action.type === "vps_postinstall") {
+    await ctx.deleteMessage().catch(() => undefined);
     const p = input.split("|").map((v) => v.trim());
     const [rdpUsername, rdpPassword, wallpaperUrl] = p;
     if (!rdpUsername || !rdpPassword || !/^https?:\\/\\//i.test(wallpaperUrl ?? "")) {
