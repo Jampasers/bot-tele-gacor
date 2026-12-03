@@ -20,11 +20,12 @@ export function createWorker<T extends QueuePayload>(input: {
   connection: Redis;
   processor: (payload: T) => Promise<void>;
   concurrency?: number;
+  timeoutMs?: number;
 }): Worker<T> {
   return new Worker<T>(input.name, async (job) => {
     await Promise.race([
       input.processor(job.data),
-      new Promise<never>((_, reject) => setTimeout(() => reject(new Error("Job timed out")), 60_000)),
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error("Job timed out")), input.timeoutMs ?? 60_000)),
     ]);
   }, { connection: input.connection, concurrency: input.concurrency ?? 5, limiter: { max: 20, duration: 1000 } });
 }
