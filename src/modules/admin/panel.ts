@@ -512,6 +512,10 @@ async function handleAction(ctx: AdminContext, input: string): Promise<boolean> 
   return false;
 }
 
+export async function openAdminPanel(ctx: AdminContext): Promise<void> {
+  await renderHome(ctx);
+}
+
 export function registerAdminPanel(bot: Bot<AdminContext>): void {
   bot.command("panel", adminOnly, async (ctx: AdminContext) => {
     if (!ctx.from) return;
