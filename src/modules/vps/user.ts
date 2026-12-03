@@ -293,7 +293,9 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
     }
 
     const finalFailures = checkImageCompatibility(final.image, final.preflight);
-    const order = await VpsInstallOrderModel.create({
+    let order;
+    try {
+      order = await VpsInstallOrderModel.create({
       orderNumber,
       userId: user._id,
       imageId: final.image._id,
@@ -310,7 +312,12 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
       progress: finalFailures.length ? 0 : 1,
       wallpaperUrl: final.image.wallpaperUrl || undefined,
       logs: finalFailures,
-    });
+      });
+    } catch (error: unknown) {
+      await refundVpsBalance(user.telegramId, result.image.price, orderNumber + ":create-failed");
+      await ctx.reply("❌ Order gagal dibuat. Pembayaran dikembalikan ke saldo.");
+      return;
+    }
 
     if (finalFailures.length) {
       ctx.session.vpsOrderId = String(order._id);
@@ -318,7 +325,15 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
       return;
     }
 
-    await queue.add("vps-install", { vpsInstallOrderId: String(order._id) }, { jobId: "vps:" + order._id });
+    try {
+      await queue.add("vps-install", { vpsInstallOrderId: String(order._id) }, { jobId: "vps:" + order._id });
+    } catch (error: unknown) {
+      await refundVpsBalance(user.telegramId, order.price, order.orderNumber + ":queue-failed");
+      await VpsInstallOrderModel.updateOne({ _id: order._id }, { $set: { status: "REFUNDED", currentStep: "queue_failed", failureReason: error instanceof Error ? error.message : String(error) } });
+      clearVpsSession(ctx);
+      await ctx.reply("❌ Queue installer gagal. Pembayaran dikembalikan ke saldo.");
+      return;
+    }
     clearVpsSession(ctx);
     await ctx.reply("💳 Pembayaran berhasil.\n\n🚀 VPS installation dimulai. Progress akan dikirim otomatis.");
   });
