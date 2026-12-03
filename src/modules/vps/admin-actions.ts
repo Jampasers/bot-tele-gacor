@@ -29,7 +29,7 @@ export async function handleVpsAdminAction(ctx: AdminContext, input: string): Pr
       return true;
     }
     const price = Number(rawPrice), minStorageGB = Number(rawStorage), minRamGB = Number(rawRam), minCpuCores = Number(rawCpu);
-    if (![price, minStorageGB, minRamGB, minCpuCores].every((v) => Number.isSafeInteger(v) && v > 0) || !name || !/^https?:\\/\\//i.test(biosUrl ?? "") || !/^https?:\\/\\//i.test(uefiUrl ?? "")) {
+    if (![price, minStorageGB, minRamGB, minCpuCores].every((v) => Number.isSafeInteger(v) && v > 0) || !name || !/^https?:\/\//i.test(biosUrl ?? "") || !/^https?:\/\//i.test(uefiUrl ?? "")) {
       await ctx.reply("Data tidak valid. URL harus http/https dan requirement harus angka positif.");
       return true;
     }
@@ -48,7 +48,7 @@ export async function handleVpsAdminAction(ctx: AdminContext, input: string): Pr
     }
     const [name, rawPrice, rawStorage, rawRam, rawCpu, biosUrl, uefiUrl, ...description] = p;
     const price = Number(rawPrice), minStorageGB = Number(rawStorage), minRamGB = Number(rawRam), minCpuCores = Number(rawCpu);
-    if (![price, minStorageGB, minRamGB, minCpuCores].every((v) => Number.isSafeInteger(v) && v > 0) || !name || !/^https?:\\/\\//i.test(biosUrl ?? "") || !/^https?:\\/\\//i.test(uefiUrl ?? "")) {
+    if (![price, minStorageGB, minRamGB, minCpuCores].every((v) => Number.isSafeInteger(v) && v > 0) || !name || !/^https?:\/\//i.test(biosUrl ?? "") || !/^https?:\/\//i.test(uefiUrl ?? "")) {
       await ctx.reply("Data tidak valid.");
       return true;
     }
@@ -66,7 +66,7 @@ export async function handleVpsAdminAction(ctx: AdminContext, input: string): Pr
 
   if (action.type === "vps_url") {
     const url = input.trim();
-    if (!/^https?:\\/\\//i.test(url)) {
+    if (!/^https?:\/\//i.test(url)) {
       await ctx.reply("URL harus http/https.");
       return true;
     }
@@ -95,7 +95,7 @@ export async function handleVpsAdminAction(ctx: AdminContext, input: string): Pr
     await ctx.deleteMessage().catch(() => undefined);
     const p = input.split("|").map((v) => v.trim());
     const [rdpUsername, rdpPassword, wallpaperUrl] = p;
-    if (!rdpUsername || !rdpPassword || !/^https?:\\/\\//i.test(wallpaperUrl ?? "")) {
+    if (!rdpUsername || !rdpPassword || !/^https?:\/\//i.test(wallpaperUrl ?? "")) {
       await ctx.reply("Format: <code>rdpUsername | rdpPassword | wallpaperURL</code>", { parse_mode: "HTML" });
       return true;
     }
@@ -157,7 +157,7 @@ export function registerVpsAdminPanel(bot: Bot<AdminContext>): void {
     await ctx.reply("➕ <b>ADD VPS IMAGE</b>\n\n<code>category | nama | harga | storageGB | ramGB | cpu | biosURL | uefiURL | deskripsi</code>", { parse_mode: "HTML", reply_markup: new InlineKeyboard().text("❌ Cancel", "vpsadmin:list") });
   });
 
-  bot.callbackQuery(/^vpsadmin:image:([a-f\\d]{24})$/i, adminOnly, async (ctx) => {
+  bot.callbackQuery(/^vpsadmin:image:([a-f\d]{24})$/i, adminOnly, async (ctx) => {
     await ctx.answerCallbackQuery();
     const image = await VpsImageModel.findById(ctx.match[1]).lean();
     if (!image) return void await ctx.reply("Image tidak ditemukan.");
@@ -177,7 +177,7 @@ export function registerVpsAdminPanel(bot: Bot<AdminContext>): void {
     await ctx.reply(text, { parse_mode: "HTML", reply_markup: kb });
   });
 
-  bot.callbackQuery(/^vpsadmin:toggle:([a-f\\d]{24})$/i, adminOnly, async (ctx) => {
+  bot.callbackQuery(/^vpsadmin:toggle:([a-f\d]{24})$/i, adminOnly, async (ctx) => {
     await ctx.answerCallbackQuery();
     const image = await VpsImageModel.findById(ctx.match[1]);
     if (!image) return void await ctx.reply("Image tidak ditemukan.");
@@ -187,43 +187,43 @@ export function registerVpsAdminPanel(bot: Bot<AdminContext>): void {
     await ctx.reply("Status image: " + (image.isActive ? "ON" : "OFF"), { reply_markup: adminKeyboard() });
   });
 
-  bot.callbackQuery(/^vpsadmin:edit:([a-f\\d]{24})$/i, adminOnly, async (ctx) => {
+  bot.callbackQuery(/^vpsadmin:edit:([a-f\d]{24})$/i, adminOnly, async (ctx) => {
     await ctx.answerCallbackQuery();
     ctx.session.adminAction = { type: "vps_edit", imageId: ctx.match[1] };
     await ctx.reply("✏️ <b>EDIT VPS IMAGE</b>\n\n<code>nama | harga | storageGB | ramGB | cpu | biosURL | uefiURL | deskripsi</code>", { parse_mode: "HTML" });
   });
 
-  bot.callbackQuery(/^vpsadmin:url:(bios|uefi):([a-f\\d]{24})$/i, adminOnly, async (ctx) => {
+  bot.callbackQuery(/^vpsadmin:url:(bios|uefi):([a-f\d]{24})$/i, adminOnly, async (ctx) => {
     await ctx.answerCallbackQuery();
     ctx.session.adminAction = { type: "vps_url", imageId: ctx.match[2], firmware: ctx.match[1] as "bios" | "uefi" };
     await ctx.reply("🔗 Kirim URL image " + ctx.match[1].toUpperCase() + ".");
   });
 
-  bot.callbackQuery(/^vpsadmin:price:([a-f\\d]{24})$/i, adminOnly, async (ctx) => {
+  bot.callbackQuery(/^vpsadmin:price:([a-f\d]{24})$/i, adminOnly, async (ctx) => {
     await ctx.answerCallbackQuery();
     ctx.session.adminAction = { type: "vps_price", imageId: ctx.match[1] };
     await ctx.reply("💰 Kirim harga baru dalam Rupiah.");
   });
 
-  bot.callbackQuery(/^vpsadmin:postinstall:([a-f\\d]{24})$/i, adminOnly, async (ctx) => {
+  bot.callbackQuery(/^vpsadmin:postinstall:([a-f\d]{24})$/i, adminOnly, async (ctx) => {
     await ctx.answerCallbackQuery();
     ctx.session.adminAction = { type: "vps_postinstall", imageId: ctx.match[1] };
     await ctx.reply("🖥️ <b>RDP + WALLPAPER</b>\n\n<code>rdpUsername | rdpPassword | wallpaperURL</code>\n\nPassword tidak akan masuk audit log.", { parse_mode: "HTML" });
   });
 
-  bot.callbackQuery(/^vpsadmin:advanced:([a-f\\d]{24})$/i, adminOnly, async (ctx) => {
+  bot.callbackQuery(/^vpsadmin:advanced:([a-f\d]{24})$/i, adminOnly, async (ctx) => {
     await ctx.answerCallbackQuery();
     ctx.session.adminAction = { type: "vps_advanced", imageId: ctx.match[1] };
     await ctx.reply("🧩 <b>ADVANCED CONFIG</b>\n\n<code>category | architecture | checksumType | checksum | description</code>", { parse_mode: "HTML" });
   });
 
-  bot.callbackQuery(/^vpsadmin:req:([a-f\\d]{24})$/i, adminOnly, async (ctx) => {
+  bot.callbackQuery(/^vpsadmin:req:([a-f\d]{24})$/i, adminOnly, async (ctx) => {
     await ctx.answerCallbackQuery();
     ctx.session.adminAction = { type: "vps_req", imageId: ctx.match[1] };
     await ctx.reply("⚙️ Kirim requirement: <code>storageGB | ramGB | cpuCores</code>", { parse_mode: "HTML" });
   });
 
-  bot.callbackQuery(/^vpsadmin:orders:(\\d+)$/i, adminOnly, async (ctx) => {
+  bot.callbackQuery(/^vpsadmin:orders:(\d+)$/i, adminOnly, async (ctx) => {
     await ctx.answerCallbackQuery();
     const page = Math.max(1, Number(ctx.match[1]));
     const size = 10;
