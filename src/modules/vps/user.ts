@@ -266,7 +266,7 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
 
   bot.callbackQuery("vps:pay", async (ctx) => {
     await ctx.answerCallbackQuery({ text: "Memvalidasi VPS..." });
-    if (!ctx.from || !ctx.session.vpsImageId || !ctx.session.vpsHost || !ctx.session.vpsUsername || !ctx.session.vpsPassword) return void await ctx.reply("Sesi installer tidak lengkap. Mulai ulang.");
+    if (!ctx.from || !ctx.session.vpsImageId || !ctx.session.vpsHost || !ctx.session.vpsUsername || ctx.session.vpsPassword === undefined) return void await ctx.reply("Sesi installer tidak lengkap. Mulai ulang.");
     const result = await preflightCurrent(ctx);
     if (!result) return;
     const failures = checkImageCompatibility(result.image, result.preflight);
