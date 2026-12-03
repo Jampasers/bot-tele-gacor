@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { Bot, InlineKeyboard } from "grammy";
 import { VpsImageModel, VpsInstallOrderModel, UserModel } from "../../database/models/index.js";
-import type { VpsImageRecord } from "../../database/models/index.js";
+import type { VpsImageRecord, VpsInstallOrderRecord } from "../../database/models/index.js";
 import type { AdminContext } from "../admin/panel.js";
 import { encryptSecret } from "./crypto.js";
 import { checkImageCompatibility, imageForFirmware, preflightVps, type VpsPreflight } from "./installer.js";
@@ -291,9 +291,9 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
     }
 
     const finalFailures = checkImageCompatibility(final.image, final.preflight);
-    let order: Awaited<ReturnType<typeof VpsInstallOrderModel.create>>;
+    let order: VpsInstallOrderRecord;
     try {
-      order = await VpsInstallOrderModel.create({
+      order = (await VpsInstallOrderModel.create({
       orderNumber,
       userId: user._id,
       imageId: final.image._id,
@@ -310,7 +310,7 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
       progress: finalFailures.length ? 0 : 1,
       wallpaperUrl: final.image.wallpaperUrl || undefined,
       logs: finalFailures,
-      });
+      })) as unknown as VpsInstallOrderRecord;
     } catch (error: unknown) {
       await refundVpsBalance(user.telegramId, result.image.price, orderNumber + ":create-failed");
       await ctx.reply("❌ Order gagal dibuat. Pembayaran dikembalikan ke saldo.");
