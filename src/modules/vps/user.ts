@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { Bot, InlineKeyboard } from "grammy";
 import { VpsImageModel, VpsInstallOrderModel, UserModel } from "../../database/models/index.js";
+import type { VpsImageRecord } from "../../database/models/index.js";
 import type { AdminContext } from "../admin/panel.js";
 import { encryptSecret } from "./crypto.js";
 import { checkImageCompatibility, imageForFirmware, preflightVps, type VpsPreflight } from "./installer.js";
@@ -18,7 +19,7 @@ function clearVpsSession(ctx: AdminContext): void {
   ctx.session.vpsOrderId = undefined;
 }
 
-function formatPreflight(image: { name: string; minStorageGB: number; minRamGB: number; minCpuCores: number }, p: VpsPreflight, failures: string[]): string {
+function formatPreflight(image: Pick<VpsImageRecord, "name" | "minStorageGB" | "minRamGB" | "minCpuCores" | "architecture">, p: VpsPreflight, failures: string[]): string {
   return [
     "🔍 <b>VPS PREFLIGHT</b>",
     "━━━━━━━━━━━━━━━━━━━━",
@@ -28,7 +29,7 @@ function formatPreflight(image: { name: string; minStorageGB: number; minRamGB: 
     "Disk: " + (p.diskBytes / 1024 ** 3).toFixed(1) + " GB · min " + image.minStorageGB + " GB " + (p.diskBytes >= image.minStorageGB * 1024 ** 3 ? "✅" : "❌"),
     "RAM: " + (p.ramBytes / 1024 ** 3).toFixed(1) + " GB · min " + image.minRamGB + " GB " + (p.ramBytes >= image.minRamGB * 1024 ** 3 ? "✅" : "❌"),
     "CPU: " + p.cpuCores + " core · min " + image.minCpuCores + " " + (p.cpuCores >= image.minCpuCores ? "✅" : "❌"),
-    "Arch: " + p.architecture + " · " + (image as { architecture: string }).architecture,
+    "Arch: " + p.architecture + " · " + image.architecture,
     "Direct disk: " + (p.directDisk ? "✅" : "❌"),
     "Tools: " + (p.toolsReady ? "✅" : "❌"),
     "",
@@ -36,11 +37,11 @@ function formatPreflight(image: { name: string; minStorageGB: number; minRamGB: 
   ].join("\n");
 }
 
-async function preflightCurrent(ctx: AdminContext): Promise<{ image: NonNullable<Awaited<ReturnType<typeof VpsImageModel.findById>>>; preflight: VpsPreflight } | null> {
+async function preflightCurrent(ctx: AdminContext): Promise<{ image: VpsImageRecord; preflight: VpsPreflight } | null> {
   const imageId = ctx.session.vpsImageId;
   const host = ctx.session.vpsHost;
   if (!imageId || !host || !ctx.session.vpsUsername || ctx.session.vpsPassword === undefined) return null;
-  const image = await VpsImageModel.findOne({ _id: imageId, isActive: true });
+  const image = await VpsImageModel.findOne({ _id: imageId, isActive: true }).lean<VpsImageRecord>();
   if (!image) {
     await ctx.reply("Image tidak tersedia.");
     clearVpsSession(ctx);
