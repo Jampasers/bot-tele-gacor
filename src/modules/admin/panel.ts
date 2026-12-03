@@ -8,10 +8,6 @@ export type AdminPanelAction =
   | { type: "edit_product"; productId: string }
   | { type: "add_stock"; productId: string }
   | { type: "remove_stock"; productId: string }
-  | { type: "clear_stock"; productId: string }
-  | { type: "delete_product"; productId: string }
-  | { type: "restore_product"; productId: string }
-  | { type: "set_status"; productId: string; active: boolean }
   | { type: "search_product" }
   | { type: "search_order" };
 
@@ -21,17 +17,30 @@ export interface AdminSession {
 
 export type AdminContext = Context & SessionFlavor<AdminSession>;
 
-const productIdPattern = /^[a-f\d]{24}$/i;
+const objectIdPattern = /^[a-f\d]{24}$/i;
+const PRODUCT_PAGE_SIZE = 8;
+
+function escapeHtml(value: string): string {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
+function compact(value: string, max: number): string {
+  return value.replace(/[\r\n\t]+/g, " ").trim().slice(0, max);
+}
 
 function mainKeyboard(): InlineKeyboard {
   return new InlineKeyboard()
-    .text("📦 Products", "panel:products")
+    .text("📦 Products", "panel:products:1")
     .text("➕ Add Product", "panel:add")
     .row()
-    .text("🧾 Transactions", "panel:transactions")
-    .text("👥 Users", "panel:users")
+    .text("🧾 Transactions", "panel:transactions:1")
+    .text("👥 Users", "panel:users:1")
     .row()
-    .text("📋 Audit Log", "panel:audit")
+    .text("📋 Audit Log", "panel:audit:1")
     .text("🔎 Search Product", "panel:search")
     .row()
     .text("🔄 Refresh", "panel:home");
@@ -40,7 +49,7 @@ function mainKeyboard(): InlineKeyboard {
 function backKeyboard(): InlineKeyboard {
   return new InlineKeyboard()
     .text("⬅️ Panel", "panel:home")
-    .text("📦 Products", "panel:products");
+    .text("📦 Products", "panel:products:1");
 }
 
 function productActions(productId: string, active: boolean): InlineKeyboard {
@@ -51,21 +60,13 @@ function productActions(productId: string, active: boolean): InlineKeyboard {
     .text("📤 Remove Stock", "panel:stock:remove:" + productId)
     .text("📊 Stock", "panel:stock:view:" + productId)
     .row()
-    .text("🧹 Clear Stock", "panel:stock:clear:" + productId)
+    .text("🧹 Clear Stock", "panel:confirm:clear:" + productId)
     .text(active ? "🔴 Disable" : "🟢 Enable", "panel:status:" + (active ? "off:" : "on:") + productId)
     .row()
-    .text(active ? "🗑️ Disable Product" : "♻️ Restore Product", "panel:" + (active ? "delete:" : "restore:") + productId)
+    .text(active ? "🗑️ Disable Product" : "♻️ Restore Product", "panel:confirm:" + (active ? "disable:" : "restore:") + productId)
     .row()
-    .text("⬅️ Products", "panel:products")
+    .text("⬅️ Products", "panel:products:1")
     .text("🏠 Panel", "panel:home");
-}
-
-function escapeHtml(value: string): string {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
 }
 
 async function renderHome(ctx: AdminContext, edit = false): Promise<void> {
@@ -89,7 +90,7 @@ async function renderHome(ctx: AdminContext, edit = false): Promise<void> {
     "✅ Paid         <b>" + paid + "</b>",
     "❌ Failed       <b>" + failed + "</b>",
     "",
-    "Semua aksi di bawah menggunakan admin guard.",
+    "Pilih menu di bawah. CRUD produk dilakukan dari panel.",
   ].join("\n");
 
   if (edit && ctx.callbackQuery?.message) {
@@ -99,46 +100,57 @@ async function renderHome(ctx: AdminContext, edit = false): Promise<void> {
   }
 }
 
-async function renderProducts(ctx: AdminContext, edit = false): Promise<void> {
+async function renderProducts(ctx: AdminContext, page = 1, edit = false): Promise<void> {
+  const total = await ProductModel.countDocuments();
+  const pages = Math.max(1, Math.ceil(total / PRODUCT_PAGE_SIZE));
+  const safePage = Math.min(Math.max(page, 1), pages);
   const products = await ProductModel.find()
     .select("name price isActive stock")
     .sort({ createdAt: -1 })
-    .limit(30)
+    .skip((safePage - 1) * PRODUCT_PAGE_SIZE)
+    .limit(PRODUCT_PAGE_SIZE)
     .lean();
 
-  const rows = products.map((product, index) => {
-    const label =
-      (product.isActive ? "🟢" : "🔴") +
-      " " +
-      (index + 1) +
-      ". " +
-      escapeHtml(product.name) +
-      " · Rp" +
-      product.price.toLocaleString("id-ID") +
-      " · " +
-      product.stock.length +
-      " stok";
+  const header = [
+    "📦 <b>PRODUCT MANAGEMENT</b>",
+    "<code>NO  PRODUCT                 PRICE       STK STATUS</code>",
+    "<code>────────────────────────────────────────────────</code>",
+  ];
 
-    return { id: String(product._id), label };
-  });
+  const table = products.length
+    ? products.map((product, index) => {
+        const no = String((safePage - 1) * PRODUCT_PAGE_SIZE + index + 1).padStart(2, " ");
+        const name = compact(product.name, 21).padEnd(21, " ");
+        const price = ("Rp" + product.price.toLocaleString("id-ID")).padStart(10, " ");
+        const stock = String(product.stock.length).padStart(3, " ");
+        const status = product.isActive ? "ON " : "OFF";
+        return no + "  " + name + "  " + price + "  " + stock + "  " + status;
+      }).join("\n")
+    : "Belum ada produk.";
 
   const keyboard = new InlineKeyboard();
-  for (const row of rows) {
-    keyboard.text(row.label.slice(0, 64), "panel:product:" + row.id).row();
+  for (const product of products) {
+    const number = products.indexOf(product) + 1;
+    keyboard.text(
+      number + ". " + compact(product.name, 24),
+      "panel:product:" + String(product._id),
+    ).row();
   }
-  keyboard
-    .text("➕ Add Product", "panel:add")
+
+  if (safePage > 1) keyboard.text("‹ Prev", "panel:products:" + (safePage - 1));
+  keyboard.text("· " + safePage + "/" + pages + " ·", "panel:products:" + safePage);
+  if (safePage < pages) keyboard.text("Next ›", "panel:products:" + (safePage + 1));
+  keyboard.row()
+    .text("➕ Add", "panel:add")
     .text("🔎 Search", "panel:search")
     .row()
     .text("⬅️ Panel", "panel:home");
 
   const text = [
-    "📦 <b>PRODUCT MANAGEMENT</b>",
-    "━━━━━━━━━━━━━━━━━━━━",
+    ...header,
+    "<code>" + table + "</code>",
     "",
-    rows.length ? "Pilih produk:" : "Belum ada produk.",
-    "",
-    "Total ditampilkan: <b>" + rows.length + "</b>",
+    "Total: <b>" + total + "</b> · Page <b>" + safePage + "/" + pages + "</b>",
   ].join("\n");
 
   if (edit && ctx.callbackQuery?.message) {
@@ -149,7 +161,7 @@ async function renderProducts(ctx: AdminContext, edit = false): Promise<void> {
 }
 
 async function renderProduct(ctx: AdminContext, id: string, edit = false): Promise<void> {
-  if (!productIdPattern.test(id)) {
+  if (!objectIdPattern.test(id)) {
     await ctx.reply("ID produk tidak valid.");
     return;
   }
@@ -189,28 +201,38 @@ async function renderProduct(ctx: AdminContext, id: string, edit = false): Promi
   }
 }
 
-async function renderTransactions(ctx: AdminContext, edit = false): Promise<void> {
+async function renderTransactions(ctx: AdminContext, page = 1, edit = false): Promise<void> {
+  const pageSize = 10;
+  const total = await OrderModel.countDocuments();
+  const pages = Math.max(1, Math.ceil(total / pageSize));
+  const safePage = Math.min(Math.max(page, 1), pages);
   const orders = await OrderModel.find()
     .select("orderNumber status total userId createdAt")
     .sort({ createdAt: -1 })
-    .limit(20)
+    .skip((safePage - 1) * pageSize)
+    .limit(pageSize)
     .lean();
-
-  const orderLines = orders.length
-    ? orders.map((order) => "#" + order.orderNumber + " · " + order.status + " · Rp" + order.total.toLocaleString("id-ID"))
-    : ["Belum ada transaksi."];
 
   const text = [
     "🧾 <b>TRANSACTIONS</b>",
-    "━━━━━━━━━━━━━━━━━━━━",
+    "<code>ORDER          STATUS             TOTAL</code>",
+    "<code>────────────────────────────────────────</code>",
+    "<code>" + (orders.length
+      ? orders.map((order) =>
+          compact(order.orderNumber, 14).padEnd(14, " ") + "  " +
+          compact(order.status, 18).padEnd(18, " ") + "  Rp" +
+          order.total.toLocaleString("id-ID"),
+        ).join("\n")
+      : "Belum ada transaksi.") + "</code>",
     "",
-    ...orderLines,
+    "Total: <b>" + total + "</b> · Page <b>" + safePage + "/" + pages + "</b>",
   ].join("\n");
 
-  const keyboard = new InlineKeyboard()
-    .text("🔎 Cari Order", "panel:searchorder")
-    .row()
-    .text("⬅️ Panel", "panel:home");
+  const keyboard = new InlineKeyboard().text("🔎 Cari Order", "panel:searchorder").row();
+  if (safePage > 1) keyboard.text("‹ Prev", "panel:transactions:" + (safePage - 1));
+  keyboard.text("· " + safePage + "/" + pages + " ·", "panel:transactions:" + safePage);
+  if (safePage < pages) keyboard.text("Next ›", "panel:transactions:" + (safePage + 1));
+  keyboard.row().text("⬅️ Panel", "panel:home");
 
   if (edit && ctx.callbackQuery?.message) {
     await ctx.editMessageText(text, { parse_mode: "HTML", reply_markup: keyboard });
@@ -219,67 +241,82 @@ async function renderTransactions(ctx: AdminContext, edit = false): Promise<void
   }
 }
 
-async function renderUsers(ctx: AdminContext, edit = false): Promise<void> {
-  const [total, users] = await Promise.all([
-    UserModel.countDocuments(),
-    UserModel.find()
-      .select("telegramId username firstName lastName balance createdAt")
-      .sort({ createdAt: -1 })
-      .limit(20)
-      .lean(),
-  ]);
+async function renderUsers(ctx: AdminContext, page = 1, edit = false): Promise<void> {
+  const pageSize = 10;
+  const total = await UserModel.countDocuments();
+  const pages = Math.max(1, Math.ceil(total / pageSize));
+  const safePage = Math.min(Math.max(page, 1), pages);
+  const users = await UserModel.find()
+    .select("telegramId username firstName balance")
+    .sort({ createdAt: -1 })
+    .skip((safePage - 1) * pageSize)
+    .limit(pageSize)
+    .lean();
 
   const text = [
     "👥 <b>USERS</b>",
-    "━━━━━━━━━━━━━━━━━━━━",
+    "<code>TELEGRAM ID       USER                 BALANCE</code>",
+    "<code>──────────────────────────────────────────────</code>",
+    "<code>" + (users.length
+      ? users.map((user) =>
+          compact(user.telegramId, 17).padEnd(17, " ") + "  " +
+          compact(user.username ? "@" + user.username : user.firstName, 20).padEnd(20, " ") + "  Rp" +
+          user.balance.toLocaleString("id-ID"),
+        ).join("\n")
+      : "Belum ada user.") + "</code>",
     "",
-    "Total: <b>" + total + "</b>",
-    "",
-    ...users.map(
-      (user) =>
-        "<code>" +
-        escapeHtml(user.telegramId) +
-        "</code> · " +
-        escapeHtml(user.username ? "@" + user.username : user.firstName) +
-        " · Rp" +
-        user.balance.toLocaleString("id-ID"),
-    ),
+    "Total: <b>" + total + "</b> · Page <b>" + safePage + "/" + pages + "</b>",
   ].join("\n");
 
+  const keyboard = new InlineKeyboard();
+  if (safePage > 1) keyboard.text("‹ Prev", "panel:users:" + (safePage - 1));
+  keyboard.text("· " + safePage + "/" + pages + " ·", "panel:users:" + safePage);
+  if (safePage < pages) keyboard.text("Next ›", "panel:users:" + (safePage + 1));
+  keyboard.row().text("⬅️ Panel", "panel:home");
+
   if (edit && ctx.callbackQuery?.message) {
-    await ctx.editMessageText(text, { parse_mode: "HTML", reply_markup: backKeyboard() });
+    await ctx.editMessageText(text, { parse_mode: "HTML", reply_markup: keyboard });
   } else {
-    await ctx.reply(text, { parse_mode: "HTML", reply_markup: backKeyboard() });
+    await ctx.reply(text, { parse_mode: "HTML", reply_markup: keyboard });
   }
 }
 
-async function renderAudit(ctx: AdminContext, edit = false): Promise<void> {
-  const logs = await AuditLogModel.find().sort({ createdAt: -1 }).limit(30).lean();
+async function renderAudit(ctx: AdminContext, page = 1, edit = false): Promise<void> {
+  const pageSize = 10;
+  const total = await AuditLogModel.countDocuments();
+  const pages = Math.max(1, Math.ceil(total / pageSize));
+  const safePage = Math.min(Math.max(page, 1), pages);
+  const logs = await AuditLogModel.find()
+    .sort({ createdAt: -1 })
+    .skip((safePage - 1) * pageSize)
+    .limit(pageSize)
+    .lean();
 
   const text = [
     "📋 <b>AUDIT LOG</b>",
-    "━━━━━━━━━━━━━━━━━━━━",
     "",
     ...(logs.length
-      ? logs.map(
-          (log) =>
-            (log.createdAt?.toISOString() ?? "—") +
-            " · <code>" +
-            escapeHtml(log.actorId) +
-            "</code> · " +
-            escapeHtml(log.action) +
-            " · " +
-            escapeHtml(log.resource) +
-            "/" +
-            escapeHtml(log.resourceId),
+      ? logs.map((log) =>
+          (log.createdAt?.toISOString() ?? "—") + " · <code>" +
+          escapeHtml(log.actorId) + "</code> · " +
+          escapeHtml(log.action) + " · " +
+          escapeHtml(log.resource) + "/" + escapeHtml(log.resourceId),
         )
       : ["Audit log kosong."]),
+    "",
+    "Total: <b>" + total + "</b> · Page <b>" + safePage + "/" + pages + "</b>",
   ].join("\n");
 
+  const keyboard = new InlineKeyboard();
+  if (safePage > 1) keyboard.text("‹ Prev", "panel:audit:" + (safePage - 1));
+  keyboard.text("· " + safePage + "/" + pages + " ·", "panel:audit:" + safePage);
+  if (safePage < pages) keyboard.text("Next ›", "panel:audit:" + (safePage + 1));
+  keyboard.row().text("⬅️ Panel", "panel:home");
+
   if (edit && ctx.callbackQuery?.message) {
-    await ctx.editMessageText(text, { parse_mode: "HTML", reply_markup: backKeyboard() });
+    await ctx.editMessageText(text, { parse_mode: "HTML", reply_markup: keyboard });
   } else {
-    await ctx.reply(text, { parse_mode: "HTML", reply_markup: backKeyboard() });
+    await ctx.reply(text, { parse_mode: "HTML", reply_markup: keyboard });
   }
 }
 
@@ -295,17 +332,15 @@ async function handleAction(ctx: AdminContext, input: string): Promise<boolean> 
   const action = ctx.session.adminAction;
   if (!action) return false;
 
-  ctx.session.adminAction = undefined;
-
   if (action.type === "add_product") {
     const parsed = parseProductInput(input);
     if (!parsed) {
       await ctx.reply("Format salah.\n\n<code>harga | nama | deskripsi</code>", { parse_mode: "HTML" });
-      ctx.session.adminAction = action;
       return true;
     }
 
     const product = await ProductModel.create(parsed);
+    ctx.session.adminAction = undefined;
     await writeAdminAudit({
       actorId: String(ctx.from?.id ?? "unknown"),
       action: "PRODUCT_CREATE",
@@ -313,9 +348,7 @@ async function handleAction(ctx: AdminContext, input: string): Promise<boolean> 
       resourceId: String(product._id),
       metadata: { price: product.price, name: product.name },
     });
-
-    await ctx.reply("✅ Produk berhasil dibuat.\n\n<code>" + product._id + "</code> · " + escapeHtml(product.name), {
-      parse_mode: "HTML",
+    await ctx.reply("✅ Produk berhasil dibuat.", {
       reply_markup: productActions(String(product._id), true),
     });
     return true;
@@ -329,7 +362,6 @@ async function handleAction(ctx: AdminContext, input: string): Promise<boolean> 
 
     if (!Number.isSafeInteger(price) || price < 1 || !name || name.length > 100 || description.length > 500) {
       await ctx.reply("Format salah.\n\n<code>harga | nama | deskripsi</code>", { parse_mode: "HTML" });
-      ctx.session.adminAction = action;
       return true;
     }
 
@@ -340,10 +372,12 @@ async function handleAction(ctx: AdminContext, input: string): Promise<boolean> 
     ).select("name price isActive stock");
 
     if (!product) {
+      ctx.session.adminAction = undefined;
       await ctx.reply("Produk tidak ditemukan.");
       return true;
     }
 
+    ctx.session.adminAction = undefined;
     await writeAdminAudit({
       actorId: String(ctx.from?.id ?? "unknown"),
       action: "PRODUCT_UPDATE",
@@ -351,16 +385,16 @@ async function handleAction(ctx: AdminContext, input: string): Promise<boolean> 
       resourceId: action.productId,
       metadata: { price, name },
     });
-
-    await ctx.reply("✅ Produk diperbarui.", { reply_markup: productActions(action.productId, product.isActive) });
+    await ctx.reply("✅ Produk diperbarui.", {
+      reply_markup: productActions(action.productId, product.isActive),
+    });
     return true;
   }
 
   if (action.type === "add_stock") {
     const parsed = parseStockInput(action.productId + "\n" + input);
     if (!parsed) {
-      await ctx.reply("Stok tidak valid. Kirim satu item per baris, maksimal 100 item.");
-      ctx.session.adminAction = action;
+      await ctx.reply("Stok tidak valid. Satu item per baris, maksimal 100 item.");
       return true;
     }
 
@@ -371,10 +405,12 @@ async function handleAction(ctx: AdminContext, input: string): Promise<boolean> 
     ).select("name stock isActive");
 
     if (!product) {
+      ctx.session.adminAction = undefined;
       await ctx.reply("Produk tidak ditemukan.");
       return true;
     }
 
+    ctx.session.adminAction = undefined;
     await writeAdminAudit({
       actorId: String(ctx.from?.id ?? "unknown"),
       action: "PRODUCT_STOCK_ADD",
@@ -382,11 +418,9 @@ async function handleAction(ctx: AdminContext, input: string): Promise<boolean> 
       resourceId: action.productId,
       metadata: { count: parsed.items.length },
     });
-
-    await ctx.reply(
-      "✅ " + parsed.items.length + " item stok ditambahkan.\nStok sekarang: <b>" + product.stock.length + "</b>.",
-      { parse_mode: "HTML", reply_markup: productActions(action.productId, product.isActive) },
-    );
+    await ctx.reply("✅ " + parsed.items.length + " item stok ditambahkan. Stok sekarang: " + product.stock.length + ".", {
+      reply_markup: productActions(action.productId, product.isActive),
+    });
     return true;
   }
 
@@ -394,18 +428,17 @@ async function handleAction(ctx: AdminContext, input: string): Promise<boolean> 
     const count = Number(input.trim());
     if (!Number.isSafeInteger(count) || count < 1 || count > 1000) {
       await ctx.reply("Kirim jumlah stok yang valid, misalnya <code>5</code>.", { parse_mode: "HTML" });
-      ctx.session.adminAction = action;
       return true;
     }
 
     const product = await ProductModel.findById(action.productId).select("name stock isActive").lean();
     if (!product) {
+      ctx.session.adminAction = undefined;
       await ctx.reply("Produk tidak ditemukan.");
       return true;
     }
     if (product.stock.length < count) {
       await ctx.reply("Stok tidak cukup. Tersedia: " + product.stock.length + ".");
-      ctx.session.adminAction = action;
       return true;
     }
 
@@ -413,7 +446,7 @@ async function handleAction(ctx: AdminContext, input: string): Promise<boolean> 
       { _id: action.productId },
       { $set: { stock: product.stock.slice(0, product.stock.length - count) } },
     );
-
+    ctx.session.adminAction = undefined;
     await writeAdminAudit({
       actorId: String(ctx.from?.id ?? "unknown"),
       action: "PRODUCT_STOCK_REMOVE",
@@ -421,7 +454,6 @@ async function handleAction(ctx: AdminContext, input: string): Promise<boolean> 
       resourceId: action.productId,
       metadata: { count },
     });
-
     await ctx.reply("🧹 " + count + " item stok dihapus.", {
       reply_markup: productActions(action.productId, product.isActive),
     });
@@ -432,7 +464,6 @@ async function handleAction(ctx: AdminContext, input: string): Promise<boolean> 
     const query = input.trim();
     if (!query || query.length > 100) {
       await ctx.reply("Keyword tidak valid.");
-      ctx.session.adminAction = action;
       return true;
     }
 
@@ -440,11 +471,9 @@ async function handleAction(ctx: AdminContext, input: string): Promise<boolean> 
     const regex = new RegExp(escaped, "i");
     const products = await ProductModel.find({
       $or: [{ name: regex }, { description: regex }, { providerProductId: regex }],
-    })
-      .select("name price isActive stock")
-      .limit(30)
-      .lean();
+    }).select("name price isActive stock").limit(30).lean();
 
+    ctx.session.adminAction = undefined;
     await writeAdminAudit({
       actorId: String(ctx.from?.id ?? "unknown"),
       action: "PRODUCT_SEARCH",
@@ -456,23 +485,22 @@ async function handleAction(ctx: AdminContext, input: string): Promise<boolean> 
     const keyboard = new InlineKeyboard();
     for (const product of products) {
       keyboard.text(
-        (product.isActive ? "🟢 " : "🔴 ") + product.name.slice(0, 45),
+        (product.isActive ? "🟢 " : "🔴 ") + compact(product.name, 35),
         "panel:product:" + String(product._id),
       ).row();
     }
-    keyboard.text("⬅️ Products", "panel:products");
+    keyboard.text("⬅️ Products", "panel:products:1");
 
     await ctx.reply(
       products.length
-        ? "🔎 <b>HASIL PENCARIAN</b>\n\n" + products.map(
-            (product) =>
-              "• " +
-              escapeHtml(product.name) +
-              " · Rp" +
-              product.price.toLocaleString("id-ID") +
-              " · stok " +
-              product.stock.length,
-          ).join("\n")
+        ? "🔎 <b>HASIL PENCARIAN</b>\n\n<code>" +
+          products.map((product) =>
+            compact(product.name, 30).padEnd(30, " ") + "  Rp" +
+            product.price.toLocaleString("id-ID").padStart(10, " ") + "  " +
+            String(product.stock.length).padStart(3, " ") + "  " +
+            (product.isActive ? "ON" : "OFF"),
+          ).join("\n") +
+          "</code>"
         : "Produk tidak ditemukan.",
       { parse_mode: "HTML", reply_markup: keyboard },
     );
@@ -482,9 +510,10 @@ async function handleAction(ctx: AdminContext, input: string): Promise<boolean> 
   if (action.type === "search_order") {
     const query = input.trim();
     const order = await OrderModel.findOne({
-      $or: [{ orderNumber: query }, ...(productIdPattern.test(query) ? [{ _id: query }] : [])],
+      $or: [{ orderNumber: query }, ...(objectIdPattern.test(query) ? [{ _id: query }] : [])],
     }).lean();
 
+    ctx.session.adminAction = undefined;
     await writeAdminAudit({
       actorId: String(ctx.from?.id ?? "unknown"),
       action: "ORDER_SEARCH",
@@ -497,10 +526,10 @@ async function handleAction(ctx: AdminContext, input: string): Promise<boolean> 
         ? [
             "🧾 <b>ORDER DETAIL</b>",
             "",
-            "Order: <code>" + order.orderNumber + "</code>",
-            "Status: <b>" + order.status + "</b>",
+            "Order: <code>" + escapeHtml(order.orderNumber) + "</code>",
+            "Status: <b>" + escapeHtml(order.status) + "</b>",
             "Total: Rp" + order.total.toLocaleString("id-ID"),
-            "User ID: <code>" + order.userId + "</code>",
+            "User ID: <code>" + escapeHtml(String(order.userId)) + "</code>",
             "Dibuat: " + order.createdAt.toISOString(),
           ].join("\n")
         : "Order tidak ditemukan.",
@@ -517,48 +546,42 @@ export async function openAdminPanel(ctx: AdminContext): Promise<void> {
 }
 
 export function registerAdminPanel(bot: Bot<AdminContext>): void {
-  bot.command("panel", adminOnly, async (ctx: AdminContext) => {
-    if (!ctx.from) return;
-    await writeAdminAudit({
-      actorId: String(ctx.from.id),
-      action: "ADMIN_PANEL_VIEW",
-      resource: "admin",
-      resourceId: String(ctx.from.id),
-    });
+  bot.command("panel", adminOnly, async (ctx) => {
     await renderHome(ctx);
   });
 
-  bot.callbackQuery("panel:home", adminOnly, async (ctx: AdminContext) => {
+  bot.callbackQuery("panel:home", adminOnly, async (ctx) => {
     await ctx.answerCallbackQuery();
+    ctx.session.adminAction = undefined;
     await renderHome(ctx, true);
   });
 
-  bot.callbackQuery("panel:products", adminOnly, async (ctx: AdminContext) => {
+  bot.callbackQuery(/^panel:products:(\d+)$/i, adminOnly, async (ctx) => {
     await ctx.answerCallbackQuery();
-    await renderProducts(ctx, true);
+    await renderProducts(ctx, Number(ctx.match[1]), true);
   });
 
-  bot.callbackQuery("panel:transactions", adminOnly, async (ctx: AdminContext) => {
+  bot.callbackQuery(/^panel:transactions:(\d+)$/i, adminOnly, async (ctx) => {
     await ctx.answerCallbackQuery();
-    await renderTransactions(ctx, true);
+    await renderTransactions(ctx, Number(ctx.match[1]), true);
   });
 
-  bot.callbackQuery("panel:users", adminOnly, async (ctx: AdminContext) => {
+  bot.callbackQuery(/^panel:users:(\d+)$/i, adminOnly, async (ctx) => {
     await ctx.answerCallbackQuery();
-    await renderUsers(ctx, true);
+    await renderUsers(ctx, Number(ctx.match[1]), true);
   });
 
-  bot.callbackQuery("panel:audit", adminOnly, async (ctx: AdminContext) => {
+  bot.callbackQuery(/^panel:audit:(\d+)$/i, adminOnly, async (ctx) => {
     await ctx.answerCallbackQuery();
-    await renderAudit(ctx, true);
+    await renderAudit(ctx, Number(ctx.match[1]), true);
   });
 
-  bot.callbackQuery("panel:add", adminOnly, async (ctx: AdminContext) => {
+  bot.callbackQuery("panel:add", adminOnly, async (ctx) => {
     await ctx.answerCallbackQuery();
     await ask(ctx, { type: "add_product" }, [
       "➕ <b>ADD PRODUCT</b>",
       "",
-      "Kirim dalam format:",
+      "Kirim:",
       "<code>harga | nama | deskripsi</code>",
       "",
       "Contoh:",
@@ -566,99 +589,63 @@ export function registerAdminPanel(bot: Bot<AdminContext>): void {
     ].join("\n"));
   });
 
-  bot.callbackQuery("panel:search", adminOnly, async (ctx: AdminContext) => {
+  bot.callbackQuery("panel:search", adminOnly, async (ctx) => {
     await ctx.answerCallbackQuery();
-    await ask(ctx, { type: "search_product" }, "🔎 Kirim nama/keyword produk yang ingin dicari.");
+    await ask(ctx, { type: "search_product" }, "🔎 Kirim nama/keyword produk.");
   });
 
-  bot.callbackQuery("panel:searchorder", adminOnly, async (ctx: AdminContext) => {
+  bot.callbackQuery("panel:searchorder", adminOnly, async (ctx) => {
     await ctx.answerCallbackQuery();
     await ask(ctx, { type: "search_order" }, "🔎 Kirim Order ID atau MongoDB ObjectId.");
   });
 
-  bot.callbackQuery("panel:cancel", adminOnly, async (ctx: AdminContext) => {
+  bot.callbackQuery("panel:cancel", adminOnly, async (ctx) => {
     await ctx.answerCallbackQuery({ text: "Dibatalkan." });
     ctx.session.adminAction = undefined;
     await renderHome(ctx);
   });
 
-  bot.callbackQuery(/^panel:product:([a-f\d]{24})$/i, adminOnly, async (ctx: AdminContext) => {
+  bot.callbackQuery(/^panel:product:([a-f\d]{24})$/i, adminOnly, async (ctx) => {
     await ctx.answerCallbackQuery();
     await renderProduct(ctx, ctx.match[1], true);
   });
 
-  bot.callbackQuery(/^panel:edit:([a-f\d]{24})$/i, adminOnly, async (ctx: AdminContext) => {
+  bot.callbackQuery(/^panel:edit:([a-f\d]{24})$/i, adminOnly, async (ctx) => {
     await ctx.answerCallbackQuery();
-    const id = ctx.match[1];
-    if (!id) return;
     await ask(
       ctx,
-      { type: "edit_product", productId: id },
-      "✏️ <b>EDIT PRODUCT</b>\n\nKirim:\n<code>harga | nama | deskripsi</code>",
+      { type: "edit_product", productId: ctx.match[1] },
+      "✏️ <b>EDIT PRODUCT</b>\n\n<code>harga | nama | deskripsi</code>",
     );
   });
 
-  bot.callbackQuery(/^panel:stock:add:([a-f\d]{24})$/i, adminOnly, async (ctx: AdminContext) => {
+  bot.callbackQuery(/^panel:stock:add:([a-f\d]{24})$/i, adminOnly, async (ctx) => {
     await ctx.answerCallbackQuery();
-    const id = ctx.match[1];
-    if (!id) return;
-    await ask(ctx, { type: "add_stock", productId: id }, "📥 Kirim stok, satu item per baris. Maksimal 100 item.");
+    await ask(ctx, { type: "add_stock", productId: ctx.match[1] }, "📥 Kirim stok, satu item per baris. Maksimal 100 item.");
   });
 
-  bot.callbackQuery(/^panel:stock:remove:([a-f\d]{24})$/i, adminOnly, async (ctx: AdminContext) => {
+  bot.callbackQuery(/^panel:stock:remove:([a-f\d]{24})$/i, adminOnly, async (ctx) => {
     await ctx.answerCallbackQuery();
-    const id = ctx.match[1];
-    if (!id) return;
-    await ask(ctx, { type: "remove_stock", productId: id }, "📤 Kirim jumlah stok yang mau dihapus.");
+    await ask(ctx, { type: "remove_stock", productId: ctx.match[1] }, "📤 Kirim jumlah stok yang mau dihapus.");
   });
 
-  bot.callbackQuery(/^panel:stock:clear:([a-f\d]{24})$/i, adminOnly, async (ctx: AdminContext) => {
-    await ctx.answerCallbackQuery({ text: "Stok akan dikosongkan." });
+  bot.callbackQuery(/^panel:stock:view:([a-f\d]{24})$/i, adminOnly, async (ctx) => {
+    await ctx.answerCallbackQuery();
     const id = ctx.match[1];
-    if (!id) return;
     const product = await ProductModel.findById(id).select("name isActive stock").lean();
     if (!product) return void await ctx.reply("Produk tidak ditemukan.");
-    await ProductModel.updateOne({ _id: id }, { $set: { stock: [] } });
-    await writeAdminAudit({
-      actorId: String(ctx.from?.id ?? "unknown"),
-      action: "PRODUCT_STOCK_CLEAR",
-      resource: "product",
-      resourceId: id,
-      metadata: { removedCount: product.stock.length },
-    });
-    await renderProduct(ctx, id);
-  });
-
-  bot.callbackQuery(/^panel:stock:view:([a-f\d]{24})$/i, adminOnly, async (ctx: AdminContext) => {
-    await ctx.answerCallbackQuery();
-    const id = ctx.match[1];
-    if (!id) return;
-    const product = await ProductModel.findById(id).select("name isActive stock").lean();
-    if (!product) return void ctx.reply("Produk tidak ditemukan.");
-    await writeAdminAudit({
-      actorId: String(ctx.from?.id ?? "unknown"),
-      action: "PRODUCT_STOCK_VIEW",
-      resource: "product",
-      resourceId: id,
-      metadata: { count: product.stock.length },
-    });
     await ctx.reply(
       "📦 <b>" + escapeHtml(product.name) + "</b>\nStok tersedia: <b>" + product.stock.length + "</b>\n\nIsi stok tidak ditampilkan.",
       { parse_mode: "HTML", reply_markup: productActions(id, product.isActive) },
     );
   });
 
-  bot.callbackQuery(/^panel:status:(on|off):([a-f\d]{24})$/i, adminOnly, async (ctx: AdminContext) => {
+  bot.callbackQuery(/^panel:status:(on|off):([a-f\d]{24})$/i, adminOnly, async (ctx) => {
     await ctx.answerCallbackQuery();
     const active = ctx.match[1] === "on";
     const id = ctx.match[2];
-    if (!id) return;
-    const product = await ProductModel.findByIdAndUpdate(
-      id,
-      { $set: { isActive: active } },
-      { new: true },
-    ).select("name isActive");
-    if (!product) return void ctx.reply("Produk tidak ditemukan.");
+    const product = await ProductModel.findByIdAndUpdate(id, { $set: { isActive: active } }, { new: true }).select("name isActive");
+    if (!product) return void await ctx.reply("Produk tidak ditemukan.");
     await writeAdminAudit({
       actorId: String(ctx.from?.id ?? "unknown"),
       action: "PRODUCT_STATUS_CHANGE",
@@ -669,28 +656,63 @@ export function registerAdminPanel(bot: Bot<AdminContext>): void {
     await renderProduct(ctx, id);
   });
 
-  bot.callbackQuery(/^panel:(delete|restore):([a-f\d]{24})$/i, adminOnly, async (ctx: AdminContext) => {
+  bot.callbackQuery(/^panel:confirm:(clear|disable|restore):([a-f\d]{24})$/i, adminOnly, async (ctx) => {
     await ctx.answerCallbackQuery();
     const action = ctx.match[1];
     const id = ctx.match[2];
-    if (!id) return;
-    const active = action === "restore";
-    const product = await ProductModel.findByIdAndUpdate(
-      id,
-      { $set: { isActive: active } },
-      { new: true },
-    ).select("name isActive");
-    if (!product) return void ctx.reply("Produk tidak ditemukan.");
-    await writeAdminAudit({
-      actorId: String(ctx.from?.id ?? "unknown"),
-      action: active ? "PRODUCT_ENABLE" : "PRODUCT_DISABLE",
-      resource: "product",
-      resourceId: id,
+    const product = await ProductModel.findById(id).select("name isActive stock").lean();
+    if (!product) return void await ctx.reply("Produk tidak ditemukan.");
+
+    const isClear = action === "clear";
+    const isDisable = action === "disable";
+    const title = isClear ? "KOSONGKAN STOK" : isDisable ? "NONAKTIFKAN PRODUK" : "RESTORE PRODUK";
+    const warning = isClear
+      ? "Semua " + product.stock.length + " item stok akan dihapus."
+      : isDisable
+        ? "Produk tidak akan tampil/terjual sebagai produk aktif. Stok tetap aman."
+        : "Produk akan diaktifkan kembali.";
+
+    const keyboard = new InlineKeyboard()
+      .text("✅ Ya, lanjut", "panel:confirmyes:" + action + ":" + id)
+      .text("❌ Batal", "panel:product:" + id);
+
+    await ctx.reply("⚠️ <b>" + title + "</b>\n\n" + escapeHtml(warning) + "\n\nLanjut?", {
+      parse_mode: "HTML",
+      reply_markup: keyboard,
     });
+  });
+
+  bot.callbackQuery(/^panel:confirmyes:(clear|disable|restore):([a-f\d]{24})$/i, adminOnly, async (ctx) => {
+    await ctx.answerCallbackQuery({ text: "Diproses..." });
+    const action = ctx.match[1];
+    const id = ctx.match[2];
+    const product = await ProductModel.findById(id).select("name isActive stock").lean();
+    if (!product) return void await ctx.reply("Produk tidak ditemukan.");
+
+    if (action === "clear") {
+      await ProductModel.updateOne({ _id: id }, { $set: { stock: [] } });
+      await writeAdminAudit({
+        actorId: String(ctx.from?.id ?? "unknown"),
+        action: "PRODUCT_STOCK_CLEAR",
+        resource: "product",
+        resourceId: id,
+        metadata: { removedCount: product.stock.length },
+      });
+    } else {
+      const active = action === "restore";
+      await ProductModel.updateOne({ _id: id }, { $set: { isActive: active } });
+      await writeAdminAudit({
+        actorId: String(ctx.from?.id ?? "unknown"),
+        action: active ? "PRODUCT_ENABLE" : "PRODUCT_DISABLE",
+        resource: "product",
+        resourceId: id,
+      });
+    }
+
     await renderProduct(ctx, id);
   });
 
-  bot.on("message:text", adminOnly, async (ctx: AdminContext) => {
+  bot.on("message:text", adminOnly, async (ctx) => {
     if (!ctx.from || ctx.message.text.startsWith("/")) return;
     if (!ctx.session.adminAction) return;
     await handleAction(ctx, ctx.message.text);
