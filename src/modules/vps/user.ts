@@ -154,7 +154,7 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
         },
       }, { new: true });
       if (!updated) return;
-      await queue.add("vps-install", { vpsInstallOrderId: String(order._id) }, { jobId: "vps:" + order._id });
+      await queue.add("vps-install", { vpsInstallOrderId: String(order._id) }, { jobId: "vps:" + order._id, attempts: 1 });
       clearVpsSession(ctx);
       await ctx.reply("✅ Image diganti. Pembayaran disesuaikan dengan harga image baru. Instalasi dimulai.");
     } catch (error: unknown) {
@@ -245,7 +245,7 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
             return;
           }
           await VpsInstallOrderModel.updateOne({ _id: order._id }, { $set: { sshHost: ctx.session.vpsHost, sshPort: ctx.session.vpsPort ?? 22, sshUsername: ctx.session.vpsUsername, sshPasswordEncrypted: ctx.session.vpsPassword ? encryptSecret(ctx.session.vpsPassword) : undefined, imageUrl: imageForFirmware(result.image, result.preflight.firmware), firmware: result.preflight.firmware, status: "PAID", currentStep: "queued", progress: 1, failureReason: undefined, logs: [] } });
-          await queue.add("vps-install", { vpsInstallOrderId: String(order._id) }, { jobId: "vps:" + order._id });
+          await queue.add("vps-install", { vpsInstallOrderId: String(order._id) }, { jobId: "vps:" + order._id, attempts: 1 });
           clearVpsSession(ctx);
           await ctx.reply("✅ VPS diganti. Image tetap. Instalasi dimulai.");
           return;
@@ -323,7 +323,7 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
     }
 
     try {
-      await queue.add("vps-install", { vpsInstallOrderId: String(order._id) }, { jobId: "vps:" + order._id });
+      await queue.add("vps-install", { vpsInstallOrderId: String(order._id) }, { jobId: "vps:" + order._id, attempts: 1 });
     } catch (error: unknown) {
       await refundVpsBalance(user.telegramId, order.price, order.orderNumber + ":queue-failed");
       await VpsInstallOrderModel.updateOne({ _id: order._id }, { $set: { status: "REFUNDED", currentStep: "queue_failed", failureReason: error instanceof Error ? error.message : String(error) } });
