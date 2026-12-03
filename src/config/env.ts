@@ -22,7 +22,7 @@ const envSchema = z.object({
   REDIS_URL: z.string().url(),
   ADMIN_TELEGRAM_IDS: z.string().default(""),
   PAYMENT_PROVIDER: z.literal("gobiz").default("gobiz"),
-  GOPAY_MERCHANT_ID: optionalString(),
+  GOPAY_MERCHANT_ID: z.string().min(1),
   GOJEK_EMAIL: optionalEmail(),
   GOJEK_PASSWORD: optionalString(),
   GOPAY_ACCESS_TOKEN: optionalString(),
