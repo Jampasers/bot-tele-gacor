@@ -61,9 +61,9 @@ function productActions(productId: string, active: boolean): InlineKeyboard {
     .text("📊 Stock", "panel:stock:view:" + productId)
     .row()
     .text("🧹 Clear Stock", "panel:confirm:clear:" + productId)
-    .text(active ? "🔴 Disable" : "🟢 Enable", "panel:status:" + (active ? "off:" : "on:") + productId)
+    .text(active ? "🔴 Disable" : "🟢 Enable", active ? "panel:confirm:disable:" + productId : "panel:status:on:" + productId)
     .row()
-    .text(active ? "🗑️ Disable Product" : "♻️ Restore Product", "panel:confirm:" + (active ? "disable:" : "restore:") + productId)
+    .text(active ? "🗑️ Delete/Disable" : "♻️ Restore Product", active ? "panel:confirm:disable:" + productId : "panel:status:on:" + productId)
     .row()
     .text("⬅️ Products", "panel:products:1")
     .text("🏠 Panel", "panel:home");
@@ -148,7 +148,7 @@ async function renderProducts(ctx: AdminContext, page = 1, edit = false): Promis
 
   const text = [
     ...header,
-    "<code>" + table + "</code>",
+    "<pre>" + escapeHtml(table) + "</pre>",
     "",
     "Total: <b>" + total + "</b> · Page <b>" + safePage + "/" + pages + "</b>",
   ].join("\n");
@@ -499,8 +499,8 @@ async function handleAction(ctx: AdminContext, input: string): Promise<boolean> 
             product.price.toLocaleString("id-ID").padStart(10, " ") + "  " +
             String(product.stock.length).padStart(3, " ") + "  " +
             (product.isActive ? "ON" : "OFF"),
-          ).join("\n") +
-          "</code>"
+          ).join("\n")) +
+          "</pre>"
         : "Produk tidak ditemukan.",
       { parse_mode: "HTML", reply_markup: keyboard },
     );
