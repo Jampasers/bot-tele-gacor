@@ -518,7 +518,7 @@ async function handleAction(ctx: AdminContext, input: string): Promise<boolean> 
             product.price.toLocaleString("id-ID").padStart(10, " ") + "  " +
             String(product.stock.length).padStart(3, " ") + "  " +
             (product.isActive ? "ON" : "OFF"),
-          ).join("\n")) +
+          ).join("\n") +
           "</pre>"
         : "Produk tidak ditemukan.",
       { parse_mode: "HTML", reply_markup: keyboard },
