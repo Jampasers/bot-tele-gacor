@@ -10,6 +10,7 @@ import { registerAdminCommands } from "../modules/admin/commands.js";
 import { registerAdminPanel, type AdminContext, type AdminSession } from "../modules/admin/panel.js";
 import { parseProductInput, parseStockInput } from "../modules/admin/input.js";
 import { createQueues, createRedisConnection } from "../workers/queues/index.js";
+import { registerVpsUser } from "../modules/vps/user.js";
 
 const config = loadConfig();
 const telegramBot = new Bot<AdminContext>(config.BOT_TOKEN);
@@ -44,6 +45,7 @@ async function showCatalog(ctx: Context): Promise<void> {
 function mainKeyboard(): InlineKeyboard {
   return new InlineKeyboard().text("Beli Produk", "shop").text("Pesanan Saya", "orders").row()
     .text("Cek Transaksi", "check").text("Bantuan", "help").row()
+    .text("🖥️ VPS Installer", "vps:catalog").row()
     .text("Hubungi Admin", "admin-contact");
 }
 
@@ -208,6 +210,7 @@ telegramBot.callbackQuery("check", async (ctx) => { await ctx.answerCallbackQuer
 telegramBot.command("check", async (ctx) => { await ctx.reply("Status pembayaran diperiksa otomatis dari settlement GoBiz yang terverifikasi."); });
 telegramBot.callbackQuery("help", async (ctx) => { await ctx.answerCallbackQuery(); await ctx.reply("Pilih produk, pastikan detail pesanan, lalu bayar melalui QRIS sebelum masa berlaku habis."); });
 telegramBot.callbackQuery("admin-contact", async (ctx) => { await ctx.answerCallbackQuery(); await ctx.reply(config.ADMIN_CONTACT || "Hubungi admin toko untuk bantuan."); });
+registerVpsUser(telegramBot, queues["vps-install"]);
 registerAdminPanel(telegramBot);
 registerAdminCommands(telegramBot);
 
