@@ -1,4 +1,4 @@
-import { InlineKeyboard, type Context, type SessionFlavor } from "grammy";
+import { Bot, InlineKeyboard, type Context, type SessionFlavor } from "grammy";
 import { AuditLogModel, OrderModel, ProductModel, UserModel } from "../../database/models/index.js";
 import { adminOnly, writeAdminAudit } from "./auth.js";
 import { parseProductInput, parseStockInput } from "./input.js";
@@ -512,11 +512,7 @@ async function handleAction(ctx: AdminContext, input: string): Promise<boolean> 
   return false;
 }
 
-export function registerAdminPanel(bot: {
-  command: (...args: any[]) => unknown;
-  callbackQuery: (...args: any[]) => unknown;
-  on: (...args: any[]) => unknown;
-}): void {
+export function registerAdminPanel(bot: Bot<AdminContext>): void {
   bot.command("panel", adminOnly, async (ctx: AdminContext) => {
     if (!ctx.from) return;
     await writeAdminAudit({
