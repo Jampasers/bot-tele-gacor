@@ -8,6 +8,7 @@ import type { QueuePayload } from "./workers/queues/index.js";
 import { startPaymentVerificationWorker, startRecoveryWorker, schedulePaymentPolling } from "./workers/processors/payments.js";
 import { startFulfillmentWorker, startNotificationWorker } from "./workers/processors/orders.js";
 import { startVpsWorker } from "./workers/processors/vps.js";
+import { seedVpsImages } from "./modules/vps/catalog.js";
 
 const config = loadConfig();
 const role = process.env.APP_ROLE ?? "all";
@@ -17,6 +18,7 @@ let server: Server | undefined;
 async function start(): Promise<void> {
   if (!["bot", "worker", "all"].includes(role)) throw new Error("APP_ROLE must be bot, worker, or all");
   await mongoose.connect(config.MONGODB_URI, { dbName: config.MONGODB_DATABASE_NAME });
+  await seedVpsImages();
 
   if (role !== "worker") {
     server = createServer((request, response) => {
