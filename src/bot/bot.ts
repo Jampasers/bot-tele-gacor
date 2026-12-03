@@ -1,4 +1,4 @@
-import { Bot, InlineKeyboard, InputFile, type Context } from "grammy";
+import { Bot, InlineKeyboard, InputFile, session, type Context } from "grammy";
 import mongoose from "mongoose";
 import { loadConfig } from "../config/env.js";
 import { UserModel, ProductModel, OrderModel, PaymentModel, AuditLogModel } from "../database/models/index.js";
@@ -7,11 +7,12 @@ import { allocateUniqueAmount } from "../modules/payments/settlement.js";
 import { reserveInventory, restoreInventory } from "../modules/orders/inventory-reservation.js";
 import { adminOnly, writeAdminAudit } from "../modules/admin/auth.js";
 import { registerAdminCommands } from "../modules/admin/commands.js";
+import { registerAdminPanel, type AdminContext, type AdminSession } from "../modules/admin/panel.js";
 import { parseProductInput, parseStockInput } from "../modules/admin/input.js";
 import { createQueues, createRedisConnection } from "../workers/queues/index.js";
 
 const config = loadConfig();
-const telegramBot = new Bot<Context>(config.BOT_TOKEN);
+const telegramBot = new Bot<AdminContext>(config.BOT_TOKEN);
 const redis = createRedisConnection(config.REDIS_URL);
 const queues = createQueues(redis);
 const gateway = new GoBizGateway({
@@ -19,6 +20,8 @@ const gateway = new GoBizGateway({
   staticPayload: config.QRIS_STATIC_PAYLOAD ?? "",
   accessToken: async () => config.GOPAY_ACCESS_TOKEN ?? "",
 });
+
+telegramBot.use(session<AdminSession, AdminContext>({ initial: (): AdminSession => ({}) }));
 
 telegramBot.use(async (ctx, next) => {
   const user = ctx.from;
@@ -205,6 +208,7 @@ telegramBot.callbackQuery("check", async (ctx) => { await ctx.answerCallbackQuer
 telegramBot.command("check", async (ctx) => { await ctx.reply("Status pembayaran diperiksa otomatis dari settlement GoBiz yang terverifikasi."); });
 telegramBot.callbackQuery("help", async (ctx) => { await ctx.answerCallbackQuery(); await ctx.reply("Pilih produk, pastikan detail pesanan, lalu bayar melalui QRIS sebelum masa berlaku habis."); });
 telegramBot.callbackQuery("admin-contact", async (ctx) => { await ctx.answerCallbackQuery(); await ctx.reply(config.ADMIN_CONTACT || "Hubungi admin toko untuk bantuan."); });
+registerAdminPanel(telegramBot);
 registerAdminCommands(telegramBot);
 
 telegramBot.catch(async (error) => {
