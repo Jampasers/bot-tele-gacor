@@ -1,11 +1,13 @@
 import { Client } from "ssh2";
+import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import type { ConnectConfig } from "ssh2";
 
 export interface SshTarget {
   host: string;
   port: number;
   username: string;
-  password: string;
+  password?: string;
 }
 
 function connect(target: SshTarget): Promise<Client> {
@@ -23,11 +25,17 @@ function connect(target: SshTarget): Promise<Client> {
       clearTimeout(timer);
       reject(error);
     });
+    const keyPath = process.env.VPS_SSH_PRIVATE_KEY_PATH || homedir() + "/.ssh/id_ed25519";
+    const auth = target.password
+      ? { password: target.password }
+      : existsSync(keyPath)
+        ? { privateKey: readFileSync(keyPath) }
+        : {};
     const config: ConnectConfig = {
       host: target.host,
       port: target.port,
       username: target.username,
-      password: target.password,
+      ...auth,
       readyTimeout: 15_000,
       keepaliveInterval: 10_000,
       keepaliveCountMax: 3,
