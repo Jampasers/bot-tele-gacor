@@ -21,11 +21,11 @@ const envSchema = z.object({
   DEFAULT_CURRENCY: z.string().length(3).default("IDR"),
   ADMIN_CONTACT: z.string().default(""),
 }).superRefine((env, ctx) => {
-  if (!env.GOPAY_ACCESS_TOKEN && !(env.GOJEK_EMAIL && env.GOJEK_PASSWORD)) {
-    ctx.addIssue({ code: "custom", path: ["GOPAY_ACCESS_TOKEN"], message: "Provide access token or GoJek email and password" });
+  if (env.NODE_ENV === "production" && !env.GOPAY_ACCESS_TOKEN && !(env.GOJEK_EMAIL && env.GOJEK_PASSWORD)) {
+    ctx.addIssue({ code: "custom", path: ["GOPAY_ACCESS_TOKEN"], message: "Provide access token or GoJek email and password in production" });
   }
-  if (!env.QRIS_STATIC_PAYLOAD && !env.QRIS_IMAGE_PATH) {
-    ctx.addIssue({ code: "custom", path: ["QRIS_STATIC_PAYLOAD"], message: "Provide QRIS static payload or image path" });
+  if (env.NODE_ENV === "production" && !env.QRIS_STATIC_PAYLOAD && !env.QRIS_IMAGE_PATH) {
+    ctx.addIssue({ code: "custom", path: ["QRIS_STATIC_PAYLOAD"], message: "Provide QRIS static payload or image path in production" });
   }
 });
 
