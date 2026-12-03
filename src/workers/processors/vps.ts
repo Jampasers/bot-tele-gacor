@@ -10,6 +10,7 @@ export function startVpsWorker(connection: Redis, bot: Bot): Worker<QueuePayload
     name: "vps-install",
     connection,
     concurrency: 1,
+    timeoutMs: 3 * 60 * 60_000,
     processor: async (payload) => {
       if (!("vpsInstallOrderId" in payload)) return;
       const orderId = payload.vpsInstallOrderId;
