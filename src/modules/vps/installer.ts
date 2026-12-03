@@ -64,8 +64,10 @@ export function imageForFirmware(image: { biosUrl: string; uefiUrl: string }, fi
   return url;
 }
 
-export function checkImageCompatibility(image: { minStorageGB: number; minRamGB: number; minCpuCores: number; architecture: string }, preflight: VpsPreflight): string[] {
+export function checkImageCompatibility(image: { minStorageGB: number; minRamGB: number; minCpuCores: number; architecture: string; biosUrl?: string; uefiUrl?: string }, preflight: VpsPreflight): string[] {
   const failures: string[] = [];
+  const selectedUrl = preflight.firmware === "uefi" ? image.uefiUrl : image.biosUrl;
+  if (!selectedUrl || !/^https?:\\/\\//i.test(selectedUrl)) failures.push("Image URL untuk firmware terdeteksi belum dikonfigurasi.");
   if (!preflight.directDisk) failures.push("Root disk is not a direct block disk; automatic raw-image install is blocked.");
   if (!preflight.toolsReady) failures.push("VPS requires curl, zstd and dd.");
   if (preflight.diskBytes < image.minStorageGB * 1024 ** 3) failures.push("Storage is below image requirement.");
