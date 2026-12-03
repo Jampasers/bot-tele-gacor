@@ -104,6 +104,8 @@ const vpsImageSchema = new Schema({
   minCpuCores: { type: Number, required: true, min: 1 },
   architecture: { type: String, enum: ["x64", "arm64", "any"], default: "x64" },
   wallpaperUrl: { type: String, default: "" },
+  rdpUsername: { type: String, default: "" },
+  rdpPasswordEncrypted: { type: String, select: false },
   checksum: { type: String, default: "" },
   checksumType: { type: String, enum: ["sha256", "sha512", ""], default: "" },
   isActive: { type: Boolean, default: true, index: true },
@@ -202,6 +204,7 @@ export interface VpsImageRecord {
   minCpuCores: number;
   architecture: "x64" | "arm64" | "any";
   wallpaperUrl: string;
+  rdpUsername: string;
   checksum: string;
   checksumType: "" | "sha256" | "sha512";
   isActive: boolean;
