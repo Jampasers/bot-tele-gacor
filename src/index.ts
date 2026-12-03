@@ -15,7 +15,7 @@ let server: Server | undefined;
 
 async function start(): Promise<void> {
   if (!["bot", "worker", "all"].includes(role)) throw new Error("APP_ROLE must be bot, worker, or all");
-  await mongoose.connect(config.MONGODB_URI);
+  await mongoose.connect(config.MONGODB_URI, { dbName: config.MONGODB_DATABASE_NAME });
 
   if (role !== "worker") {
     server = createServer((request, response) => {
