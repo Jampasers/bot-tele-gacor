@@ -2,6 +2,7 @@ import { InlineKeyboard, type Bot, type Context } from "grammy";
 import { AuditLogModel, OrderModel, ProductModel, UserModel } from "../../database/models/index.js";
 import { adminOnly, writeAdminAudit } from "./auth.js";
 import { parseProductInput, parseStockInput } from "./input.js";
+import { openAdminPanel } from "./panel.js";
 
 function adminMenu(): InlineKeyboard {
   return new InlineKeyboard()
@@ -64,38 +65,13 @@ async function productId(ctx: Context): Promise<string | null> {
 export function registerAdminCommands(bot: Bot<any>): void {
   bot.command("admin", adminOnly, async (ctx) => {
     if (!ctx.from) return;
-
-    const [orders, users, products, paid, failed, pending] = await Promise.all([
-      OrderModel.countDocuments(),
-      UserModel.countDocuments(),
-      ProductModel.countDocuments(),
-      OrderModel.countDocuments({ status: "PAID" }),
-      OrderModel.countDocuments({ status: "FAILED" }),
-      OrderModel.countDocuments({ status: "PENDING_PAYMENT" }),
-    ]);
-
     await writeAdminAudit({
       actorId: String(ctx.from.id),
-      action: "ADMIN_DASHBOARD_VIEW",
+      action: "ADMIN_PANEL_VIEW",
       resource: "admin",
       resourceId: String(ctx.from.id),
     });
-
-    await ctx.reply(
-      [
-        "🛠️ <b>ADMIN DASHBOARD</b>",
-        "━━━━━━━━━━━━━━━━━━━━",
-        "👥 Users: <b>" + users + "</b>",
-        "📦 Products: <b>" + products + "</b>",
-        "🧾 Orders: <b>" + orders + "</b>",
-        "⏳ Pending: <b>" + pending + "</b>",
-        "✅ Paid: <b>" + paid + "</b>",
-        "❌ Failed: <b>" + failed + "</b>",
-        "",
-        "Gunakan tombol atau /adminhelp.",
-      ].join("\n"),
-      { parse_mode: "HTML", reply_markup: adminMenu() },
-    );
+    await openAdminPanel(ctx as any);
   });
 
   bot.command("adminhelp", adminOnly, async (ctx) => {
