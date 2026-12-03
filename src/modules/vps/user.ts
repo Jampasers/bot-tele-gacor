@@ -39,7 +39,7 @@ function formatPreflight(image: { name: string; minStorageGB: number; minRamGB: 
 async function preflightCurrent(ctx: AdminContext): Promise<{ image: NonNullable<Awaited<ReturnType<typeof VpsImageModel.findById>>>; preflight: VpsPreflight } | null> {
   const imageId = ctx.session.vpsImageId;
   const host = ctx.session.vpsHost;
-  if (!imageId || !host || !ctx.session.vpsUsername || !ctx.session.vpsPassword) return null;
+  if (!imageId || !host || !ctx.session.vpsUsername || ctx.session.vpsPassword === undefined) return null;
   const image = await VpsImageModel.findOne({ _id: imageId, isActive: true });
   if (!image) {
     await ctx.reply("Image tidak tersedia.");
@@ -224,12 +224,9 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
     }
 
     if (action === "choose_password") {
-      if (input.toLowerCase() === "skip") {
-        await ctx.reply("Untuk versi ini SSH password authentication wajib agar bot dapat terhubung otomatis.");
-        return;
-      }
-      if (!ctx.session.vpsHost || !ctx.session.vpsUsername || !ctx.session.vpsImageId) return;
-      ctx.session.vpsPassword = input;
+      if (input.toLowerCase() === "skip") ctx.session.vpsPassword = "";
+      if (!ctx.session.vpsHost || !ctx.session.vpsUsername || !ctx.session.vpsImageId || ctx.session.vpsPassword === undefined) return;
+      if (input.toLowerCase() !== "skip") ctx.session.vpsPassword = input;
       ctx.session.vpsAction = undefined;
       await ctx.reply("🔍 Menguji SSH dan melakukan preflight VPS...");
       try {
@@ -247,7 +244,7 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
             await ctx.reply("Order installer tidak lagi menunggu perubahan VPS.");
             return;
           }
-          await VpsInstallOrderModel.updateOne({ _id: order._id }, { $set: { sshHost: ctx.session.vpsHost, sshPort: ctx.session.vpsPort ?? 22, sshUsername: ctx.session.vpsUsername, sshPasswordEncrypted: encryptSecret(ctx.session.vpsPassword), imageUrl: imageForFirmware(result.image, result.preflight.firmware), firmware: result.preflight.firmware, status: "PAID", currentStep: "queued", progress: 1, failureReason: undefined, logs: [] } });
+          await VpsInstallOrderModel.updateOne({ _id: order._id }, { $set: { sshHost: ctx.session.vpsHost, sshPort: ctx.session.vpsPort ?? 22, sshUsername: ctx.session.vpsUsername, sshPasswordEncrypted: ctx.session.vpsPassword ? encryptSecret(ctx.session.vpsPassword) : undefined, imageUrl: imageForFirmware(result.image, result.preflight.firmware), firmware: result.preflight.firmware, status: "PAID", currentStep: "queued", progress: 1, failureReason: undefined, logs: [] } });
           await queue.add("vps-install", { vpsInstallOrderId: String(order._id) }, { jobId: "vps:" + order._id });
           clearVpsSession(ctx);
           await ctx.reply("✅ VPS diganti. Image tetap. Instalasi dimulai.");
