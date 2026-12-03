@@ -6,6 +6,7 @@ import { GoBizGateway } from "../integrations/payment/gobiz.js";
 import { allocateUniqueAmount } from "../modules/payments/settlement.js";
 import { reserveInventory, restoreInventory } from "../modules/orders/inventory-reservation.js";
 import { adminOnly, writeAdminAudit } from "../modules/admin/auth.js";
+import { registerAdminCommands } from "../modules/admin/commands.js";
 import { parseProductInput, parseStockInput } from "../modules/admin/input.js";
 import { createQueues, createRedisConnection } from "../workers/queues/index.js";
 
@@ -204,49 +205,8 @@ telegramBot.callbackQuery("check", async (ctx) => { await ctx.answerCallbackQuer
 telegramBot.command("check", async (ctx) => { await ctx.reply("Status pembayaran diperiksa otomatis dari settlement GoBiz yang terverifikasi."); });
 telegramBot.callbackQuery("help", async (ctx) => { await ctx.answerCallbackQuery(); await ctx.reply("Pilih produk, pastikan detail pesanan, lalu bayar melalui QRIS sebelum masa berlaku habis."); });
 telegramBot.callbackQuery("admin-contact", async (ctx) => { await ctx.answerCallbackQuery(); await ctx.reply(config.ADMIN_CONTACT || "Hubungi admin toko untuk bantuan."); });
-telegramBot.command("admin", adminOnly, async (ctx) => {
-  if (!ctx.from) return;
-  const [orders, users, products, paid, failed] = await Promise.all([OrderModel.countDocuments(), UserModel.countDocuments(), ProductModel.countDocuments(), OrderModel.countDocuments({ status: "PAID" }), OrderModel.countDocuments({ status: "FAILED" })]);
-  await writeAdminAudit({ actorId: String(ctx.from.id), action: "ADMIN_DASHBOARD_VIEW", resource: "admin", resourceId: String(ctx.from.id) });
-  await ctx.reply(`Dashboard\nPelanggan: ${users}\nProduk: ${products}\nPesanan: ${orders}\nMenunggu fulfillment: ${paid}\nGagal: ${failed}`);
-});
-telegramBot.command("products", adminOnly, async (ctx) => {
-  const products = await ProductModel.find().select("name price isActive stock").limit(30).lean();
-  await ctx.reply(products.map((product) => `${String(product._id)} | ${product.name} | Rp${product.price} | ${product.isActive ? "aktif" : "nonaktif"} | stok ${product.stock.length}`).join("\n") || "Katalog kosong.");
-});
-telegramBot.command("addproduct", adminOnly, async (ctx) => {
-  if (!ctx.from) return;
-  const input = parseProductInput(ctx.match);
-  if (!input) return ctx.reply("Format: /addproduct harga | nama | deskripsi (harga bilangan bulat positif).");
-  const product = await ProductModel.create(input);
-  await writeAdminAudit({ actorId: String(ctx.from.id), action: "PRODUCT_CREATE", resource: "product", resourceId: String(product._id), metadata: { name: product.name, price: product.price } });
-  await ctx.reply(`Produk dibuat: ${product.name} · Rp${product.price.toLocaleString("id-ID")} · ID ${String(product._id)}`);
-});
-telegramBot.command("addstock", adminOnly, async (ctx) => {
-  if (!ctx.from) return;
-  const input = parseStockInput(ctx.match);
-  if (!input) return ctx.reply("Format: /addstock <ID produk> lalu satu item stok per baris (maksimal 100).");
-  const product = await ProductModel.findByIdAndUpdate(input.productId, { $push: { stock: { $each: input.items } } }, { new: true }).select("name stock");
-  if (!product) return ctx.reply("Produk tidak ditemukan.");
-  await writeAdminAudit({ actorId: String(ctx.from.id), action: "PRODUCT_STOCK_ADD", resource: "product", resourceId: input.productId, metadata: { count: input.items.length } });
-  await ctx.reply(`${input.items.length} item ditambahkan ke ${product.name}. Stok: ${product.stock.length}.`);
-});
-telegramBot.command("setproduct", adminOnly, async (ctx) => {
-  if (!ctx.from) return;
-  const [rawId, state, ...extra] = ctx.match.trim().split(/\s+/);
-  const id = rawId ?? "";
-  if (extra.length || !/^[a-f\d]{24}$/i.test(id) || !["on", "off"].includes(state ?? "")) return ctx.reply("Format: /setproduct <ID produk> on|off");
-  const product = await ProductModel.findByIdAndUpdate(id, { $set: { isActive: state === "on" } }, { new: true }).select("name isActive");
-  if (!product) return ctx.reply("Produk tidak ditemukan.");
-  await writeAdminAudit({ actorId: String(ctx.from.id), action: "PRODUCT_STATUS_CHANGE", resource: "product", resourceId: id, metadata: { isActive: product.isActive } });
-  await ctx.reply(`${product.name}: ${product.isActive ? "aktif" : "nonaktif"}.`);
-});
-telegramBot.command("transactions", adminOnly, async (ctx) => {
-  const id = ctx.match.trim();
-  if (id && !/^(ORD-[A-F0-9]{8}|[a-f\d]{24})$/i.test(id)) return ctx.reply("Order ID tidak valid.");
-  const orders = await OrderModel.find(id ? { $or: [{ orderNumber: id }, { _id: id }] } : {}).sort({ createdAt: -1 }).limit(20).lean();
-  await ctx.reply(orders.map((order) => `#${order.orderNumber} · ${order.status} · Rp${order.total}`).join("\n") || "Tidak ada transaksi.");
-});
+registerAdminCommands(telegramBot);
+
 telegramBot.catch(async (error) => {
   const updateId = error.ctx.update.update_id;
   await AuditLogModel.create({ actorId: "system", action: "BOT_HANDLER_ERROR", resource: "telegram-update", resourceId: String(updateId), metadata: {} }).catch(() => undefined);
