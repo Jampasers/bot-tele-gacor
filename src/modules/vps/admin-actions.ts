@@ -10,7 +10,8 @@ type VpsAdminAction =
   | { type: "vps_url"; imageId: string; firmware: "bios" | "uefi" }
   | { type: "vps_price"; imageId: string }
   | { type: "vps_req"; imageId: string }
-  | { type: "vps_postinstall"; imageId: string };
+  | { type: "vps_postinstall"; imageId: string }
+  | { type: "vps_advanced"; imageId: string };
 
 export async function handleVpsAdminAction(ctx: AdminContext, input: string): Promise<boolean> {
   const action = ctx.session.adminAction as VpsAdminAction | undefined;
@@ -104,6 +105,20 @@ export async function handleVpsAdminAction(ctx: AdminContext, input: string): Pr
     return true;
   }
 
+  if (action.type === "vps_advanced") {
+    const p = input.split("|").map((v) => v.trim());
+    const [category, architecture, checksumType, checksum, ...description] = p;
+    if (!["windows-server", "windows-client", "ghost-spectre", "custom"].includes(category ?? "") || !["x64", "arm64", "any"].includes(architecture ?? "") || !["", "sha256", "sha512"].includes(checksumType ?? "")) {
+      await ctx.reply("Format: <code>category | architecture | checksumType | checksum | description</code>", { parse_mode: "HTML" });
+      return true;
+    }
+    await VpsImageModel.updateOne({ _id: action.imageId }, { $set: { category, architecture, checksumType, checksum: checksum || "", description: description.join(" | ") } });
+    ctx.session.adminAction = undefined;
+    await writeAdminAudit({ actorId: String(ctx.from?.id ?? "unknown"), action: "VPS_IMAGE_ADVANCED_UPDATE", resource: "vps-image", resourceId: action.imageId, metadata: { category, architecture, checksumType } });
+    await ctx.reply("✅ Advanced config diperbarui.", { reply_markup: new InlineKeyboard().text("🖥️ VPS Images", "vpsadmin:list") });
+    return true;
+  }
+
   if (action.type === "vps_req") {
     const p = input.split("|").map((v) => Number(v.trim()));
     if (p.length !== 3 || !p.every((v) => Number.isSafeInteger(v) && v > 0)) {
@@ -155,6 +170,7 @@ export function registerVpsAdminPanel(bot: Bot<AdminContext>): void {
       .text("🔗 BIOS URL", "vpsadmin:url:bios:" + image._id).text("🔗 UEFI URL", "vpsadmin:url:uefi:" + image._id).row()
       .text("⚙️ Requirements", "vpsadmin:req:" + image._id).row()
       .text("🖥️ RDP + Wallpaper", "vpsadmin:postinstall:" + image._id).row()
+      .text("🧩 Advanced", "vpsadmin:advanced:" + image._id).row()
       .text(image.isActive ? "🔴 Disable" : "🟢 Enable", "vpsadmin:toggle:" + image._id).row()
       .text("⬅️ Images", "vpsadmin:list");
     await ctx.reply(text, { parse_mode: "HTML", reply_markup: kb });
@@ -192,6 +208,12 @@ export function registerVpsAdminPanel(bot: Bot<AdminContext>): void {
     await ctx.answerCallbackQuery();
     ctx.session.adminAction = { type: "vps_postinstall", imageId: ctx.match[1] };
     await ctx.reply("🖥️ <b>RDP + WALLPAPER</b>\n\n<code>rdpUsername | rdpPassword | wallpaperURL</code>\n\nPassword tidak akan masuk audit log.", { parse_mode: "HTML" });
+  });
+
+  bot.callbackQuery(/^vpsadmin:advanced:([a-f\\d]{24})$/i, adminOnly, async (ctx) => {
+    await ctx.answerCallbackQuery();
+    ctx.session.adminAction = { type: "vps_advanced", imageId: ctx.match[1] };
+    await ctx.reply("🧩 <b>ADVANCED CONFIG</b>\n\n<code>category | architecture | checksumType | checksum | description</code>", { parse_mode: "HTML" });
   });
 
   bot.callbackQuery(/^vpsadmin:req:([a-f\\d]{24})$/i, adminOnly, async (ctx) => {
