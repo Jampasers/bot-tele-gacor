@@ -6,8 +6,7 @@ import { GoBizGateway } from "../integrations/payment/gobiz.js";
 import { allocateUniqueAmount } from "../modules/payments/settlement.js";
 import { reserveInventory, restoreInventory } from "../modules/orders/inventory-reservation.js";
 import { adminOnly, writeAdminAudit } from "../modules/admin/auth.js";
-import { registerAdminCommands } from "../modules/admin/commands.js";
-import { registerAdminPanel, type AdminContext, type AdminSession } from "../modules/admin/panel.js";
+import { openAdminPanel, registerAdminPanel, type AdminContext, type AdminSession } from "../modules/admin/panel.js";
 import { parseProductInput, parseStockInput } from "../modules/admin/input.js";
 import { createQueues, createRedisConnection } from "../workers/queues/index.js";
 import { registerVpsUser } from "../modules/vps/user.js";
@@ -42,7 +41,7 @@ async function showCatalog(ctx: Context): Promise<void> {
   await ctx.reply("Pilih produk:", { reply_markup: keyboard });
 }
 
-function mainKeyboard(): InlineKeyboard {
+function mainKeyboard(isAdmin = false): InlineKeyboard {
   return new InlineKeyboard().text("Beli Produk", "shop").text("Pesanan Saya", "orders").row()
     .text("Cek Transaksi", "check").text("Bantuan", "help").row()
     .text("🖥️ VPS Installer", "vps:catalog").row()
@@ -86,9 +85,10 @@ telegramBot.command("start", async (ctx) => {
     `━━━━━━━━━━━━━━━━━━━━\\n\\n` +
     `Silakan pilih menu di bawah untuk mulai. 🛍️`;
 
+  const keyboard = mainKeyboard(config.adminTelegramIds.has(telegramId));
   await ctx.reply(text, {
     parse_mode: "HTML",
-    reply_markup: mainKeyboard(),
+    reply_markup: keyboard,
   });
 });
 telegramBot.callbackQuery("shop", async (ctx) => { await ctx.answerCallbackQuery(); await showCatalog(ctx); });
@@ -202,12 +202,21 @@ telegramBot.callbackQuery("orders", async (ctx) => {
   await ctx.reply(orders.length ? orders.map((order) => `#${order.orderNumber} · ${order.status} · Rp${order.total.toLocaleString("id-ID")}`).join("\n") : "Belum ada pesanan.", { reply_markup: mainKeyboard() });
 });
 telegramBot.callbackQuery("check", async (ctx) => { await ctx.answerCallbackQuery(); if (!ctx.from) return; await ctx.reply("Status pesanan Anda diperbarui otomatis setelah settlement GoBiz terverifikasi."); });
-telegramBot.command("check", async (ctx) => { await ctx.reply("Status pembayaran diperiksa otomatis dari settlement GoBiz yang terverifikasi."); });
 telegramBot.callbackQuery("help", async (ctx) => { await ctx.answerCallbackQuery(); await ctx.reply("Pilih produk, pastikan detail pesanan, lalu bayar melalui QRIS sebelum masa berlaku habis."); });
 telegramBot.callbackQuery("admin-contact", async (ctx) => { await ctx.answerCallbackQuery(); await ctx.reply(config.ADMIN_CONTACT || "Hubungi admin toko untuk bantuan."); });
+telegramBot.callbackQuery("admin-panel", adminOnly, async (ctx) => {
+  if (!ctx.from) return;
+  await ctx.answerCallbackQuery();
+  await writeAdminAudit({
+    actorId: String(ctx.from.id),
+    action: "ADMIN_PANEL_VIEW",
+    resource: "admin",
+    resourceId: String(ctx.from.id),
+  });
+  await openAdminPanel(ctx);
+});
 registerVpsUser(telegramBot, queues["vps-install"]);
 registerAdminPanel(telegramBot);
-registerAdminCommands(telegramBot);
 
 telegramBot.catch(async (error) => {
   const updateId = error.ctx.update.update_id;
