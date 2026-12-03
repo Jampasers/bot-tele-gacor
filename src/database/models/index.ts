@@ -69,6 +69,46 @@ const fulfillmentSchema = new Schema({
   completedAt: Date,
 }, { timestamps: true });
 
+const vpsInstallOrderSchema = new Schema({
+  orderNumber: { type: String, required: true, unique: true, index: true },
+  userId: { type: Schema.Types.ObjectId, ref: "User", required: true, index: true },
+  imageId: { type: Schema.Types.ObjectId, ref: "VpsImage", required: true },
+  imageName: { type: String, required: true },
+  imageUrl: { type: String, required: true },
+  firmware: { type: String, enum: ["bios", "uefi"], required: true },
+  price: { type: Number, required: true, min: 1 },
+  sshHost: { type: String, required: true },
+  sshPort: { type: Number, required: true, min: 1, max: 65535, default: 22 },
+  sshUsername: { type: String, required: true },
+  sshPasswordEncrypted: { type: String, select: false },
+  status: { type: String, enum: ["PENDING_PAYMENT", "PAID", "PREFLIGHT_FAILED", "INSTALLING", "WAITING_BOOT", "CHECKING_RDP", "READY", "FAILED", "REFUNDED", "CANCELLED"], default: "PENDING_PAYMENT", index: true },
+  currentStep: { type: String, default: "waiting_payment" },
+  progress: { type: Number, default: 0, min: 0, max: 100 },
+  logs: { type: [String], default: [] },
+  failureReason: String,
+  wallpaperUrl: String,
+  paymentReference: { type: String, unique: true, sparse: true },
+  paidAt: Date,
+  completedAt: Date,
+}, { timestamps: true });
+
+const vpsImageSchema = new Schema({
+  name: { type: String, required: true, trim: true },
+  category: { type: String, enum: ["windows-server", "windows-client", "ghost-spectre", "custom"], required: true, index: true },
+  description: { type: String, default: "" },
+  biosUrl: { type: String, default: "" },
+  uefiUrl: { type: String, default: "" },
+  price: { type: Number, required: true, min: 1, validate: Number.isSafeInteger },
+  minStorageGB: { type: Number, required: true, min: 1 },
+  minRamGB: { type: Number, required: true, min: 1 },
+  minCpuCores: { type: Number, required: true, min: 1 },
+  architecture: { type: String, enum: ["x64", "arm64", "any"], default: "x64" },
+  wallpaperUrl: { type: String, default: "" },
+  checksum: { type: String, default: "" },
+  checksumType: { type: String, enum: ["sha256", "sha512", ""], default: "" },
+  isActive: { type: Boolean, default: true, index: true },
+}, { timestamps: true });
+
 const auditLogSchema = new Schema({
   actorId: { type: String, required: true, index: true },
   action: { type: String, required: true, index: true },
@@ -81,7 +121,8 @@ const walletLedgerSchema = new Schema({
   telegramId: { type: String, required: true, index: true },
   paymentId: { type: Schema.Types.ObjectId, ref: "Payment", required: true, unique: true },
   amount: { type: Number, required: true, min: 0 },
-  kind: { type: String, enum: ["UNIQUE_CODE_CREDIT"], required: true },
+  kind: { type: String, enum: ["UNIQUE_CODE_CREDIT", "VPS_INSTALL_CHARGE", "VPS_INSTALL_REFUND"], required: true },
+  referenceId: { type: String, unique: true, sparse: true },
 }, { timestamps: { createdAt: true, updatedAt: false } });
 
 export interface UserRecord {
@@ -148,6 +189,51 @@ export interface PaymentRecord {
   providerTransactionId?: string;
 }
 
+export interface VpsImageRecord {
+  _id: Types.ObjectId;
+  name: string;
+  category: "windows-server" | "windows-client" | "ghost-spectre" | "custom";
+  description: string;
+  biosUrl: string;
+  uefiUrl: string;
+  price: number;
+  minStorageGB: number;
+  minRamGB: number;
+  minCpuCores: number;
+  architecture: "x64" | "arm64" | "any";
+  wallpaperUrl: string;
+  checksum: string;
+  checksumType: "" | "sha256" | "sha512";
+  isActive: boolean;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface VpsInstallOrderRecord {
+  _id: Types.ObjectId;
+  orderNumber: string;
+  userId: Types.ObjectId;
+  imageId: Types.ObjectId;
+  imageName: string;
+  imageUrl: string;
+  firmware: "bios" | "uefi";
+  price: number;
+  sshHost: string;
+  sshPort: number;
+  sshUsername: string;
+  status: string;
+  currentStep: string;
+  progress: number;
+  logs: string[];
+  failureReason?: string;
+  wallpaperUrl?: string;
+  paymentReference?: string;
+  paidAt?: Date;
+  completedAt?: Date;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
 export interface FulfillmentRecord {
   _id: Types.ObjectId;
   orderId: Types.ObjectId;
@@ -163,5 +249,7 @@ export const ProductModel = mongoose.model<ProductRecord>("Product", productSche
 export const OrderModel = mongoose.model<OrderRecord>("Order", orderSchema);
 export const PaymentModel = mongoose.model<PaymentRecord>("Payment", paymentSchema);
 export const FulfillmentModel = mongoose.model<FulfillmentRecord>("Fulfillment", fulfillmentSchema);
+export const VpsImageModel = mongoose.model<VpsImageRecord>("VpsImage", vpsImageSchema);
+export const VpsInstallOrderModel = mongoose.model<VpsInstallOrderRecord>("VpsInstallOrder", vpsInstallOrderSchema);
 export const AuditLogModel = mongoose.model("AuditLog", auditLogSchema);
 export const WalletLedgerModel = mongoose.model("WalletLedger", walletLedgerSchema);
