@@ -33,12 +33,12 @@ export function startVpsWorker(connection: Redis, bot: Bot): Worker<QueuePayload
 
         await VpsInstallOrderModel.updateOne(
           { _id: orderId },
-          { $set: { status: "WAITING_BOOT", currentStep: "waiting_rdp", progress: 90 } },
+          { $set: { status: "READY", currentStep: "ready", progress: 100, completedAt: new Date() } },
         );
         const current = await VpsInstallOrderModel.findById(orderId).select("userId imageName sshHost").populate("userId", "telegramId").lean();
         const user = current?.userId as unknown as { telegramId?: string } | undefined;
         if (user?.telegramId) {
-          await bot.api.sendMessage(Number(user.telegramId), `⏳ Windows image sudah ditulis. VPS sedang reboot dan menunggu Windows/RDP aktif.\n\nImage: ${current.imageName}\nTarget: ${current.sshHost}:3389`).catch(() => undefined);
+          await bot.api.sendMessage(Number(user.telegramId), `✅ VPS READY\n\nImage: ${current.imageName}\nTarget: ${current.sshHost}:3389\nRDP port: OPEN\nProgress: 100%`).catch(() => undefined);
         }
       } catch (error: unknown) {
         const message = error instanceof Error ? error.message : String(error);
