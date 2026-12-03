@@ -574,6 +574,10 @@ export async function openAdminPanel(ctx: AdminContext): Promise<void> {
 }
 
 export function registerAdminPanel(bot: Bot<AdminContext>): void {
+  bot.command("panel", adminOnly, async (ctx) => {
+    await renderHome(ctx);
+  });
+
   bot.callbackQuery("panel:home", adminOnly, async (ctx) => {
     await ctx.answerCallbackQuery();
     ctx.session.adminAction = undefined;
