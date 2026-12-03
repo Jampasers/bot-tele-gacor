@@ -66,7 +66,9 @@ function mainKeyboard(): InlineKeyboard {
     .row()
     .text("🖥️ VPS Installer", "vpsadmin:list")
     .row()
-    .text("🔄 Refresh", "panel:home");
+    .text("🔄 Refresh", "panel:home")
+    .row()
+    .text("🏠 Menu Utama", "main-menu");
 }
 
 function backKeyboard(): InlineKeyboard {
