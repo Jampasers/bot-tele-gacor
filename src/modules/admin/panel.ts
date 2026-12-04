@@ -231,6 +231,10 @@ async function renderProduct(ctx: AdminContext, id: string, edit = false): Promi
     return;
   }
 
+  const liveStock = product.fulfillmentType === "CUSTOM"
+    ? Number.MAX_SAFE_INTEGER
+    : await DigitalStockModel.countDocuments({ productId: product._id, status: "AVAILABLE" });
+
   const text = [
     "📦 <b>PRODUCT DETAIL</b>",
     "━━━━━━━━━━━━━━━━━━━━",
@@ -492,7 +496,10 @@ async function handleAction(ctx: AdminContext, input: string): Promise<boolean> 
       resourceId: action.productId,
       metadata: { count: parsed.items.length },
     });
-    await ctx.reply("✅ " + parsed.items.length + " item stok ditambahkan. Stok sekarang: " + product.stock.length + ".", {
+    const liveStock = product.fulfillmentType === "CUSTOM"
+      ? Number.MAX_SAFE_INTEGER
+      : await DigitalStockModel.countDocuments({ productId: action.productId, status: "AVAILABLE" });
+    await ctx.reply("✅ " + parsed.items.length + " item stok ditambahkan. Stok sekarang: " + (product.fulfillmentType === "CUSTOM" ? "Create by Order" : liveStock) + ".", {
       reply_markup: productActions(action.productId, product.isActive, product.fulfillmentType),
     });
     return true;
