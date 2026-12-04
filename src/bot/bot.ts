@@ -390,7 +390,7 @@ telegramBot.callbackQuery("orders", async (ctx) => {
   const orders = await OrderModel.find({ userId: user._id }).sort({ createdAt: -1 }).limit(10).lean();
   if (!orders.length) return void await ctx.reply("Belum ada pesanan.", { reply_markup: mainKeyboard() });\n  const keyboard = new InlineKeyboard();\n  for (const order of orders) keyboard.text("#" + order.orderNumber + " · " + order.status, "order:" + String(order._id)).row();\n  await ctx.reply(orders.map((order) => `#${order.orderNumber} · ${order.status} · Rp${order.total.toLocaleString("id-ID")}`).join("\n"), { reply_markup: keyboard });
 });
-telegramBot.callbackQuery(/^order:([a-f\\d]{24})$/, async (ctx) => {
+telegramBot.callbackQuery(/^order:([a-f\d]{24})$/, async (ctx) => {
   await ctx.answerCallbackQuery();
   if (!ctx.from) return;
   const user = await UserModel.findOne({ telegramId: String(ctx.from.id) }).select("_id").lean();
@@ -401,7 +401,7 @@ telegramBot.callbackQuery(/^order:([a-f\\d]{24})$/, async (ctx) => {
   await ctx.reply(["🧾 <b>ORDER DETAIL</b>","", "Order: <code>" + order.orderNumber + "</code>","Status: <b>" + order.status + "</b>","Produk: " + item?.name,"Qty: " + item?.quantity,"Total: Rp" + order.total.toLocaleString("id-ID")].join("\n"), { parse_mode: "HTML", reply_markup: keyboard });
 });
 
-telegramBot.callbackQuery(/^claim:([a-f\\d]{24})$/, async (ctx) => {
+telegramBot.callbackQuery(/^claim:([a-f\d]{24})$/, async (ctx) => {
   await ctx.answerCallbackQuery();
   if (!ctx.from) return;
   const user = await UserModel.findOne({ telegramId: String(ctx.from.id) }).select("_id").lean();
