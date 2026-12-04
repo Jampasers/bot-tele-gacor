@@ -75,7 +75,11 @@ async function showCatalog(ctx: Context, category?: string, page = 0): Promise<v
     const icon = p.fulfillmentType === "CUSTOM" ? "⚡" : p.stock.length > 0 ? "🟢" : "🔴";
     keyboard.text(`${icon} ${p.name} · Rp${p.price.toLocaleString("id-ID")} · ${stock}`, "product:" + String(p._id)).row();
   }
-  const totalPages = Math.ceil(products.length / PAGE_SIZE);\n  if (safePage > 0) keyboard.text("⬅️ Prev", `catalog:page:${encodeURIComponent(normalizedCategory)}:${safePage - 1}`);\n  if (safePage < totalPages - 1) keyboard.text("Next ➡️", `catalog:page:${encodeURIComponent(normalizedCategory)}:${safePage + 1}`);\n  if (safePage > 0 || safePage < totalPages - 1) keyboard.row();\n  keyboard.text("⬅️ Kategori", "catalog").text("🏠 Menu", "main-menu");
+  const totalPages = Math.ceil(products.length / PAGE_SIZE);
+  if (safePage > 0) keyboard.text("⬅️ Prev", `catalog:page:${encodeURIComponent(normalizedCategory)}:${safePage - 1}`);
+  if (safePage < totalPages - 1) keyboard.text("Next ➡️", `catalog:page:${encodeURIComponent(normalizedCategory)}:${safePage + 1}`);
+  if (safePage > 0 || safePage < totalPages - 1) keyboard.row();
+  keyboard.text("⬅️ Kategori", "catalog").text("🏠 Menu", "main-menu");
   await ctx.reply("📁 <b>" + escapeHtml(normalizedCategory) + "</b>\n━━━━━━━━━━━━━━━━━━━━\n\nPilih produk:", { parse_mode: "HTML", reply_markup: keyboard });
 }
 
@@ -142,7 +146,9 @@ telegramBot.callbackQuery("main-menu", async (ctx) => {
 });
 telegramBot.callbackQuery("shop", async (ctx) => { await ctx.answerCallbackQuery(); await showCatalog(ctx); });
 telegramBot.callbackQuery("catalog", async (ctx) => { await ctx.answerCallbackQuery(); await showCatalog(ctx); });
-telegramBot.callbackQuery(/^catalog:page:(.+):(\d+)$/i, async (ctx) => { await ctx.answerCallbackQuery(); const category = decodeURIComponent(ctx.match[1]); await showCatalog(ctx, category, Number(ctx.match[2])); });\n\ntelegramBot.callbackQuery(/^catalog:category:(.+)$/i, async (ctx) => {
+telegramBot.callbackQuery(/^catalog:page:(.+):(\d+)$/i, async (ctx) => { await ctx.answerCallbackQuery(); const category = decodeURIComponent(ctx.match[1]); await showCatalog(ctx, category, Number(ctx.match[2])); });
+
+telegramBot.callbackQuery(/^catalog:category:(.+)$/i, async (ctx) => {
   await ctx.answerCallbackQuery();
   await showCatalog(ctx, decodeURIComponent(ctx.match[1]));
 });
