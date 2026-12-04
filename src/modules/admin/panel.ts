@@ -36,7 +36,8 @@ export type VpsUserAction =
 export interface AdminSession {
   userAction?:
     | { type: "warranty_claim"; orderId: string; productId: string }
-    | { type: "product_quantity"; productId: string; category?: string };
+    | { type: "product_quantity"; productId: string; category?: string }
+    | { type: "product_promo"; productId: string; quantity: number };
   adminAction?: AdminPanelAction;
   vpsAction?: VpsUserAction;
   vpsImageId?: string;
