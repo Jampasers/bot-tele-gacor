@@ -43,7 +43,7 @@ async function showCatalog(ctx: Context, category?: string, page = 0): Promise<v
     const products = await ProductModel.find({ isActive: true }).select("category fulfillmentType stock").lean();
     const categories = [...new Set(products.map((p) => p.category || "Umum"))].sort((a, b) => a.localeCompare(b, "id"));
     const keyboard = new InlineKeyboard();
-    const cart = ctx.from ? await UserModel.findOne({ telegramId: String(ctx.from.id) }).select("_id").lean().then((u) => u ? getCartSummary(String(u._id)) : null) : null);
+    const cart = ctx.from ? await UserModel.findOne({ telegramId: String(ctx.from.id) }).select("_id").lean().then((u) => u ? getCartSummary(String(u._id)) : null) : null;
     keyboard.text(`🛒 Keranjang (${cart?.totalQuantity ?? 0})`, "cart:view").row();
     if (!categories.length) {
       keyboard.text("🏠 Menu Utama", "main-menu");
