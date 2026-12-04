@@ -619,7 +619,7 @@ async function handleAction(ctx: AdminContext, input: string): Promise<boolean> 
       return true;
     }
 
-    const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, "\\const escaped = query.replace(/[.*+?^()|[\]\]/g, "\$&");");
+    const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     const regex = new RegExp(escaped, "i");
     const products = await ProductModel.find({
       $or: [{ name: regex }, { description: regex }, { providerProductId: regex }],
