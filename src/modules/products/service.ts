@@ -141,6 +141,15 @@ export async function clearBulkDiscounts(productId: string): Promise<void> {
   await ProductModel.updateOne({ _id: productId }, { $set: { bulkDiscounts: [] } });
 }
 
+function warrantyExpiresAt(createdAt: Date, duration: number, unit: string): Date {
+  const date = new Date(createdAt);
+  if (unit === "HOURS") date.setHours(date.getHours() + duration);
+  else if (unit === "DAYS") date.setDate(date.getDate() + duration);
+  else if (unit === "WEEKS") date.setDate(date.getDate() + duration * 7);
+  else if (unit === "MONTHS") date.setMonth(date.getMonth() + duration);
+  return date;
+}
+
 export async function createWarrantyClaim(input: {
   orderId: string;
   userId: string;
@@ -149,6 +158,9 @@ export async function createWarrantyClaim(input: {
 }): Promise<void> {
   const product = await ProductModel.findById(input.productId).select("warrantyDuration warrantyUnit maxClaims").lean();
   if (!product || product.warrantyDuration <= 0 || product.warrantyUnit === "NONE") throw new Error("WARRANTY_DISABLED");
+  const order = await OrderModel.findOne({ _id: input.orderId, userId: input.userId, status: "FULFILLED" }).select("createdAt").lean();
+  if (!order) throw new Error("ORDER_NOT_FOUND");
+  if (warrantyExpiresAt(order.createdAt, product.warrantyDuration, product.warrantyUnit).getTime() <= Date.now()) throw new Error("WARRANTY_EXPIRED");
   const existing = await WarrantyClaimModel.countDocuments({ orderId: input.orderId, productId: input.productId, status: { $in: ["PENDING", "REPLACED", "REFUNDED"] } });
   if (existing >= product.maxClaims) throw new Error("CLAIM_LIMIT");
   await WarrantyClaimModel.create(input);
@@ -161,6 +173,11 @@ export async function resolveWarrantyClaim(claimId: string, action: "replace" | 
     const replacement = await takeStock(String(claim.productId), 1);
     await WarrantyClaimModel.updateOne({ _id: claimId }, { $set: { status: "REPLACED", adminId, adminReason: reason || "Stock diganti.", replacementStockId: replacement.ids[0], resolvedAt: new Date() } });
     return;
+  }
+  if (action === "refund") {
+    const order = await OrderModel.findById(claim.orderId).select("total").lean();
+    const amount = order?.total ?? 0;
+    if (amount > 0) await UserModel.updateOne({ _id: claim.userId }, { $inc: { balance: amount } });
   }
   await WarrantyClaimModel.updateOne({ _id: claimId }, { $set: { status: action === "refund" ? "REFUNDED" : "REJECTED", adminId, adminReason: reason || (action === "refund" ? "Refund garansi." : "Klaim ditolak."), resolvedAt: new Date() } });
 }
