@@ -3,7 +3,7 @@ import { AuditLogModel, OrderModel, ProductModel, UserModel } from "../../databa
 import { adminOnly, writeAdminAudit } from "./auth.js";
 import { parseProductInput, parseStockInput } from "./input.js";
 import { handleVpsAdminAction, registerVpsAdminPanel } from "../vps/admin-actions.js";
-import { addBulkDiscount, deleteBulkDiscount, clearBulkDiscounts, clearStock, removeStock, resolveWarrantyClaim } from "../products/service.js";
+import { addStock, addBulkDiscount, deleteBulkDiscount, clearBulkDiscounts, clearStock, removeStock, resolveWarrantyClaim } from "../products/service.js";
 import { WarrantyClaimModel } from "../../database/models/index.js";
 
 export type AdminPanelAction =
@@ -435,17 +435,13 @@ async function handleAction(ctx: AdminContext, input: string): Promise<boolean> 
       return true;
     }
 
-    const product = await ProductModel.findByIdAndUpdate(
-      action.productId,
-      { $push: { stock: { $each: parsed.items } } },
-      { new: true, runValidators: true },
-    ).select("name stock isActive");
-
+    const product = await ProductModel.findById(action.productId).select("name stock isActive fulfillmentType").lean();
     if (!product) {
       ctx.session.adminAction = undefined;
       await ctx.reply("Produk tidak ditemukan.");
       return true;
     }
+    await addStock(action.productId, parsed.items);
 
     ctx.session.adminAction = undefined;
     await writeAdminAudit({
@@ -833,7 +829,7 @@ export function registerAdminPanel(bot: Bot<AdminContext>): void {
     if (!product) return void await ctx.reply("Produk tidak ditemukan.");
 
     if (action === "clear") {
-      await ProductModel.updateOne({ _id: id }, { $set: { stock: [] } });
+      await clearStock(id);
       await writeAdminAudit({
         actorId: String(ctx.from?.id ?? "unknown"),
         action: "PRODUCT_STOCK_CLEAR",
