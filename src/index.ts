@@ -33,7 +33,7 @@ async function start(): Promise<void> {
         { command: "start", description: "Buka menu utama" },
         { command: "panel", description: "Buka Admin Panel" },
       ],
-      { type: "chat", chat_id: Number(adminTelegramId) },
+      { scope: { type: "chat", chat_id: Number(adminTelegramId) } },
     );
   }
   logger.info("Telegram command menu configured");
