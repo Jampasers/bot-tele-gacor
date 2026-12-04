@@ -424,7 +424,7 @@ export async function validatePromo(code: string, userId: string, purchaseAmount
   return { valid:true, discountAmount:discount, discountedPrice:purchaseAmount-discount, message:`✅ Promo ${normalized} diterapkan: -Rp${discount.toLocaleString("id-ID")}` };
 }
 export async function applyPromo(code: string, userId: string): Promise<void> {
-  await PromoCodeModel.findOneAndUpdate({code:code.trim().toUpperCase(), usedCount:{$lt:1}}, {$inc:{usedCount:1},$addToSet:{usedBy:userId}});
+  await PromoCodeModel.findOneAndUpdate({code:code.trim().toUpperCase()}, {$inc:{usedCount:1},$addToSet:{usedBy:userId}});
 }
 export async function subscribeRestock(productId: string, userId: string, chatId: string): Promise<boolean> {
   try { await RestockAlertModel.create({productId,userId,chatId}); return true; } catch { return false; }
