@@ -3,11 +3,15 @@ import { Redis } from "ioredis";
 import { Bot } from "grammy";
 import type { AdminContext } from "../../modules/admin/panel.js";
 import { OrderModel, PaymentModel, FulfillmentModel } from "../../database/models/index.js";
-import { InternalStockProvider, fulfillPaidOrder } from "../../modules/fulfillments/provider.js";
+import { StoreProvider, fulfillPaidOrder } from "../../modules/fulfillments/provider.js";
 import { createWorker, type QueuePayload } from "../queues/index.js";
 
 export function startFulfillmentWorker(connection: Redis, bot: Bot<AdminContext>): Worker<QueuePayload> {
-  const provider = new InternalStockProvider();
+  const provider = new StoreProvider(async (message) => {
+    for (const adminId of (await import("../../config/env.js")).loadConfig().adminTelegramIds) {
+      await bot.api.sendMessage(Number(adminId), "🤖 GPT PROVIDER\n\n" + message);
+    }
+  });
   return createWorker({ name: "order-fulfillment", connection, concurrency: 2, processor: async (payload) => {
     if (!("orderId" in payload)) return;
     const result = await fulfillPaidOrder(payload.orderId, provider);
