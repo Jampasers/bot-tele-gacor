@@ -13,7 +13,7 @@ import { parseProductInput, parseStockInput } from "../modules/admin/input.js";
 import { createQueues, createRedisConnection } from "../workers/queues/index.js";
 import { registerVpsUser, showVpsCatalog } from "../modules/vps/user.js";
 import { mainKeyboard } from "./keyboards.js";
-import { getUnitPrice, getAvailableStock, getCart, setCartItem, clearCart, createWarrantyClaim, getCartSummary, calculatePricing, getUserProductOrders } from "../modules/products/service.js";
+import { getUnitPrice, getAvailableStock, getCart, setCartItem, clearCart, createWarrantyClaim, getCartSummary, calculatePricing, getUserProductOrders, syncLegacyStock } from "../modules/products/service.js";
 
 function escapeHtml(value: string): string {
   return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll("\"", "&quot;");
@@ -368,14 +368,17 @@ async function startCheckout(ctx: Context, requestedItems: {productId:string; qu
           baseAmount += pricing.totalPrice;
           continue;
         }
-        const claimed = await ProductModel.findOneAndUpdate(
-          { _id: product._id, isActive:true, fulfillmentType:"STOCK", $expr:{ $gte:[{$size:"$stock"}, requested.quantity] } },
-          [{ $set:{ stock:{ $slice:["$stock", requested.quantity, {$size:"$stock"}] } } }],
-          { new:false, session:sessionDb },
-        ).select("name stock").lean();
-        if (!claimed) throw new Error("INSUFFICIENT_STOCK");
-        const reserved = reserveInventory(claimed.stock, requested.quantity);
-        if (!reserved || reserved.length !== requested.quantity) throw new Error("INSUFFICIENT_STOCK");
+        await syncLegacyStock(String(product._id));
+        const availableRows = await DigitalStockModel.find({ productId: product._id, status:"AVAILABLE" }).sort({createdAt:1,_id:1}).limit(requested.quantity).session(sessionDb);
+        if (availableRows.length !== requested.quantity) throw new Error("INSUFFICIENT_STOCK");
+        const reserved = availableRows.map((row) => row.value);
+        await DigitalStockModel.updateMany(
+          { _id: { $in: availableRows.map((row) => row._id) }, status:"AVAILABLE" },
+          { $set:{ status:"RESERVED", orderId:new mongoose.Types.ObjectId(orderNumber) } },
+          { session:sessionDb },
+        ).catch(async () => {
+          await DigitalStockModel.updateMany({ _id:{ $in:availableRows.map((row)=>row._id) }, status:"AVAILABLE" }, { $set:{status:"RESERVED", reservedAt:new Date()} }, {session:sessionDb});
+        });
         reservedByProduct.push({productId:String(product._id), values:reserved});
         items.push({productId:product._id, name:product.name, unitPrice:pricing.unitPrice, quantity:requested.quantity});
         baseAmount += pricing.totalPrice;
