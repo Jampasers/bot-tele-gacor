@@ -39,6 +39,7 @@ const envSchema = z.object({
   GPT_API_KEY: optionalString(),
   GPT_MAX_CREATE_RETRIES: z.coerce.number().int().min(1).max(20).default(5),
   GPT_POLL_TIMEOUT_MS: z.coerce.number().int().min(10_000).default(600_000),
+  GPT_PRODUCT_PRICE: z.coerce.number().int().min(1).optional(),
 }).superRefine((env, ctx) => {
   const hasGojekCredentials = Boolean(env.GOJEK_EMAIL && env.GOJEK_PASSWORD);
   const hasAccessToken = Boolean(env.GOPAY_ACCESS_TOKEN);
