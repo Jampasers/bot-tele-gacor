@@ -411,8 +411,8 @@ telegramBot.callbackQuery(/^claim:([a-f\d]{24})$/, async (ctx) => {
   await ctx.reply("🛡️ Kirim alasan klaim garansi dalam pesan berikutnya.");
 });
 
-telegramBot.on("message:text", async (ctx) => {
-  if (!ctx.session.userAction || !ctx.from) return;
+telegramBot.on("message:text", async (ctx, next) => {
+  if (!ctx.session.userAction || !ctx.from) return next();
   const action = ctx.session.userAction;
   if (action.type !== "warranty_claim") return;
   ctx.session.userAction = undefined;
