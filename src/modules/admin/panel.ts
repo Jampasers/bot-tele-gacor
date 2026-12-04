@@ -382,10 +382,19 @@ async function handleAction(ctx: AdminContext, input: string): Promise<boolean> 
     const parts = input.split("|");
     const price = Number(parts[0]?.trim());
     const name = parts[1]?.trim() ?? "";
-    const description = parts.slice(2).join("|").trim();
+    const category = parts[2]?.trim() || "Umum";
+    const description = parts.slice(3).join("|").trim();
 
-    if (!Number.isSafeInteger(price) || price < 1 || !name || name.length > 100 || description.length > 500) {
-      await ctx.reply("Format salah.\n\n<code>harga | nama | deskripsi</code>", { parse_mode: "HTML" });
+    if (
+      !Number.isSafeInteger(price) ||
+      price < 1 ||
+      !name ||
+      name.length > 100 ||
+      !category ||
+      category.length > 50 ||
+      description.length > 500
+    ) {
+      await ctx.reply("Format salah.\n\n<code>harga | nama | kategori | deskripsi</code>", { parse_mode: "HTML" });
       return true;
     }
 
@@ -393,7 +402,7 @@ async function handleAction(ctx: AdminContext, input: string): Promise<boolean> 
       action.productId,
       { $set: { price, name, category, description } },
       { new: true, runValidators: true },
-    ).select("name price isActive stock");
+    ).select("name category price isActive stock");
 
     if (!product) {
       ctx.session.adminAction = undefined;
