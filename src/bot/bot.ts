@@ -1,7 +1,6 @@
 import { Bot, InlineKeyboard, InputFile, session, type Context } from "grammy";
 import crypto from "node:crypto";
 import mongoose from "mongoose";
-import { Bot, Context, InlineKeyboard, InputFile, session } from "grammy";
 import { loadConfig } from "../config/env.js";
 import { UserModel, ProductModel, DigitalStockModel, OrderModel, PaymentModel, AuditLogModel } from "../database/models/index.js";
 import { GoBizGateway } from "../integrations/payment/gobiz.js";
@@ -192,7 +191,7 @@ telegramBot.hears("⚙️ Admin Panel", adminOnly, async (ctx) => {
   await openAdminPanel(ctx);
 });
 
-telegramBot.callbackQuery(/^product:([a-f\\d]{24})$/i, async (ctx) => {
+telegramBot.callbackQuery(/^product:([a-f\d]{24})$/i, async (ctx) => {
   await ctx.answerCallbackQuery();
   const product = await ProductModel.findOne({ _id: ctx.match[1], isActive: true }).lean();
   if (!product) return void await ctx.reply("Produk tidak tersedia.");
@@ -221,7 +220,7 @@ telegramBot.callbackQuery(/^product:([a-f\\d]{24})$/i, async (ctx) => {
   await ctx.reply(text, { parse_mode: "HTML", reply_markup: keyboard });
 });
 
-telegramBot.callbackQuery(/^qty:([a-f\\d]{24}):(\\d{1,3})$/i, async (ctx) => {
+telegramBot.callbackQuery(/^qty:([a-f\d]{24}):(\d{1,3})$/i, async (ctx) => {
   await ctx.answerCallbackQuery();
   if (!ctx.from) return;
   const product = await ProductModel.findOne({ _id: ctx.match[1], isActive: true }).lean();
@@ -251,14 +250,14 @@ telegramBot.callbackQuery(/^qty:([a-f\\d]{24}):(\\d{1,3})$/i, async (ctx) => {
   await ctx.reply(text, { parse_mode: "HTML", reply_markup: keyboard });
 });
 
-telegramBot.callbackQuery(/^qtymanual:([a-f\\d]{24})$/i, async (ctx) => {
+telegramBot.callbackQuery(/^qtymanual:([a-f\d]{24})$/i, async (ctx) => {
   await ctx.answerCallbackQuery();
   if (!ctx.from) return;
   ctx.session.userAction = { type: "product_quantity", productId: ctx.match[1] };
   await ctx.reply("✏️ Kirim jumlah pembelian (angka bulat 1–999). Ketik /batal untuk membatalkan.");
 });
 
-telegramBot.callbackQuery(/^cart:add:([a-f\\d]{24}):(\\d{1,3})$/i, async (ctx) => {
+telegramBot.callbackQuery(/^cart:add:([a-f\d]{24}):(\d{1,3})$/i, async (ctx) => {
   await ctx.answerCallbackQuery({ text: "Keranjang diperbarui." });
   if (!ctx.from) return;
   const product = await ProductModel.findOne({ _id: ctx.match[1], isActive: true }).lean();
@@ -302,7 +301,7 @@ telegramBot.callbackQuery("cart:view", async (ctx) => {
   await renderUserCart(ctx, String(user._id));
 });
 
-telegramBot.callbackQuery(/^cart:set:([a-f\\d]{24}):(\\d{1,3})$/i, async (ctx) => {
+telegramBot.callbackQuery(/^cart:set:([a-f\d]{24}):(\d{1,3})$/i, async (ctx) => {
   await ctx.answerCallbackQuery();
   if (!ctx.from) return;
   const user = await UserModel.findOne({ telegramId: String(ctx.from.id) }).select("_id").lean();
@@ -390,9 +389,10 @@ async function startCheckout(ctx: Context, requestedItems: {productId:string; qu
         reservedStock: reservedByProduct.flatMap((x)=>x.values), subtotal:baseAmount, total:baseAmount, expiresAt, idempotencyKey,
       }], {session:sessionDb});
       orderId = String(order[0]!._id);
+      const discountedBaseAmount = Math.max(1, baseAmount - Math.max(0, promoDiscountAmount));
       const existingAmounts = await PaymentModel.distinct("amount", {status:"PENDING",expiresAt:{$gt:new Date()}});
-      const amount = allocateUniqueAmount(baseAmount, new Set(existingAmounts));
-      baseAmount = Math.max(0, baseAmount - Math.max(0, promoDiscountAmount));
+      const amount = allocateUniqueAmount(discountedBaseAmount, new Set(existingAmounts));
+      baseAmount = discountedBaseAmount;
       const payment = await PaymentModel.create([{
         orderId: order[0]!._id, provider:"gobiz", providerReference:orderNumber, merchantId:config.GOPAY_MERCHANT_ID,
         amount, baseAmount, uniqueCode:amount-baseAmount, expiresAt, qrisPayload:"", qrisImage:"",
@@ -412,7 +412,6 @@ async function startCheckout(ctx: Context, requestedItems: {productId:string; qu
       caption:`🧾 <b>ORDER #${orderNumber}</b>\n\n${requestedItems.map(i=>`• ${i.quantity}x`).join(" ")}\n💵 Total: Rp${payment.baseAmount.toLocaleString("id-ID")}\n💳 Bayar tepat: Rp${payment.amount.toLocaleString("id-ID")}\n⏱ Berlaku sampai ${invoice.expiresAt.toLocaleString("id-ID")}`,
       parse_mode:"HTML", reply_markup:new InlineKeyboard().text("📜 Pesanan Saya","orders").text("🛒 Keranjang","cart:view"),
     });
-    if (promoCode) await applyPromo(promoCode, telegramId);
     await clearCart(userId);
   } catch (error) {
     await OrderModel.updateOne({_id:orderId,status:"PENDING_PAYMENT"},{$set:{status:"FAILED"}});
@@ -421,7 +420,7 @@ async function startCheckout(ctx: Context, requestedItems: {productId:string; qu
   }
 }
 
-telegramBot.callbackQuery(/^buy:([a-f\\d]{24}):(\\d{1,3})(?::promo:([A-Z0-9_-]+))?$/i, async (ctx) => {
+telegramBot.callbackQuery(/^buy:([a-f\d]{24}):(\d{1,3})(?::promo:([A-Z0-9_-]+))?$/i, async (ctx) => {
   await ctx.answerCallbackQuery();
   if (!ctx.from) return;
   const quantity = Number(ctx.match[2]);
@@ -445,7 +444,7 @@ telegramBot.callbackQuery("orders", async (ctx) => {
   await ctx.reply("📜 <b>RIWAYAT PESANAN</b>\n━━━━━━━━━━━━━━━━━━━━\n\n" + orders.map(o=>`#${o.orderNumber} · ${o.status} · Rp${o.total.toLocaleString("id-ID")}`).join("\n"), {parse_mode:"HTML",reply_markup:keyboard});
 });
 
-telegramBot.callbackQuery(/^order:([a-f\\d]{24})$/i, async (ctx) => {
+telegramBot.callbackQuery(/^order:([a-f\d]{24})$/i, async (ctx) => {
   await ctx.answerCallbackQuery();
   if (!ctx.from) return;
   const user = await UserModel.findOne({telegramId:String(ctx.from.id)}).select("_id").lean();
@@ -455,7 +454,7 @@ telegramBot.callbackQuery(/^order:([a-f\\d]{24})$/i, async (ctx) => {
   await ctx.reply(`🧾 <b>ORDER DETAIL</b>\n\n🆔 <code>${order.orderNumber}</code>\n📦 ${order.items.map(i=>`${escapeHtml(i.name)} × ${i.quantity} · Rp${(i.unitPrice*i.quantity).toLocaleString("id-ID")}`).join("\n")}\n\n💵 <b>Total Rp${order.total.toLocaleString("id-ID")}</b>\n📊 Status: <b>${order.status}</b>`,{parse_mode:"HTML",reply_markup:keyboard});
 });
 
-telegramBot.callbackQuery(/^claim:([a-f\\d]{24})$/i, async (ctx) => {
+telegramBot.callbackQuery(/^claim:([a-f\d]{24})$/i, async (ctx) => {
   await ctx.answerCallbackQuery();
   if (!ctx.from) return;
   const user = await UserModel.findOne({telegramId:String(ctx.from.id)}).select("_id").lean();
@@ -466,7 +465,7 @@ telegramBot.callbackQuery(/^claim:([a-f\\d]{24})$/i, async (ctx) => {
   await ctx.reply("🛡️ Kirim alasan klaim garansi. Ketik /batal untuk membatalkan.");
 });
 
-telegramBot.callbackQuery(/^dg_restock_([a-f\\d]{24})$/i, async (ctx) => {
+telegramBot.callbackQuery(/^dg_restock_([a-f\d]{24})$/i, async (ctx) => {
   await ctx.answerCallbackQuery();
   if (!ctx.from) return;
   const product = await ProductModel.findOne({_id:ctx.match[1],isActive:true}).select("name").lean();
@@ -475,7 +474,7 @@ telegramBot.callbackQuery(/^dg_restock_([a-f\\d]{24})$/i, async (ctx) => {
   await ctx.reply(ok ? `🔔 Notifikasi restock untuk <b>${escapeHtml(product.name)}</b> diaktifkan.` : "ℹ️ Kamu sudah terdaftar untuk notifikasi restock.", {parse_mode:"HTML"});
 });
 
-telegramBot.callbackQuery(/^totp_refresh_([a-f\\d]{24})$/i, async (ctx) => {
+telegramBot.callbackQuery(/^totp_refresh_([a-f\d]{24})$/i, async (ctx) => {
   await ctx.answerCallbackQuery();
   if (!ctx.from) return;
   const result = await getTotpForStock(ctx.match[1], String(ctx.from.id));
@@ -483,7 +482,7 @@ telegramBot.callbackQuery(/^totp_refresh_([a-f\\d]{24})$/i, async (ctx) => {
   await ctx.reply(`🔐 <b>Kode 2FA</b>\n\nAkun: <code>${escapeHtml(result.accountCode)}</code>\nKode: <code>${result.token.slice(0,3)} ${result.token.slice(3)}</code>\n⏳ Berlaku ${result.remainingSeconds} detik.`, {parse_mode:"HTML",reply_markup:new InlineKeyboard().text("🔄 Refresh","totp_refresh_"+result.stockId)});
 });
 
-telegramBot.callbackQuery(/^dg_promo_([a-f\\d]{24})_(\\d{1,3})$/i, async (ctx) => {
+telegramBot.callbackQuery(/^dg_promo_([a-f\d]{24})_(\d{1,3})$/i, async (ctx) => {
   await ctx.answerCallbackQuery();
   if (!ctx.from) return;
   ctx.session.userAction = {type:"product_promo",productId:ctx.match[1],quantity:Number(ctx.match[2])};
@@ -521,7 +520,7 @@ telegramBot.on("message:text", async (ctx, next) => {
   if (action.type === "product_quantity") {
     const raw=ctx.message.text.trim();
     if (raw.toLowerCase()==="/batal") {ctx.session.userAction=undefined; return void await ctx.reply("❌ Dibatalkan.");}
-    if (!/^\\d{1,3}$/.test(raw) || Number(raw)<1 || Number(raw)>999) return void await ctx.reply("❌ Masukkan angka 1–999.");
+    if (!/^\d{1,3}$/.test(raw) || Number(raw)<1 || Number(raw)>999) return void await ctx.reply("❌ Masukkan angka 1–999.");
     ctx.session.userAction=undefined;
     const product=await ProductModel.findOne({_id:action.productId,isActive:true}).lean();
     if(!product) return void await ctx.reply("Produk tidak tersedia.");
