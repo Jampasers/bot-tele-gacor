@@ -11,7 +11,13 @@ export type AdminPanelAction =
   | { type: "edit_product"; productId: string }
   | { type: "add_stock"; productId: string }
   | { type: "remove_stock"; productId: string }
-  | { type: "bulk_add"; productId: string }\n  | { type: "bulk_delete"; productId: string }\n  | { type: "delivery_message"; productId: string }\n  | { type: "warranty"; productId: string }\n  | { type: "max_claims"; productId: string }\n  | { type: "search_claim" }\n  | { type: "search_product" }
+  | { type: "bulk_add"; productId: string }
+  | { type: "bulk_delete"; productId: string }
+  | { type: "delivery_message"; productId: string }
+  | { type: "warranty"; productId: string }
+  | { type: "max_claims"; productId: string }
+  | { type: "search_claim" }
+  | { type: "search_product" }
   | { type: "search_order" }
   | { type: "vps_add" }
   | { type: "vps_edit"; imageId: string }
@@ -82,7 +88,11 @@ function backKeyboard(): InlineKeyboard {
 
 function productActions(productId: string, active: boolean, fulfillmentType: "STOCK" | "CUSTOM"): InlineKeyboard {
   const keyboard = new InlineKeyboard()
-    .text("✏️ Edit", "panel:edit:" + productId)\n    .text("🏷️ Bulk", "panel:bulk:" + productId)\n    .row()\n    .text("💬 Delivery", "panel:delivery:" + productId)\n    .text("🛡️ Warranty", "panel:warranty:" + productId);
+    .text("✏️ Edit", "panel:edit:" + productId)
+    .text("🏷️ Bulk", "panel:bulk:" + productId)
+    .row()
+    .text("💬 Delivery", "panel:delivery:" + productId)
+    .text("🛡️ Warranty", "panel:warranty:" + productId);
 
   if (fulfillmentType === "STOCK") {
     keyboard
@@ -95,7 +105,8 @@ function productActions(productId: string, active: boolean, fulfillmentType: "ST
   }
 
   keyboard
-    .text("🗑️ Delete", "panel:confirm:delete:" + productId).row()\n    .text(active ? "🔴 Disable" : "🟢 Enable", active ? "panel:confirm:disable:" + productId : "panel:status:on:" + productId)
+    .text("🗑️ Delete", "panel:confirm:delete:" + productId).row()
+    .text(active ? "🔴 Disable" : "🟢 Enable", active ? "panel:confirm:disable:" + productId : "panel:status:on:" + productId)
     .row()
     .text("⬅️ Products", "panel:products:1")
     .text("🏠 Panel", "panel:home");
@@ -713,7 +724,8 @@ export function registerAdminPanel(bot: Bot<AdminContext>): void {
       await ctx.reply("❌ Gagal memproses claim: " + (error instanceof Error ? error.message : "unknown"));
     }
   });
-\n  bot.callbackQuery("panel:add", adminOnly, async (ctx) => {
+
+  bot.callbackQuery("panel:add", adminOnly, async (ctx) => {
     await ctx.answerCallbackQuery();
     await ask(ctx, { type: "add_product" }, [
       "➕ <b>ADD PRODUCT</b>",
@@ -804,7 +816,8 @@ export function registerAdminPanel(bot: Bot<AdminContext>): void {
     if (!product) return void await ctx.reply("Produk tidak ditemukan.");
 
     const isClear = action === "clear";
-    const isDisable = action === "disable";\n    const isDelete = action === "delete";
+    const isDisable = action === "disable";
+    const isDelete = action === "delete";
     const title = isClear ? "KOSONGKAN STOK" : isDisable ? "NONAKTIFKAN PRODUK" : isDelete ? "HAPUS PRODUK" : "RESTORE PRODUK";
     const warning = isClear
       ? "Semua " + product.stock.length + " item stok akan dihapus."
