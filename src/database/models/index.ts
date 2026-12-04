@@ -38,6 +38,40 @@ const productSchema = new Schema({
 
 productSchema.index({ category: 1, isActive: 1 });
 
+
+const digitalStockSchema = new Schema({
+  productId: { type: Schema.Types.ObjectId, ref: "Product", required: true, index: true },
+  value: { type: String, required: true },
+  status: { type: String, enum: ["AVAILABLE", "RESERVED", "SOLD", "REMOVED"], default: "AVAILABLE", index: true },
+  orderId: { type: Schema.Types.ObjectId, ref: "Order", index: true },
+  reservedAt: Date,
+  soldAt: Date,
+  removedAt: Date,
+  createdAt: { type: Date, default: Date.now, index: true },
+}, { timestamps: true });
+digitalStockSchema.index({ productId: 1, status: 1, createdAt: 1 });
+
+const cartItemSchema = new Schema({
+  productId: { type: Schema.Types.ObjectId, ref: "Product", required: true },
+  quantity: { type: Number, required: true, min: 1 },
+}, { _id: false });
+const cartSchema = new Schema({
+  userId: { type: Schema.Types.ObjectId, ref: "User", required: true, unique: true, index: true },
+  items: { type: [cartItemSchema], default: [] },
+}, { timestamps: true });
+
+const warrantyClaimSchema = new Schema({
+  orderId: { type: Schema.Types.ObjectId, ref: "Order", required: true, index: true },
+  userId: { type: Schema.Types.ObjectId, ref: "User", required: true, index: true },
+  productId: { type: Schema.Types.ObjectId, ref: "Product", required: true, index: true },
+  reason: { type: String, required: true, maxlength: 2000 },
+  status: { type: String, enum: ["PENDING", "REPLACED", "REFUNDED", "REJECTED"], default: "PENDING", index: true },
+  adminId: String,
+  adminReason: String,
+  replacementStockId: { type: Schema.Types.ObjectId, ref: "DigitalStock" },
+  resolvedAt: Date,
+}, { timestamps: true });
+
 const orderItemSchema = new Schema({
   productId: { type: Schema.Types.ObjectId, ref: "Product", required: true },
   name: { type: String, required: true },
@@ -282,6 +316,9 @@ export interface FulfillmentRecord {
 
 export const UserModel = mongoose.model<UserRecord>("User", userSchema);
 export const ProductModel = mongoose.model<ProductRecord>("Product", productSchema);
+export const DigitalStockModel = mongoose.model("DigitalStock", digitalStockSchema);
+export const CartModel = mongoose.model("Cart", cartSchema);
+export const WarrantyClaimModel = mongoose.model("WarrantyClaim", warrantyClaimSchema);
 export const OrderModel = mongoose.model<OrderRecord>("Order", orderSchema);
 export const PaymentModel = mongoose.model<PaymentRecord>("Payment", paymentSchema);
 export const FulfillmentModel = mongoose.model<FulfillmentRecord>("Fulfillment", fulfillmentSchema);
