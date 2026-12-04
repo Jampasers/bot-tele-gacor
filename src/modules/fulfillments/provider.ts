@@ -13,9 +13,9 @@ export interface ProductProvider {
 }
 
 export class InternalStockProvider implements ProductProvider {
-  async checkAvailability(productId: string, quantity: number): Promise<boolean> {
-    const product = await ProductModel.findById(productId).select("stock isActive").lean();
-    return Boolean(product?.isActive && product.stock.length >= quantity);
+  async checkAvailability(productId: string, _quantity: number): Promise<boolean> {
+    const product = await ProductModel.findById(productId).select("isActive").lean();
+    return Boolean(product?.isActive);
   }
 
   async fulfillOrder(input: { orderId: string; productId: string; quantity: number }): Promise<string[]> {
