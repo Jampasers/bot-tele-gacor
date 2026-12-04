@@ -3,13 +3,15 @@ import { AuditLogModel, OrderModel, ProductModel, UserModel } from "../../databa
 import { adminOnly, writeAdminAudit } from "./auth.js";
 import { parseProductInput, parseStockInput } from "./input.js";
 import { handleVpsAdminAction, registerVpsAdminPanel } from "../vps/admin-actions.js";
+import { addBulkDiscount, deleteBulkDiscount, clearBulkDiscounts, clearStock, removeStock, resolveWarrantyClaim } from "../products/service.js";
+import { WarrantyClaimModel } from "../../database/models/index.js";
 
 export type AdminPanelAction =
   | { type: "add_product" }
   | { type: "edit_product"; productId: string }
   | { type: "add_stock"; productId: string }
   | { type: "remove_stock"; productId: string }
-  | { type: "search_product" }
+  | { type: "bulk_add"; productId: string }\n  | { type: "bulk_delete"; productId: string }\n  | { type: "delivery_message"; productId: string }\n  | { type: "warranty"; productId: string }\n  | { type: "max_claims"; productId: string }\n  | { type: "search_claim" }\n  | { type: "search_product" }
   | { type: "search_order" }
   | { type: "vps_add" }
   | { type: "vps_edit"; imageId: string }
@@ -79,7 +81,7 @@ function backKeyboard(): InlineKeyboard {
 
 function productActions(productId: string, active: boolean, fulfillmentType: "STOCK" | "CUSTOM"): InlineKeyboard {
   const keyboard = new InlineKeyboard()
-    .text("✏️ Edit", "panel:edit:" + productId);
+    .text("✏️ Edit", "panel:edit:" + productId)\n    .text("🏷️ Bulk", "panel:bulk:" + productId)\n    .row()\n    .text("💬 Delivery", "panel:delivery:" + productId)\n    .text("🛡️ Warranty", "panel:warranty:" + productId);
 
   if (fulfillmentType === "STOCK") {
     keyboard
@@ -495,6 +497,75 @@ async function handleAction(ctx: AdminContext, input: string): Promise<boolean> 
     return true;
   }
 
+  if (action.type === "bulk_add") {
+    const parts = input.trim().split(/\\s+/).map(Number);
+    if (parts.length !== 2 || !Number.isSafeInteger(parts[0]) || !Number.isSafeInteger(parts[1]) || parts[0] < 2 || parts[1] < 0) {
+      await ctx.reply("Format: <code>5 14000</code>", { parse_mode: "HTML" });
+      return true;
+    }
+    await addBulkDiscount(action.productId, parts[0], parts[1]);
+    ctx.session.adminAction = undefined;
+    await ctx.reply("✅ Tier bulk ditambahkan.", { reply_markup: productActions(action.productId, true, "STOCK") });
+    return true;
+  }
+
+  if (action.type === "bulk_delete") {
+    const minQty = Number(input.trim());
+    if (!Number.isSafeInteger(minQty) || minQty < 2) { await ctx.reply("Kirim minimum quantity."); return true; }
+    await deleteBulkDiscount(action.productId, minQty);
+    ctx.session.adminAction = undefined;
+    await ctx.reply("🗑️ Tier bulk dihapus.");
+    return true;
+  }
+
+  if (action.type === "delivery_message") {
+    const value = input.trim();
+    if (value.length > 2000) { await ctx.reply("Pesan terlalu panjang."); return true; }
+    await ProductModel.updateOne({ _id: action.productId }, { $set: { deliveryMessage: value } });
+    ctx.session.adminAction = undefined;
+    await ctx.reply("✅ Delivery message diperbarui.");
+    return true;
+  }
+
+  if (action.type === "warranty") {
+    const match = input.trim().match(/^(\\d+)\\s*(h|d|w|m|hours?|days?|weeks?|months?|NONE)?$/i);
+    if (!match) { await ctx.reply("Format: <code>24 jam</code>, <code>7 hari</code>, <code>2 minggu</code>, <code>1 bulan</code>, atau <code>0</code>.", { parse_mode: "HTML" }); return true; }
+    const duration = Number(match[1]);
+    const unitRaw = (match[2] || "NONE").toLowerCase();
+    const unit = unitRaw.startsWith("h") ? "HOURS" : unitRaw.startsWith("d") ? "DAYS" : unitRaw.startsWith("w") ? "WEEKS" : unitRaw.startsWith("m") ? "MONTHS" : "NONE";
+    await ProductModel.updateOne({ _id: action.productId }, { $set: { warrantyDuration: duration, warrantyUnit: duration ? unit : "NONE" } });
+    ctx.session.adminAction = undefined;
+    await ctx.reply("✅ Garansi diperbarui.");
+    return true;
+  }
+
+  if (action.type === "max_claims") {
+    const value = Number(input.trim());
+    if (!Number.isSafeInteger(value) || value < 0 || value > 100) { await ctx.reply("Jumlah klaim tidak valid."); return true; }
+    await ProductModel.updateOne({ _id: action.productId }, { $set: { maxClaims: value } });
+    ctx.session.adminAction = undefined;
+    await ctx.reply("✅ Max claims diperbarui.");
+    return true;
+  }
+
+  if (action.type === "search_claim") {
+    const claim = await WarrantyClaimModel.findOne({ _id: input.trim() }).lean();
+    if (!claim) { ctx.session.adminAction = undefined; await ctx.reply("Claim tidak ditemukan."); return true; }
+    ctx.session.adminAction = undefined;
+    await ctx.reply([
+      "🛡️ <b>WARRANTY CLAIM</b>", "",
+      "ID: <code>" + claim._id + "</code>",
+      "Status: <b>" + claim.status + "</b>",
+      "Order: <code>" + claim.orderId + "</code>",
+      "Product: <code>" + claim.productId + "</code>",
+      "Reason: " + escapeHtml(claim.reason),
+    ].join("\\n"), { parse_mode: "HTML", reply_markup: new InlineKeyboard()
+      .text("♻️ Replace", "panel:claim:replace:" + claim._id)
+      .text("💸 Refund", "panel:claim:refund:" + claim._id)
+      .row().text("❌ Reject", "panel:claim:reject:" + claim._id) });
+    return true;
+  }
+
   if (action.type === "search_product") {
     const query = input.trim();
     if (!query || query.length > 100) {
@@ -618,7 +689,34 @@ export function registerAdminPanel(bot: Bot<AdminContext>): void {
     await renderAudit(ctx, Number(ctx.match[1]), true);
   });
 
-  bot.callbackQuery("panel:add", adminOnly, async (ctx) => {
+  bot.callbackQuery(/^panel:bulk:([a-f\d]{24})$/i, adminOnly, async (ctx) => {
+    await ctx.answerCallbackQuery();
+    await ask(ctx, { type: "bulk_add", productId: ctx.match[1] }, "🏷️ Tambah bulk tier. Format: <code>5 14000</code>",);
+  });
+  bot.callbackQuery(/^panel:delivery:([a-f\d]{24})$/i, adminOnly, async (ctx) => {
+    await ctx.answerCallbackQuery();
+    await ask(ctx, { type: "delivery_message", productId: ctx.match[1] }, "💬 Kirim delivery message baru. Kirim <code>-</code> untuk kosongkan.");
+  });
+  bot.callbackQuery(/^panel:warranty:([a-f\d]{24})$/i, adminOnly, async (ctx) => {
+    await ctx.answerCallbackQuery();
+    await ask(ctx, { type: "warranty", productId: ctx.match[1] }, "🛡️ Format: <code>24 jam</code> / <code>7 hari</code> / <code>2 minggu</code> / <code>1 bulan</code> / <code>0</code>");
+  });
+  bot.callbackQuery(/^panel:maxclaims:([a-f\d]{24})$/i, adminOnly, async (ctx) => {
+    await ctx.answerCallbackQuery();
+    await ask(ctx, { type: "max_claims", productId: ctx.match[1] }, "🎟️ Kirim jumlah maksimum klaim.");
+  });
+  bot.callbackQuery(/^panel:claim:(replace|refund|reject):([a-f\d]{24})$/i, adminOnly, async (ctx) => {
+    await ctx.answerCallbackQuery();
+    const claimId = ctx.match[2];
+    const action = ctx.match[1] as "replace" | "refund" | "reject";
+    try {
+      await resolveWarrantyClaim(claimId, action, String(ctx.from?.id ?? "unknown"));
+      await ctx.reply("✅ Claim diproses: " + action);
+    } catch (error) {
+      await ctx.reply("❌ Gagal memproses claim: " + (error instanceof Error ? error.message : "unknown"));
+    }
+  });
+\n  bot.callbackQuery("panel:add", adminOnly, async (ctx) => {
     await ctx.answerCallbackQuery();
     await ask(ctx, { type: "add_product" }, [
       "➕ <b>ADD PRODUCT</b>",
