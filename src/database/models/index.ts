@@ -43,6 +43,8 @@ productSchema.index({ category: 1, isActive: 1 });
 const digitalStockSchema = new Schema({
   productId: { type: Schema.Types.ObjectId, ref: "Product", required: true, index: true },
   value: { type: String, required: true },
+  accountCode: { type: String, trim: true, uppercase: true, match: /^[A-Z0-9_-]{3,40}$/ },
+  totpSecretEncrypted: { type: String, select: false },
   status: { type: String, enum: ["AVAILABLE", "RESERVED", "SOLD", "REMOVED"], default: "AVAILABLE", index: true },
   orderId: { type: Schema.Types.ObjectId, ref: "Order", index: true },
   reservedAt: Date,
