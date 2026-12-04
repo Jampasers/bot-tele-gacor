@@ -3,7 +3,7 @@ import { AuditLogModel, OrderModel, ProductModel, UserModel } from "../../databa
 import { adminOnly, writeAdminAudit } from "./auth.js";
 import { parseProductInput, parseStockInput } from "./input.js";
 import { handleVpsAdminAction, registerVpsAdminPanel } from "../vps/admin-actions.js";
-import { addStock, addBulkDiscount, addOrUpdateBulkDiscount, deleteBulkDiscount, clearBulkDiscounts, clearStock, removeStock, resolveWarrantyClaim, getProductWithStock, getUnsoldStockPaginated, getSingleStockItem, takeStockItem, deleteStockItem, takeStockBulk, getAllProducts, getPlatformStats } from "../products/service.js";
+import { addStock, addBulkDiscount, addOrUpdateBulkDiscount, deleteBulkDiscount, clearBulkDiscounts, clearStock, removeStock, resolveWarrantyClaim, getProductWithStock, getUnsoldStockPaginated, getSingleStockItem, takeStockItem, deleteStockItem, takeStockBulk, getAllProducts, getPlatformStats, getRestockSubscribers, clearRestockSubscribers } from "../products/service.js";
 import { WarrantyClaimModel } from "../../database/models/index.js";
 
 export type AdminPanelAction =
@@ -458,6 +458,11 @@ async function handleAction(ctx: AdminContext, input: string): Promise<boolean> 
       return true;
     }
     await addStock(action.productId, parsed.items);
+    const subscribers = await getRestockSubscribers(action.productId);
+    for (const subscriber of subscribers) {
+      await ctx.api.sendMessage(Number(subscriber.chatId), `🔔 <b>Restock!</b> Produk <b>${escapeHtml(product.name)}</b> sekarang tersedia lagi.\n\nSilakan cek katalog untuk membeli.`, { parse_mode:"HTML", reply_markup:new InlineKeyboard().text("🛍️ Beli Sekarang","catalog") }).catch(() => undefined);
+    }
+    if (subscribers.length) await clearRestockSubscribers(action.productId);
 
     ctx.session.adminAction = undefined;
     await writeAdminAudit({
