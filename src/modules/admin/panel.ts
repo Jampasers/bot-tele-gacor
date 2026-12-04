@@ -443,7 +443,7 @@ async function handleAction(ctx: AdminContext, input: string): Promise<boolean> 
       update = { deliveryMessage: input.trim() === "-" ? "" : input.trim() };
       label = "delivery message";
     } else if (field === "warranty") {
-      const match = input.trim().toLowerCase().match(/^(\\d+)\\s*(jam|hari|minggu|bulan|h|d|w|m)?$/);
+      const match = input.trim().toLowerCase().match(/^(\d+)\s*(jam|hari|minggu|bulan|h|d|w|m)?$/);
       if (!match) {
         await ctx.reply("Format garansi tidak valid. Contoh: <code>24 jam</code>, <code>7 hari</code>, <code>2 minggu</code>, <code>1 bulan</code>, atau <code>0</code>.", { parse_mode: "HTML" });
         return true;
