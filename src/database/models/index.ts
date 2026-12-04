@@ -10,16 +10,33 @@ const userSchema = new Schema({
 }, { timestamps: true });
 
 const productSchema = new Schema({
-  name: { type: String, required: true, trim: true },
+  name: { type: String, required: true, trim: true, maxlength: 120 },
   category: { type: String, default: "Umum", trim: true, index: true },
   description: { type: String, default: "" },
   price: { type: Number, required: true, min: 1, validate: Number.isSafeInteger },
-  isActive: { type: Boolean, default: true, index: true },
+  bulkDiscounts: {
+    type: [{
+      minQty: { type: Number, required: true, min: 2 },
+      pricePerUnit: { type: Number, required: true, min: 0 },
+    }],
+    default: [],
+  },
   fulfillmentType: { type: String, enum: ["STOCK", "CUSTOM"], default: "STOCK", index: true },
+  deliveryType: { type: String, enum: ["CREDENTIAL", "FILE", "DYNAMIC_API", "MANUAL_PREORDER"], default: "CREDENTIAL", index: true },
+  deliveryMessage: { type: String, default: "" },
+  fileId: { type: String, trim: true },
+  fileUrl: { type: String, trim: true },
+  webhookUrl: { type: String, trim: true },
+  apiHeader: { type: Schema.Types.Mixed, default: {} },
+  warrantyDuration: { type: Number, default: 0, min: 0 },
+  warrantyUnit: { type: String, enum: ["HOURS", "DAYS", "WEEKS", "MONTHS", "NONE"], default: "NONE" },
+  maxClaims: { type: Number, default: 1, min: 0 },
   provider: { type: String, default: "internal-stock" },
   providerProductId: String,
   stock: { type: [String], default: [] },
 }, { timestamps: true });
+
+productSchema.index({ category: 1, isActive: 1 });
 
 const orderItemSchema = new Schema({
   productId: { type: Schema.Types.ObjectId, ref: "Product", required: true },
@@ -151,6 +168,16 @@ export interface ProductRecord {
   provider: string;
   providerProductId?: string;
   stock: string[];
+  bulkDiscounts: { minQty: number; pricePerUnit: number }[];
+  deliveryType: "CREDENTIAL" | "FILE" | "DYNAMIC_API" | "MANUAL_PREORDER";
+  deliveryMessage: string;
+  fileId?: string;
+  fileUrl?: string;
+  webhookUrl?: string;
+  apiHeader?: Record<string, string>;
+  warrantyDuration: number;
+  warrantyUnit: "HOURS" | "DAYS" | "WEEKS" | "MONTHS" | "NONE";
+  maxClaims: number;
   createdAt: Date;
   updatedAt: Date;
 }
