@@ -85,7 +85,7 @@ telegramBot.command("pesananku", async (ctx) => {
   if (!user) return void await ctx.reply("Belum ada data user.");
   const orders = await getUserProductOrders(String(user._id), 10);
   if (!orders.length) return void await ctx.reply("📜 <b>Belum ada riwayat pembelian produk.</b>", { parse_mode: "HTML", reply_markup: new InlineKeyboard().text("🛍️ Produk", "catalog") });
-  await ctx.reply("📜 <b>RIWAYAT PESANAN</b>\\n━━━━━━━━━━━━━━━━━━━━\\n\\n" + orders.map(o => `📦 <b>#${o.orderNumber}</b> · ${o.status} · Rp${o.total.toLocaleString("id-ID")}`).join("\n"), { parse_mode: "HTML", reply_markup: new InlineKeyboard().text("🛍️ Produk", "catalog") });
+  await ctx.reply("📜 <b>RIWAYAT PESANAN</b>\n━━━━━━━━━━━━━━━━━━━━\n\n" + orders.map(o => `📦 <b>#${o.orderNumber}</b> · ${o.status} · Rp${o.total.toLocaleString("id-ID")}`).join("\n"), { parse_mode: "HTML", reply_markup: new InlineKeyboard().text("🛍️ Produk", "catalog") });
 });
 
 telegramBot.command("start", async (ctx) => {
