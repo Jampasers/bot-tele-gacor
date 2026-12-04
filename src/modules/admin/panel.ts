@@ -197,7 +197,7 @@ async function renderProduct(ctx: AdminContext, id: string, edit = false): Promi
   }
 
   const product = await ProductModel.findById(id)
-    .select("name description price isActive provider providerProductId fulfillmentType stock createdAt updatedAt")
+    .select("name description price isActive provider providerProductId fulfillmentType deliveryType deliveryMessage fileId fileUrl webhookUrl apiHeader warrantyDuration warrantyUnit maxClaims bulkDiscounts stock category createdAt updatedAt")
     .lean();
 
   if (!product) {
@@ -215,10 +215,18 @@ async function renderProduct(ctx: AdminContext, id: string, edit = false): Promi
     "💰 Rp" + product.price.toLocaleString("id-ID"),
     "📊 Status: " + (product.isActive ? "🟢 Aktif" : "🔴 Nonaktif"),
     "📦 Stok: <b>" + (product.fulfillmentType === "CUSTOM" ? "Create by Order" : product.stock.length) + "</b>",
+    "🚚 Delivery: <b>" + escapeHtml(product.deliveryType || "CREDENTIAL") + "</b>",
     "🔌 Provider: " + escapeHtml(product.provider),
     "🔗 Provider ID: " + escapeHtml(product.providerProductId ?? "—"),
+    "🎁 Bulk Discount: <b>" + (product.bulkDiscounts?.length ?? 0) + " tier</b>",
+    "🛡️ Warranty: <b>" + (product.warrantyDuration ? product.warrantyDuration + " " + product.warrantyUnit : "Tidak ada") + "</b>",
+    "📨 Max Claims: <b>" + String(product.maxClaims ?? 1) + "</b>",
+    "📄 File ID: " + escapeHtml(product.fileId ?? "—"),
+    "🔗 File URL: " + escapeHtml(product.fileUrl ?? "—"),
+    "🌐 Webhook: " + escapeHtml(product.webhookUrl ?? "—"),
     "",
     escapeHtml(product.description || "Tanpa deskripsi."),
+    product.deliveryMessage ? "\n📨 Delivery Message:\n" + escapeHtml(product.deliveryMessage) : "",
     "",
     "Dibuat: " + product.createdAt.toISOString(),
     "Diubah: " + product.updatedAt.toISOString(),
@@ -386,28 +394,15 @@ async function handleAction(ctx: AdminContext, input: string): Promise<boolean> 
   }
 
   if (action.type === "edit_product") {
-    const parts = input.split("|");
-    const price = Number(parts[0]?.trim());
-    const name = parts[1]?.trim() ?? "";
-    const category = parts[2]?.trim() || "Umum";
-    const description = parts.slice(3).join("|").trim();
-
-    if (
-      !Number.isSafeInteger(price) ||
-      price < 1 ||
-      !name ||
-      name.length > 100 ||
-      !category ||
-      category.length > 50 ||
-      description.length > 500
-    ) {
-      await ctx.reply("Format salah.\n\n<code>harga | nama | kategori | deskripsi</code>", { parse_mode: "HTML" });
+    const parsed = parseProductInput(input);
+    if (!parsed) {
+      await ctx.reply("Format produk tidak valid. Gunakan format lengkap dari menu Edit Product.", { parse_mode: "HTML" });
       return true;
     }
 
     const product = await ProductModel.findByIdAndUpdate(
       action.productId,
-      { $set: { price, name, category, description } },
+      { $set: parsed },
       { new: true, runValidators: true },
     ).select("name category price isActive stock fulfillmentType");
 
@@ -628,14 +623,14 @@ export function registerAdminPanel(bot: Bot<AdminContext>): void {
     await ask(ctx, { type: "add_product" }, [
       "➕ <b>ADD PRODUCT</b>",
       "",
-      "Kirim:",
-      "<code>harga | nama | kategori | deskripsi | tipe | provider</code>",
+      "Kirim format lengkap:",
+      "<code>harga | nama | kategori | deskripsi | tipe | provider | delivery | deliveryMessage | fileId | fileUrl | webhookUrl | apiHeaderJSON | warrantyDuration | warrantyUnit | maxClaims | bulkDiscounts</code>",
       "",
-      "Tipe: STOCK atau CUSTOM",
-      "Provider custom GPT: <code>gpt</code>",
-      "",
-      "Contoh custom:",
-      "<code>15000 | ChatGPT Free Plan Verify Codex | GPT | Create by order | CUSTOM | gpt</code>",
+      "Tipe: STOCK / CUSTOM",
+      "Delivery: CREDENTIAL / FILE / DYNAMIC_API / MANUAL_PREORDER",
+      "Bulk: <code>5:14000;10:13000</code>",
+      "Contoh GPT:",
+      "<code>15000 | ChatGPT Free Plan Verify Codex | Umum | Create by order | CUSTOM | gpt | DYNAMIC_API</code>",
     ].join("\n"));
   });
 
@@ -665,7 +660,7 @@ export function registerAdminPanel(bot: Bot<AdminContext>): void {
     await ask(
       ctx,
       { type: "edit_product", productId: ctx.match[1] },
-      "✏️ <b>EDIT PRODUCT</b>\n\n<code>harga | nama | kategori | deskripsi</code>",
+      "✏️ <b>EDIT PRODUCT</b>\n\nGunakan format lengkap yang sama seperti Add Product.",
     );
   });
 
