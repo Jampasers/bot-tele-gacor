@@ -9,6 +9,7 @@ import { startPaymentVerificationWorker, startRecoveryWorker, schedulePaymentPol
 import { startFulfillmentWorker, startNotificationWorker } from "./workers/processors/orders.js";
 import { startVpsWorker } from "./workers/processors/vps.js";
 import { seedVpsImages } from "./modules/vps/catalog.js";
+import { ProductModel } from "./database/models/index.js";
 
 const config = loadConfig();
 const role = process.env.APP_ROLE ?? "all";
@@ -21,6 +22,21 @@ async function start(): Promise<void> {
   logger.info("Connecting to MongoDB");
   await mongoose.connect(config.MONGODB_URI, { dbName: config.MONGODB_DATABASE_NAME });
   logger.info("MongoDB connected");
+
+  const legacyProducts = await ProductModel.updateMany(
+    {
+      $or: [
+        { category: { $exists: false } },
+        { category: null },
+        { category: "" },
+      ],
+    },
+    { $set: { category: "Umum" } },
+  );
+  if (legacyProducts.modifiedCount > 0) {
+    logger.info({ count: legacyProducts.modifiedCount }, "Legacy products migrated to default category");
+  }
+
   await seedVpsImages();
   logger.info("VPS image catalog ready");
 
