@@ -63,7 +63,7 @@ function optionsKeyboard(orderId?: string): InlineKeyboard {
 
 export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayload>): void {
   bot.command("vps", async (ctx) => {
-    await showCatalog(ctx);
+    await showVpsCatalog(ctx);
   });
 
   bot.callbackQuery("vps:catalog", async (ctx) => {
@@ -337,7 +337,7 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
   });
 }
 
-async function showCatalog(ctx: AdminContext): Promise<void> {
+export async function showVpsCatalog(ctx: AdminContext): Promise<void> {
   const images = await VpsImageModel.find({ isActive: true }).sort({ category: 1, name: 1 }).lean();
   if (!images.length) {
     await ctx.reply("Belum ada VPS image yang aktif.", { reply_markup: new InlineKeyboard().text("⬅️ Menu", "shop") });
