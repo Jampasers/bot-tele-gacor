@@ -13,7 +13,11 @@ import { registerVpsUser, showVpsCatalog } from "../modules/vps/user.js";
 import { mainKeyboard } from "./keyboards.js";
 import { getUnitPrice, getAvailableStock, getCart, setCartItem, clearCart, createWarrantyClaim } from "../modules/products/service.js";
 
-function escapeHtml(value: string): string {\n  return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll("\"", "&quot;");\n}\n\nconst config = loadConfig();
+function escapeHtml(value: string): string {
+  return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll("\"", "&quot;");
+}
+
+const config = loadConfig();
 const telegramBot = new Bot<AdminContext>(config.BOT_TOKEN);
 const redis = createRedisConnection(config.REDIS_URL);
 const queues = createQueues(redis);
