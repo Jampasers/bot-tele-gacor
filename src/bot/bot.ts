@@ -386,7 +386,7 @@ async function startCheckout(ctx: Context, requestedItems: {productId:string; qu
       }
       const order = await OrderModel.create([{
         _id:mongoOrderId, orderNumber, userId: new mongoose.Types.ObjectId(userId), items,
-        reservedStock: reservedByProduct.flatMap((x)=>x.values), subtotal:baseAmount, total:baseAmount, expiresAt, idempotencyKey,
+        reservedStock: reservedByProduct.flatMap((x)=>x.values), subtotal:baseAmount, total:Math.max(1, baseAmount - Math.max(0, promoDiscountAmount)), promoCode:promoCode?.trim().toUpperCase(), promoDiscount:Math.max(0, promoDiscountAmount), expiresAt, idempotencyKey,
       }], {session:sessionDb});
       orderId = String(order[0]!._id);
       const discountedBaseAmount = Math.max(1, baseAmount - Math.max(0, promoDiscountAmount));
