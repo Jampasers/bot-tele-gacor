@@ -77,19 +77,28 @@ function backKeyboard(): InlineKeyboard {
     .text("📦 Products", "panel:products:1");
 }
 
-function productActions(productId: string, active: boolean): InlineKeyboard {
-  return new InlineKeyboard()
-    .text("✏️ Edit", "panel:edit:" + productId)
-    .text("📥 Add Stock", "panel:stock:add:" + productId)
-    .row()
-    .text("📤 Remove Stock", "panel:stock:remove:" + productId)
-    .text("📊 Stock", "panel:stock:view:" + productId)
-    .row()
-    .text("🧹 Clear Stock", "panel:confirm:clear:" + productId)
+function productActions(productId: string, active: boolean, fulfillmentType: "STOCK" | "CUSTOM"): InlineKeyboard {
+  const keyboard = new InlineKeyboard()
+    .text("✏️ Edit", "panel:edit:" + productId);
+
+  if (fulfillmentType === "STOCK") {
+    keyboard
+      .text("📥 Add Stock", "panel:stock:add:" + productId)
+      .row()
+      .text("📤 Remove Stock", "panel:stock:remove:" + productId)
+      .text("📊 Stock", "panel:stock:view:" + productId)
+      .row()
+      .text("🧹 Clear Stock", "panel:confirm:clear:" + productId);
+  } else {
+    keyboard.row().text("🤖 Custom / Create-by-Order", "panel:product:" + productId);
+  }
+
+  keyboard
     .text(active ? "🔴 Disable" : "🟢 Enable", active ? "panel:confirm:disable:" + productId : "panel:status:on:" + productId)
     .row()
     .text("⬅️ Products", "panel:products:1")
     .text("🏠 Panel", "panel:home");
+  return keyboard;
 }
 
 async function renderHome(ctx: AdminContext, edit = false): Promise<void> {
@@ -128,7 +137,7 @@ async function renderProducts(ctx: AdminContext, page = 1, edit = false): Promis
   const pages = Math.max(1, Math.ceil(total / PRODUCT_PAGE_SIZE));
   const safePage = Math.min(Math.max(page, 1), pages);
   const products = await ProductModel.find()
-    .select("name category price isActive stock")
+    .select("name category price isActive stock fulfillmentType")
     .sort({ createdAt: -1 })
     .skip((safePage - 1) * PRODUCT_PAGE_SIZE)
     .limit(PRODUCT_PAGE_SIZE)
@@ -145,7 +154,7 @@ async function renderProducts(ctx: AdminContext, page = 1, edit = false): Promis
         const no = String((safePage - 1) * PRODUCT_PAGE_SIZE + index + 1).padStart(2, " ");
         const name = compact(product.name, 21).padEnd(21, " ");
         const price = ("Rp" + product.price.toLocaleString("id-ID")).padStart(10, " ");
-        const stock = String(product.stock.length).padStart(3, " ");
+        const stock = (product.fulfillmentType === "CUSTOM" ? "CUS" : String(product.stock.length)).padStart(3, " ");
         const status = product.isActive ? "ON " : "OFF";
         return no + "  " + name + "  " + price + "  " + stock + "  " + status;
       }).join("\n")
@@ -190,7 +199,7 @@ async function renderProduct(ctx: AdminContext, id: string, edit = false): Promi
   }
 
   const product = await ProductModel.findById(id)
-    .select("name description price isActive provider providerProductId stock createdAt updatedAt")
+    .select("name description price isActive provider providerProductId fulfillmentType stock createdAt updatedAt")
     .lean();
 
   if (!product) {
@@ -207,7 +216,8 @@ async function renderProduct(ctx: AdminContext, id: string, edit = false): Promi
     "📁 Kategori: " + escapeHtml(product.category || "Umum"),
     "💰 Rp" + product.price.toLocaleString("id-ID"),
     "📊 Status: " + (product.isActive ? "🟢 Aktif" : "🔴 Nonaktif"),
-    "📦 Stok: <b>" + product.stock.length + "</b>",
+    "⚙️ Tipe: <b>" + product.fulfillmentType + "</b>",
+    "📦 Stok: <b>" + (product.fulfillmentType === "CUSTOM" ? "Create by Order" : product.stock.length) + "</b>",
     "🔌 Provider: " + escapeHtml(product.provider),
     "🔗 Provider ID: " + escapeHtml(product.providerProductId ?? "—"),
     "",
@@ -217,7 +227,7 @@ async function renderProduct(ctx: AdminContext, id: string, edit = false): Promi
     "Diubah: " + product.updatedAt.toISOString(),
   ].join("\n");
 
-  const keyboard = productActions(id, product.isActive);
+  const keyboard = productActions(id, product.isActive, product.fulfillmentType);
   if (edit && ctx.callbackQuery?.message) {
     await ctx.editMessageText(text, { parse_mode: "HTML", reply_markup: keyboard });
   } else {
@@ -373,7 +383,7 @@ async function handleAction(ctx: AdminContext, input: string): Promise<boolean> 
       metadata: { price: product.price, name: product.name },
     });
     await ctx.reply("✅ Produk berhasil dibuat.", {
-      reply_markup: productActions(String(product._id), true),
+      reply_markup: productActions(String(product._id), true, product.fulfillmentType),
     });
     return true;
   }
@@ -419,7 +429,7 @@ async function handleAction(ctx: AdminContext, input: string): Promise<boolean> 
       metadata: { price, name, category },
     });
     await ctx.reply("✅ Produk diperbarui.", {
-      reply_markup: productActions(action.productId, product.isActive),
+      reply_markup: productActions(action.productId, product.isActive, product.fulfillmentType),
     });
     return true;
   }
@@ -622,10 +632,13 @@ export function registerAdminPanel(bot: Bot<AdminContext>): void {
       "➕ <b>ADD PRODUCT</b>",
       "",
       "Kirim:",
-      "<code>harga | nama | deskripsi</code>",
+      "<code>harga | nama | kategori | deskripsi | tipe | provider</code>",
       "",
-      "Contoh:",
-      "<code>15000 | ChatGPT Plus | 1 bulan</code>",
+      "Tipe: STOCK atau CUSTOM",
+      "Provider custom GPT: <code>gpt</code>",
+      "",
+      "Contoh custom:",
+      "<code>15000 | ChatGPT Free Plan Verify Codex | GPT | Create by order | CUSTOM | gpt</code>",
     ].join("\n"));
   });
 
@@ -672,10 +685,10 @@ export function registerAdminPanel(bot: Bot<AdminContext>): void {
   bot.callbackQuery(/^panel:stock:view:([a-f\d]{24})$/i, adminOnly, async (ctx) => {
     await ctx.answerCallbackQuery();
     const id = ctx.match[1];
-    const product = await ProductModel.findById(id).select("name isActive stock").lean();
+    const product = await ProductModel.findById(id).select("name isActive stock fulfillmentType").lean();
     if (!product) return void await ctx.reply("Produk tidak ditemukan.");
     await ctx.reply(
-      "📦 <b>" + escapeHtml(product.name) + "</b>\nStok tersedia: <b>" + product.stock.length + "</b>\n\nIsi stok tidak ditampilkan.",
+      "📦 <b>" + escapeHtml(product.name) + "</b>\nTipe: <b>" + product.fulfillmentType + "</b>\nStok tersedia: <b>" + (product.fulfillmentType === "CUSTOM" ? "Create by Order" : product.stock.length) + "</b>\n\nIsi stok tidak ditampilkan.",
       { parse_mode: "HTML", reply_markup: productActions(id, product.isActive) },
     );
   });
