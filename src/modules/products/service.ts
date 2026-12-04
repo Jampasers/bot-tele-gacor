@@ -19,10 +19,16 @@ export async function syncLegacyStock(productId: string): Promise<number> {
 }
 
 export async function getAvailableStock(productId: string): Promise<number> {
-  const count = await DigitalStockModel.countDocuments({ productId, status: "AVAILABLE" });
-  if (count > 0) return count;
   const product = await ProductModel.findById(productId).select("stock fulfillmentType").lean();
-  return product?.fulfillmentType === "CUSTOM" ? Number.MAX_SAFE_INTEGER : product?.stock.length ?? 0;
+  if (!product) return 0;
+  if (product.fulfillmentType === "CUSTOM") return Number.MAX_SAFE_INTEGER;
+  const digitalStockExists = await DigitalStockModel.exists({ productId });
+  if (digitalStockExists) return DigitalStockModel.countDocuments({ productId, status: "AVAILABLE" });
+  if (product.stock.length > 0) {
+    await syncLegacyStock(productId);
+    return DigitalStockModel.countDocuments({ productId, status: "AVAILABLE" });
+  }
+  return 0;
 }
 
 function encryptTotpSecret(secret: string): string {
