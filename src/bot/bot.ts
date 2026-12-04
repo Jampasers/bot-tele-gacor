@@ -324,6 +324,88 @@ telegramBot.callbackQuery("cart:clear", async (ctx) => {
   if (user) await clearCart(String(user._id));
   await ctx.reply("🗑️ Keranjang dikosongkan.", { reply_markup: mainKeyboard(config.adminTelegramIds.has(String(ctx.from.id))) });
 });
+telegramBot.callbackQuery(/^buy:([a-f\d]{24}):(\d{1,3})$/, async (ctx) => {
+  await ctx.answerCallbackQuery();
+  const quantity = Number(ctx.match[2]);
+  if (!Number.isSafeInteger(quantity) || quantity < 1) return ctx.reply("Stok atau jumlah tidak valid.");
+  if (!ctx.from) return ctx.reply("Pengguna tidak teridentifikasi.");
+  const telegramId = String(ctx.from.id);
+  const idempotencyKey = `checkout:${telegramId}:${ctx.callbackQuery.id}`;
+  const existing = await OrderModel.findOne({ idempotencyKey }).lean();
+  if (existing) return ctx.reply(`Pesanan ${existing.orderNumber} sudah dibuat.`);
+  const product = await ProductModel.findOne({ _id: ctx.match[1], isActive: true }).select("name price fulfillmentType bulkDiscounts").lean();
+  if (!product) return ctx.reply("Produk tidak tersedia.");
+  const applicableDiscount = (product.bulkDiscounts ?? []).filter((tier) => quantity >= tier.minQty).sort((a, b) => b.minQty - a.minQty)[0];
+  const unitPrice = applicableDiscount?.pricePerUnit ?? product.price;
+  const baseAmount = unitPrice * quantity;
+  const existingAmounts = await PaymentModel.distinct("amount", { status: "PENDING", expiresAt: { $gt: new Date() } });
+  const amount = allocateUniqueAmount(baseAmount, new Set(existingAmounts));
+  const orderNumber = `ORD-${crypto.randomUUID().replaceAll("-", "").slice(0, 8).toUpperCase()}`;
+  const expiresAt = new Date(Date.now() + config.PAYMENT_EXPIRY_MINUTES * 60_000);
+  const session = await mongoose.startSession();
+  let checkout: { orderId: string; productName: string } | undefined;
+  try {
+    await session.withTransaction(async () => {
+      let claimedProduct: { _id: typeof product._id; name: string; price: number; fulfillmentType: "STOCK" | "CUSTOM"; stock: string[] } | null = null;
+      let reservedStock: string[] = [];
+      if (product.fulfillmentType === "CUSTOM") {
+        claimedProduct = await ProductModel.findOne({ _id: product._id, isActive: true, price: product.price }).select("name price fulfillmentType stock").session(session).lean();
+        if (!claimedProduct) return;
+      } else {
+        const stockProduct = await ProductModel.findOneAndUpdate(
+          { _id: product._id, isActive: true, price: product.price, fulfillmentType: "STOCK", $expr: { $gte: [{ $size: "$stock" }, quantity] } },
+          [{ $set: { stock: { $slice: ["$stock", quantity, { $size: "$stock" }] } } }],
+          { new: false, session },
+        ).select("name price fulfillmentType stock").lean();
+        if (!stockProduct) return;
+        claimedProduct = stockProduct;
+        reservedStock = reserveInventory(stockProduct.stock, quantity) ?? [];
+        if (reservedStock.length !== quantity) return;
+      }
+      const user = await UserModel.findOne({ telegramId }).select("_id").session(session).lean();
+      if (!user) throw new Error("Checkout user not found");
+      const order = new OrderModel({
+        orderNumber, userId: user._id,
+        items: [{ productId: claimedProduct._id, name: claimedProduct.name, unitPrice, quantity }],
+        reservedStock, subtotal: baseAmount, total: baseAmount, expiresAt, idempotencyKey,
+      });
+      await order.save({ session });
+      const payment = new PaymentModel({
+        orderId: order._id, provider: "gobiz", providerReference: orderNumber, merchantId: config.GOPAY_MERCHANT_ID,
+        amount, baseAmount, uniqueCode: amount - baseAmount, expiresAt, qrisPayload: "", qrisImage: "",
+      });
+      await payment.save({ session });
+      order.paymentId = payment._id;
+      await order.save({ session });
+      checkout = { orderId: String(order._id), productName: claimedProduct.name };
+    });
+  } finally { await session.endSession(); }
+  if (!checkout) return ctx.reply("Stok atau jumlah tidak valid.");
+  const completedCheckout = checkout;
+  let invoice;
+  try {
+    invoice = await gateway.createInvoice({ amount, reference: orderNumber });
+  } catch (error: unknown) {
+    const failureSession = await mongoose.startSession();
+    try {
+      await failureSession.withTransaction(async () => {
+        const failedOrder = await OrderModel.findOneAndUpdate({ _id: completedCheckout.orderId, status: "PENDING_PAYMENT" }, { $set: { status: "FAILED", reservedStock: [] } }, { new: false, session: failureSession }).select("+reservedStock items").lean();
+        if (!failedOrder) return;
+        await PaymentModel.updateOne({ orderId: completedCheckout.orderId, status: "PENDING" }, { $set: { status: "CANCELLED" } }, { session: failureSession });
+        const productId = failedOrder.items[0]?.productId;
+        if (productId && failedOrder.reservedStock.length > 0) {
+          await ProductModel.updateOne({ _id: productId }, { $push: { stock: { $each: restoreInventory([], failedOrder.reservedStock) } } }, { session: failureSession });
+        }
+      });
+    } finally { await failureSession.endSession(); }
+    throw error;
+  }
+  await PaymentModel.updateOne({ orderId: completedCheckout.orderId }, { $set: { expiresAt: invoice.expiresAt, qrisImage: invoice.imageDataUri } });
+  await ctx.replyWithPhoto(new InputFile(Buffer.from(invoice.imageDataUri.split(",")[1] ?? "", "base64"), "qris.png"), {
+    caption: `🛒 ORDER DETAILS\n\nOrder ID: #${orderNumber}\nProduct: ${checkout.productName}\nQuantity: ${quantity}\nPrice: Rp${unitPrice.toLocaleString("id-ID")} / item\nTotal: Rp${baseAmount.toLocaleString("id-ID")}\n\nTransfer tepat Rp${amount.toLocaleString("id-ID")} via QRIS. Selisih kode unik menjadi saldo toko.\nBerlaku 15 menit.`,
+    reply_markup: new InlineKeyboard().text("Cek Transaksi", "orders"),
+  });
+});
 telegramBot.callbackQuery("orders", async (ctx) => {
   await ctx.answerCallbackQuery();
   const user = await UserModel.findOne({ telegramId: String(ctx.from.id) }).select("_id").lean();
