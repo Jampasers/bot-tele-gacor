@@ -1,5 +1,5 @@
 import mongoose, { Types } from "mongoose";
-import { CartModel, DigitalStockModel, OrderModel, ProductModel, WarrantyClaimModel, type ProductRecord } from "../../database/models/index.js";
+import { CartModel, DigitalStockModel, OrderModel, ProductModel, WarrantyClaimModel, PromoCodeModel, RestockAlertModel, type ProductRecord } from "../../database/models/index.js";
 
 export function getUnitPrice(product: { price: number; bulkDiscounts?: { minQty: number; pricePerUnit: number }[] }, quantity: number): number {
   return [...(product.bulkDiscounts ?? [])]
@@ -383,4 +383,37 @@ export async function getCartSummary(userId: string): Promise<CartSummary> {
 
 export async function getUserProductOrders(userId: string, limit = 10) {
   return OrderModel.find({ userId }).sort({ createdAt: -1 }).limit(Math.max(1, Math.min(50, limit))).lean();
+}
+
+export interface PromoValidationResult {
+  valid: boolean;
+  discountAmount: number;
+  discountedPrice: number;
+  message: string;
+}
+export async function validatePromo(code: string, userId: string, purchaseAmount: number): Promise<PromoValidationResult> {
+  const normalized = code.trim().toUpperCase();
+  const promo = await PromoCodeModel.findOne({ code: normalized });
+  if (!promo) return { valid:false, discountAmount:0, discountedPrice:purchaseAmount, message:"❌ Kode promo tidak ditemukan." };
+  if (!promo.isActive) return { valid:false, discountAmount:0, discountedPrice:purchaseAmount, message:"❌ Kode promo sudah tidak aktif." };
+  if (new Date() > promo.expiresAt) return { valid:false, discountAmount:0, discountedPrice:purchaseAmount, message:"❌ Kode promo sudah kedaluwarsa." };
+  if (promo.usedCount >= promo.quota) return { valid:false, discountAmount:0, discountedPrice:purchaseAmount, message:"❌ Kuota promo sudah habis." };
+  if (promo.usedBy.includes(userId)) return { valid:false, discountAmount:0, discountedPrice:purchaseAmount, message:"❌ Kamu sudah pernah menggunakan promo ini." };
+  if (purchaseAmount < promo.minSpend) return { valid:false, discountAmount:0, discountedPrice:purchaseAmount, message:`❌ Minimal pembelian Rp${promo.minSpend.toLocaleString("id-ID")}.` };
+  let discount = promo.discountType === "FIXED" ? promo.discountValue : Math.round(purchaseAmount * promo.discountValue / 100);
+  if (promo.maxDiscount !== undefined) discount = Math.min(discount, promo.maxDiscount);
+  discount = Math.min(discount, purchaseAmount);
+  return { valid:true, discountAmount:discount, discountedPrice:purchaseAmount-discount, message:`✅ Promo ${normalized} diterapkan: -Rp${discount.toLocaleString("id-ID")}` };
+}
+export async function applyPromo(code: string, userId: string): Promise<void> {
+  await PromoCodeModel.findOneAndUpdate({code:code.trim().toUpperCase(), usedCount:{$lt:1}}, {$inc:{usedCount:1},$addToSet:{usedBy:userId}});
+}
+export async function subscribeRestock(productId: string, userId: string, chatId: string): Promise<boolean> {
+  try { await RestockAlertModel.create({productId,userId,chatId}); return true; } catch { return false; }
+}
+export async function getRestockSubscribers(productId: string) {
+  return RestockAlertModel.find({productId}).lean();
+}
+export async function clearRestockSubscribers(productId: string): Promise<void> {
+  await RestockAlertModel.deleteMany({productId});
 }
