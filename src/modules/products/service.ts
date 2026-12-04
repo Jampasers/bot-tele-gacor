@@ -205,9 +205,10 @@ export async function addOrUpdateBulkDiscount(productId: string, minQty: number,
 }
 
 export async function createProduct(data: Partial<Pick<ProductRecord, "name" | "category" | "description" | "price" | "fulfillmentType" | "deliveryType" | "deliveryMessage" | "fileId" | "fileUrl" | "webhookUrl" | "apiHeader" | "warrantyDuration" | "warrantyUnit" | "maxClaims" | "provider" | "providerProductId">> & { bulkDiscounts?: { minQty: number; pricePerUnit: number }[] }): Promise<ProductRecord> {
-  if (!data.name?.trim() || !Number.isSafeInteger(data.price) || data.price < 1) throw new Error("INVALID_PRODUCT");
+  const price = data.price;
+  if (!data.name?.trim() || price === undefined || !Number.isSafeInteger(price) || price < 1) throw new Error("INVALID_PRODUCT");
   return ProductModel.create({
-    name: data.name.trim(), category: data.category?.trim() || "Umum", description: data.description?.trim() || "", price: data.price,
+    name: data.name.trim(), category: data.category?.trim() || "Umum", description: data.description?.trim() || "", price,
     fulfillmentType: data.fulfillmentType ?? "STOCK", deliveryType: data.deliveryType ?? "CREDENTIAL", deliveryMessage: data.deliveryMessage?.trim() || "",
     fileId: data.fileId?.trim() || undefined, fileUrl: data.fileUrl?.trim() || undefined, webhookUrl: data.webhookUrl?.trim() || undefined,
     apiHeader: data.apiHeader ?? {}, warrantyDuration: Math.max(0, data.warrantyDuration ?? 0), warrantyUnit: data.warrantyUnit ?? "NONE",
