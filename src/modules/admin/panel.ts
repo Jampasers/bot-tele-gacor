@@ -34,7 +34,9 @@ export type VpsUserAction =
   | "choose_password";
 
 export interface AdminSession {
-  userAction?: { type: "warranty_claim"; orderId: string; productId: string };
+  userAction?:
+    | { type: "warranty_claim"; orderId: string; productId: string }
+    | { type: "product_quantity"; productId: string; category?: string };
   adminAction?: AdminPanelAction;
   vpsAction?: VpsUserAction;
   vpsImageId?: string;
