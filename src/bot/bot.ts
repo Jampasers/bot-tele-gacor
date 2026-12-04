@@ -321,7 +321,7 @@ telegramBot.callbackQuery("cart:view", async (ctx) => {
   await renderUserCart(ctx, String(user._id));
 });
 
-telegramBot.callbackQuery(/^dg_cart_inc_([a-f\\d]{24})$/i, async (ctx) => {
+telegramBot.callbackQuery(/^dg_cart_inc_([a-f\d]{24})$/i, async (ctx) => {
   await ctx.answerCallbackQuery();
   if (!ctx.from) return;
   const user = await UserModel.findOne({ telegramId: String(ctx.from.id) }).select("_id").lean();
@@ -336,7 +336,7 @@ telegramBot.callbackQuery(/^dg_cart_inc_([a-f\\d]{24})$/i, async (ctx) => {
   await renderUserCart(ctx, String(user._id));
 });
 
-telegramBot.callbackQuery(/^dg_cart_dec_([a-f\\d]{24})$/i, async (ctx) => {
+telegramBot.callbackQuery(/^dg_cart_dec_([a-f\d]{24})$/i, async (ctx) => {
   await ctx.answerCallbackQuery();
   if (!ctx.from) return;
   const user = await UserModel.findOne({ telegramId: String(ctx.from.id) }).select("_id").lean();
@@ -347,7 +347,7 @@ telegramBot.callbackQuery(/^dg_cart_dec_([a-f\\d]{24})$/i, async (ctx) => {
   await renderUserCart(ctx, String(user._id));
 });
 
-telegramBot.callbackQuery(/^dg_cart_del_([a-f\\d]{24})$/i, async (ctx) => {
+telegramBot.callbackQuery(/^dg_cart_del_([a-f\d]{24})$/i, async (ctx) => {
   await ctx.answerCallbackQuery();
   if (!ctx.from) return;
   const user = await UserModel.findOne({ telegramId: String(ctx.from.id) }).select("_id").lean();
@@ -496,7 +496,7 @@ async function startCheckout(ctx: Context, requestedItems: {productId:string; qu
   }
 }
 
-telegramBot.callbackQuery(/^dg_buy_([a-f\\d]{24})_(\\d+)_(\\d+)$/i, async (ctx) => {
+telegramBot.callbackQuery(/^dg_buy_([a-f\d]{24})_(\d+)_(\d+)$/i, async (ctx) => {
   await ctx.answerCallbackQuery();
   if (!ctx.from) return;
   const product = await ProductModel.findOne({ _id: ctx.match[1], isActive: true }).lean();
