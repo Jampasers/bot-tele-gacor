@@ -37,15 +37,16 @@ export async function addStock(productId: string, values: string[]): Promise<num
   const docs = values.map((raw) => {
     const parts = raw.split("|").map((v) => v.trim());
     const hasTotp = parts.length === 4 && /^[A-Z0-9_-]{3,40}$/i.test(parts[2] ?? "") && /^[A-Z2-7\s=-]{8,128}$/i.test(parts[3] ?? "");
+    const value = hasTotp ? parts.slice(0, 2).join("|") : raw;
     return {
       productId,
-      value: raw,
+      value,
       status: "AVAILABLE" as const,
       ...(hasTotp ? { accountCode: parts[2]!.toUpperCase(), totpSecretEncrypted: encryptTotpSecret(parts[3]!) } : {}),
     };
   });
   await DigitalStockModel.insertMany(docs, { ordered: true });
-  await ProductModel.updateOne({ _id: productId }, { $push: { stock: { $each: values } } });
+  await ProductModel.updateOne({ _id: productId }, { $push: { stock: { $each: docs.map((doc) => doc.value) } } });
   return values.length;
 }
 
