@@ -412,7 +412,7 @@ async function handleAction(ctx: AdminContext, input: string): Promise<boolean> 
       action.productId,
       { $set: { price, name, category, description } },
       { new: true, runValidators: true },
-    ).select("name category price isActive stock");
+    ).select("name category price isActive stock fulfillmentType");
 
     if (!product) {
       ctx.session.adminAction = undefined;
