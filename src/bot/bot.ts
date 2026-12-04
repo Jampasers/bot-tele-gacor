@@ -387,13 +387,12 @@ async function startCheckout(ctx: Context, requestedItems: {productId:string; qu
         const availableRows = await DigitalStockModel.find({ productId: product._id, status:"AVAILABLE" }).sort({createdAt:1,_id:1}).limit(requested.quantity).session(sessionDb);
         if (availableRows.length !== requested.quantity) throw new Error("INSUFFICIENT_STOCK");
         const reserved = availableRows.map((row) => row.value);
-        await DigitalStockModel.updateMany(
+        const reservedUpdate = await DigitalStockModel.updateMany(
           { _id: { $in: availableRows.map((row) => row._id) }, status:"AVAILABLE" },
           { $set:{ status:"RESERVED", orderId:mongoOrderId, reservedAt:new Date() } },
           { session:sessionDb },
-        ).catch(async () => {
-          await DigitalStockModel.updateMany({ _id:{ $in:availableRows.map((row)=>row._id) }, status:"AVAILABLE" }, { $set:{status:"RESERVED", reservedAt:new Date()} }, {session:sessionDb});
-        });
+        );
+        if (reservedUpdate.modifiedCount !== requested.quantity) throw new Error("STOCK_RESERVATION_FAILED");
         reservedByProduct.push({productId:String(product._id), values:reserved});
         items.push({productId:product._id, name:product.name, unitPrice:pricing.unitPrice, quantity:requested.quantity});
         baseAmount += pricing.totalPrice;
