@@ -1,17 +1,18 @@
-import { InlineKeyboard } from "grammy";
+import { Keyboard } from "grammy";
 
-export function mainKeyboard(isAdmin = false): InlineKeyboard {
-  const keyboard = new InlineKeyboard()
-    .text("👤 Info User", "info-user")
-    .text("🛍️ Catalog", "catalog")
+export function mainKeyboard(isAdmin = false): Keyboard {
+  const keyboard = new Keyboard()
+    .text("👤 Info User")
+    .text("🛍️ Catalog")
     .row()
-    .text("💳 Topup", "topup")
-    .text("👥 Afiliasi", "affiliate")
+    .text("💳 Topup")
+    .text("👥 Afiliasi")
     .row()
-    .text("❓ Help", "help")
+    .text("❓ Help")
     .row()
-    .text("🖥️ VPS Installer", "vps:catalog");
+    .text("🖥️ VPS Installer");
 
-  if (isAdmin) keyboard.row().text("⚙️ Admin Panel", "admin-panel");
-  return keyboard;
+  if (isAdmin) keyboard.row().text("⚙️ Admin Panel");
+
+  return keyboard.resized().persistent();
 }
