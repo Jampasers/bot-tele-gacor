@@ -358,7 +358,7 @@ async function startCheckout(ctx: Context, requestedItems: {productId:string; qu
   const expiresAt = new Date(Date.now() + config.PAYMENT_EXPIRY_MINUTES * 60_000);
   try {
     await sessionDb.withTransaction(async () => {
-      const items: {productId: typeof ProductModel.schema.obj._id; name:string; unitPrice:number; quantity:number}[] = [];
+      const items: {productId: mongoose.Types.ObjectId; name: string; unitPrice: number; quantity: number}[] = [];
       for (const requested of requestedItems) {
         const product = await ProductModel.findOne({ _id: requested.productId, isActive:true }).session(sessionDb).lean();
         if (!product) throw new Error("PRODUCT_NOT_FOUND");
@@ -394,7 +394,6 @@ async function startCheckout(ctx: Context, requestedItems: {productId:string; qu
       await OrderModel.updateOne({_id:order[0]!._id},{$set:{paymentId:payment[0]!._id}},{session:sessionDb});
     });
   } catch (error) {
-    await sessionDb.endSession();
     const message = error instanceof Error && error.message === "INSUFFICIENT_STOCK" ? "Stok tidak cukup." : "Checkout gagal: " + (error instanceof Error ? error.message : "unknown");
     return void await ctx.reply("❌ " + message);
   } finally { if (sessionDb.inTransaction()) await sessionDb.abortTransaction().catch(()=>{}); await sessionDb.endSession().catch(()=>{}); }
