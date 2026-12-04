@@ -418,7 +418,7 @@ async function handleAction(ctx: AdminContext, input: string): Promise<boolean> 
       action: "PRODUCT_UPDATE",
       resource: "product",
       resourceId: action.productId,
-      metadata: { price, name, category },
+      metadata: { price: parsed.price, name: parsed.name, category: parsed.category },
     });
     await ctx.reply("✅ Produk diperbarui.", {
       reply_markup: productActions(action.productId, product.isActive, product.fulfillmentType),
