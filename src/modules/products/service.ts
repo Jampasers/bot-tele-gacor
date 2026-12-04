@@ -1,5 +1,5 @@
 import mongoose, { Types } from "mongoose";
-import { CartModel, DigitalStockModel, ProductModel, WarrantyClaimModel } from "../../database/models/index.js";
+import { CartModel, DigitalStockModel, OrderModel, ProductModel, WarrantyClaimModel, type ProductRecord } from "../../database/models/index.js";
 
 export function getUnitPrice(product: { price: number; bulkDiscounts?: { minQty: number; pricePerUnit: number }[] }, quantity: number): number {
   return [...(product.bulkDiscounts ?? [])]
