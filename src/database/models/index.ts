@@ -31,6 +31,7 @@ const productSchema = new Schema({
   warrantyDuration: { type: Number, default: 0, min: 0 },
   warrantyUnit: { type: String, enum: ["HOURS", "DAYS", "WEEKS", "MONTHS", "NONE"], default: "NONE" },
   maxClaims: { type: Number, default: 1, min: 0 },
+  isActive: { type: Boolean, default: true, index: true },
   provider: { type: String, default: "internal-stock" },
   providerProductId: String,
   stock: { type: [String], default: [] },
