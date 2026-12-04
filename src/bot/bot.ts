@@ -247,11 +247,11 @@ telegramBot.callbackQuery("cart:view", async (ctx) => {
   lines.push("", "Total: <b>Rp" + total.toLocaleString("id-ID") + "</b>");
   await ctx.reply(lines.join("\\n"), {
     parse_mode: "HTML",
-    reply_markup: new InlineKeyboard().text("💳 Checkout Keranjang", "cart:checkout").row().text("🗑️ Kosongkan", "cart:clear").text("⬅️ Catalog", "shop"),
+    reply_markup: new InlineKeyboard().text("🛍️ Checkout Item", "cart:checkout:first").row().text("🗑️ Kosongkan", "cart:clear").text("⬅️ Catalog", "shop"),
   });
 });
 
-telegramBot.callbackQuery("cart:clear", async (ctx) => {
+telegramBot.callbackQuery("cart:checkout:first", async (ctx) => {\n  await ctx.answerCallbackQuery();\n  if (!ctx.from) return;\n  const user = await UserModel.findOne({ telegramId: String(ctx.from.id) }).select("_id").lean();\n  if (!user) return ctx.reply("Data user belum tersedia.");\n  const cart = await getCart(String(user._id));\n  const first = cart?.items[0];\n  if (!first) return ctx.reply("Keranjang kosong.");\n  const product = await ProductModel.findOne({ _id: first.productId, isActive: true }).lean();\n  if (!product) return ctx.reply("Produk di keranjang sudah tidak tersedia.");\n  await ctx.reply("Checkout item dari keranjang:", { reply_markup: new InlineKeyboard().text("Bayar Sekarang", "buy:" + String(product._id) + ":" + first.quantity).row().text("⬅️ Keranjang", "cart:view") });\n});\n\ntelegramBot.callbackQuery("cart:clear", async (ctx) => {
   await ctx.answerCallbackQuery();
   if (!ctx.from) return;
   const user = await UserModel.findOne({ telegramId: String(ctx.from.id) }).select("_id").lean();
