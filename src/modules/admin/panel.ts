@@ -128,7 +128,7 @@ async function renderProducts(ctx: AdminContext, page = 1, edit = false): Promis
   const pages = Math.max(1, Math.ceil(total / PRODUCT_PAGE_SIZE));
   const safePage = Math.min(Math.max(page, 1), pages);
   const products = await ProductModel.find()
-    .select("name price isActive stock")
+    .select("name category price isActive stock")
     .sort({ createdAt: -1 })
     .skip((safePage - 1) * PRODUCT_PAGE_SIZE)
     .limit(PRODUCT_PAGE_SIZE)
@@ -204,6 +204,7 @@ async function renderProduct(ctx: AdminContext, id: string, edit = false): Promi
     "",
     "🆔 <code>" + product._id + "</code>",
     "🏷️ <b>" + escapeHtml(product.name) + "</b>",
+    "📁 Kategori: " + escapeHtml(product.category || "Umum"),
     "💰 Rp" + product.price.toLocaleString("id-ID"),
     "📊 Status: " + (product.isActive ? "🟢 Aktif" : "🔴 Nonaktif"),
     "📦 Stok: <b>" + product.stock.length + "</b>",
@@ -358,7 +359,7 @@ async function handleAction(ctx: AdminContext, input: string): Promise<boolean> 
   if (action.type === "add_product") {
     const parsed = parseProductInput(input);
     if (!parsed) {
-      await ctx.reply("Format salah.\n\n<code>harga | nama | deskripsi</code>", { parse_mode: "HTML" });
+      await ctx.reply("Format salah.\n\n<code>harga | nama | kategori | deskripsi</code>", { parse_mode: "HTML" });
       return true;
     }
 
@@ -390,7 +391,7 @@ async function handleAction(ctx: AdminContext, input: string): Promise<boolean> 
 
     const product = await ProductModel.findByIdAndUpdate(
       action.productId,
-      { $set: { price, name, description } },
+      { $set: { price, name, category, description } },
       { new: true, runValidators: true },
     ).select("name price isActive stock");
 
@@ -406,7 +407,7 @@ async function handleAction(ctx: AdminContext, input: string): Promise<boolean> 
       action: "PRODUCT_UPDATE",
       resource: "product",
       resourceId: action.productId,
-      metadata: { price, name },
+      metadata: { price, name, category },
     });
     await ctx.reply("✅ Produk diperbarui.", {
       reply_markup: productActions(action.productId, product.isActive),
@@ -645,7 +646,7 @@ export function registerAdminPanel(bot: Bot<AdminContext>): void {
     await ask(
       ctx,
       { type: "edit_product", productId: ctx.match[1] },
-      "✏️ <b>EDIT PRODUCT</b>\n\n<code>harga | nama | deskripsi</code>",
+      "✏️ <b>EDIT PRODUCT</b>\n\n<code>harga | nama | kategori | deskripsi</code>",
     );
   });
 
