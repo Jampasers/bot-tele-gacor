@@ -92,31 +92,25 @@ function backKeyboard(): InlineKeyboard {
 }
 
 function productActions(productId: string, active: boolean, fulfillmentType: "STOCK" | "CUSTOM"): InlineKeyboard {
-  const keyboard = new InlineKeyboard()
-    .text("✏️ Edit", "panel:edit:" + productId)
-    .text("🏷️ Bulk", "panel:bulk:" + productId)
+  return new InlineKeyboard()
+    .text("📥 ➕ Tambah Stok", "dga_stk_add_" + productId)
+    .text("📦 📋 Kelola & Ambil Stok", "dga_stk_view_" + productId + "_0")
     .row()
-    .text("💬 Delivery", "panel:delivery:" + productId)
-    .text("🛡️ Warranty", "panel:warranty:" + productId)
-    .row();
-
-  if (fulfillmentType === "STOCK") {
-    keyboard
-      .text("📥 Add Stock", "panel:stock:add:" + productId)
-      .row()
-      .text("📤 Remove Stock", "panel:stock:remove:" + productId)
-      .text("📊 Stock", "panel:stock:view:" + productId)
-      .row()
-      .text("🧹 Clear Stock", "panel:confirm:clear:" + productId);
-  }
-
-  keyboard
-    .text("🗑️ Delete", "panel:confirm:delete:" + productId).row()
-    .text(active ? "🔴 Disable" : "🟢 Enable", active ? "panel:confirm:disable:" + productId : "panel:status:on:" + productId)
+    .text("✏️ 💰 Ubah Harga", "dga_price_" + productId)
+    .text("🏷️ Atur Diskon Grosir", "dga_bulk_" + productId + "_0")
     .row()
-    .text("⬅️ Products", "panel:products:1")
-    .text("🏠 Panel", "panel:home");
-  return keyboard;
+    .text("✏️ 📝 Ubah Deskripsi", "dga_desc_" + productId)
+    .text("✏️ 💬 Pesan Pengiriman", "dga_delivmsg_" + productId)
+    .row()
+    .text("🛡️ Ubah Garansi", "dga_warr_" + productId + "_0")
+    .text("🔢 Ubah Max Klaim", "dga_mclm_" + productId + "_0")
+    .row()
+    .text(active ? "🔴 Nonaktifkan" : "🟢 Aktifkan", "dga_tgl_" + productId + "_0")
+    .text("🧹 Kosongkan Stok", "dga_stk_clr_" + productId)
+    .row()
+    .text("🗑️ Hapus Produk", "dga_del_" + productId + "_0")
+    .row()
+    .text("🔙 Kembali ke Daftar Produk", "dga_list_0");
 }
 
 async function renderPromos(ctx: AdminContext): Promise<void> {
@@ -217,57 +211,28 @@ async function renderProducts(ctx: AdminContext, page = 1, edit = false): Promis
 }
 
 async function renderProduct(ctx: AdminContext, id: string, edit = false): Promise<void> {
-  if (!objectIdPattern.test(id)) {
-    await ctx.reply("ID produk tidak valid.");
-    return;
-  }
-
-  const product = await ProductModel.findById(id)
-    .select("name description price isActive provider providerProductId fulfillmentType deliveryType deliveryMessage fileId fileUrl webhookUrl apiHeader warrantyDuration warrantyUnit maxClaims bulkDiscounts stock category createdAt updatedAt")
-    .lean();
-
-  if (!product) {
-    await ctx.reply("Produk tidak ditemukan.");
-    return;
-  }
-
-  const liveStock = product.fulfillmentType === "CUSTOM"
-    ? Number.MAX_SAFE_INTEGER
-    : await DigitalStockModel.countDocuments({ productId: product._id, status: "AVAILABLE" });
-
-  const text = [
-    "📦 <b>PRODUCT DETAIL</b>",
-    "━━━━━━━━━━━━━━━━━━━━",
-    "",
-    "🆔 <code>" + product._id + "</code>",
-    "🏷️ <b>" + escapeHtml(product.name) + "</b>",
-    "📁 Kategori: " + escapeHtml(product.category || "Umum"),
-    "💰 Rp" + product.price.toLocaleString("id-ID"),
-    "📊 Status: " + (product.isActive ? "🟢 Aktif" : "🔴 Nonaktif"),
-    "📦 Stok: <b>" + (product.fulfillmentType === "CUSTOM" ? "Create by Order" : product.stock.length) + "</b>",
-    "🚚 Delivery: <b>" + escapeHtml(product.deliveryType || "CREDENTIAL") + "</b>",
-    "🔌 Provider: " + escapeHtml(product.provider),
-    "🔗 Provider ID: " + escapeHtml(product.providerProductId ?? "—"),
-    "🎁 Bulk Discount: <b>" + (product.bulkDiscounts?.length ?? 0) + " tier</b>",
-    "🛡️ Warranty: <b>" + (product.warrantyDuration ? product.warrantyDuration + " " + product.warrantyUnit : "Tidak ada") + "</b>",
-    "📨 Max Claims: <b>" + String(product.maxClaims ?? 1) + "</b>",
-    "📄 File ID: " + escapeHtml(product.fileId ?? "—"),
-    "🔗 File URL: " + escapeHtml(product.fileUrl ?? "—"),
-    "🌐 Webhook: " + escapeHtml(product.webhookUrl ?? "—"),
-    "",
-    escapeHtml(product.description || "Tanpa deskripsi."),
-    product.deliveryMessage ? "\n📨 Delivery Message:\n" + escapeHtml(product.deliveryMessage) : "",
-    "",
-    "Dibuat: " + product.createdAt.toISOString(),
-    "Diubah: " + product.updatedAt.toISOString(),
-  ].join("\n");
-
-  const keyboard = productActions(id, product.isActive, product.fulfillmentType);
-  if (edit && ctx.callbackQuery?.message) {
-    await ctx.editMessageText(text, { parse_mode: "HTML", reply_markup: keyboard });
-  } else {
-    await ctx.reply(text, { parse_mode: "HTML", reply_markup: keyboard });
-  }
+  if (!objectIdPattern.test(id)) return void await ctx.reply("ID produk tidak valid.");
+  const product = await ProductModel.findById(id).select("name category description price isActive provider providerProductId fulfillmentType deliveryType deliveryMessage warrantyDuration warrantyUnit maxClaims bulkDiscounts createdAt updatedAt").lean();
+  if (!product) return void await ctx.reply("Produk tidak ditemukan.");
+  const stock = product.fulfillmentType === "CUSTOM" ? Number.MAX_SAFE_INTEGER : await DigitalStockModel.countDocuments({ productId: product._id, status: "AVAILABLE" });
+  const sold = await DigitalStockModel.countDocuments({ productId: product._id, status: "SOLD" });
+  const warranty = product.warrantyDuration > 0 && product.warrantyUnit !== "NONE" ? product.warrantyDuration + " " + product.warrantyUnit.toLowerCase() : "Tanpa Garansi";
+  const bulk = product.bulkDiscounts?.length ? "\n" + product.bulkDiscounts.map(t => "  • Beli ≥ " + t.minQty + " item ➔ <b>Rp" + t.pricePerUnit.toLocaleString("id-ID") + "</b>/item").join("\n") + "\n" : " <i>(Belum disetel)</i>\n";
+  const desc = product.description ? "\n📝 <b>Deskripsi:</b>\n" + escapeHtml(product.description) + "\n" : "";
+  const delivery = product.deliveryMessage ? "\n💬 <b>Pesan Pengiriman:</b>\n<i>" + escapeHtml(product.deliveryMessage) + "</i>\n" : "\n💬 <b>Pesan Pengiriman:</b> <i>(Belum disetel)</i>\n";
+  const text = "📦 <b>Detail Produk: " + escapeHtml(product.name) + "</b>\n" +
+    "──────────────────────────────\n\n" +
+    "🆔 <b>ID Produk:</b> <code>" + product._id + "</code>\n" +
+    "📂 <b>Kategori:</b> " + escapeHtml(product.category || "Umum") + "\n" +
+    "💰 <b>Harga Normal:</b> <b>Rp" + product.price.toLocaleString("id-ID") + "</b>\n" +
+    "🏷️ <b>Diskon Grosir:</b>" + bulk +
+    "🛡️ <b>Garansi:</b> <b>" + warranty + "</b>\n" +
+    "⚙️ <b>Status:</b> " + (product.isActive ? "🟢 <b>Aktif</b> (Tampil di katalog)" : "🔴 <b>Nonaktif</b> (Disembunyikan)") + "\n" +
+    "📊 <b>Stok Sisa:</b> <b>" + (product.fulfillmentType === "CUSTOM" ? "Create by Order" : stock + " item") + "</b>\n" +
+    "🛍️ <b>Terjual:</b> " + sold + " item\n" + desc + delivery;
+  const keyboard=productActions(id,product.isActive,product.fulfillmentType);
+  if(edit && ctx.callbackQuery?.message) await ctx.editMessageText(text,{parse_mode:"HTML",reply_markup:keyboard}).catch(()=>ctx.reply(text,{parse_mode:"HTML",reply_markup:keyboard}));
+  else await ctx.reply(text,{parse_mode:"HTML",reply_markup:keyboard});
 }
 
 async function renderTransactions(ctx: AdminContext, page = 1, edit = false): Promise<void> {
@@ -792,6 +757,58 @@ bot.callbackQuery(/^panel:products:(\d+)$/i, adminOnly, async (ctx) => {
     await renderAudit(ctx, Number(ctx.match[1]), true);
   });
 
+  // Exact bot-tele Product admin callback aliases.
+  bot.callbackQuery(/^dga_p_([a-f\\d]{24})_(\\d+)$/i, adminOnly, async (ctx) => { await ctx.answerCallbackQuery(); await renderProduct(ctx, ctx.match[1], true); });
+  bot.callbackQuery(/^dga_tgl_([a-f\\d]{24})_(\\d+)$/i, adminOnly, async (ctx) => {
+    await ctx.answerCallbackQuery(); const id=ctx.match[1]; const p=await ProductModel.findById(id).select("isActive").lean(); if(!p)return; await ProductModel.updateOne({_id:id},{$set:{isActive:!p.isActive}}); await renderProduct(ctx,id);
+  });
+  bot.callbackQuery(/^dga_price_([a-f\\d]{24})$/i, adminOnly, async (ctx) => {
+    await ctx.answerCallbackQuery(); const id=ctx.match[1]; const p=await ProductModel.findById(id).select("name price").lean(); if(!p)return;
+    await ask(ctx,{type:"edit_product",productId:id,field:"price"},"✏️ <b>Ubah Harga Produk: "+escapeHtml(p.name)+"</b>\nHarga saat ini: <b>Rp"+p.price.toLocaleString("id-ID")+"</b>\n\nKirimkan nominal harga baru (hanya angka):");
+  });
+  bot.callbackQuery(/^dga_desc_([a-f\\d]{24})$/i, adminOnly, async (ctx) => {
+    await ctx.answerCallbackQuery(); const id=ctx.match[1]; const p=await ProductModel.findById(id).select("name description").lean(); if(!p)return;
+    await ask(ctx,{type:"edit_product",productId:id,field:"description"},"✏️ <b>Ubah Deskripsi Produk: "+escapeHtml(p.name)+"</b>\n\n📝 Saat ini: "+(p.description?escapeHtml(p.description):"<i>(Belum ada deskripsi)</i>")+"\n\nKirim deskripsi baru atau <code>-</code> untuk kosongkan.");
+  });
+  bot.callbackQuery(/^dga_desc_clear_([a-f\\d]{24})$/i, adminOnly, async (ctx) => { await ctx.answerCallbackQuery({text:"Deskripsi dikosongkan."}); await ProductModel.updateOne({_id:ctx.match[1]},{$set:{description:""}}); await renderProduct(ctx,ctx.match[1]); });
+  bot.callbackQuery(/^dga_delivmsg_([a-f\\d]{24})$/i, adminOnly, async (ctx) => {
+    await ctx.answerCallbackQuery(); const id=ctx.match[1]; const p=await ProductModel.findById(id).select("name deliveryMessage").lean(); if(!p)return;
+    await ask(ctx,{type:"edit_product",productId:id,field:"deliveryMessage"},"✏️ <b>Ubah Pesan Pengiriman Produk: "+escapeHtml(p.name)+"</b>\n\n💬 Saat ini: "+(p.deliveryMessage?escapeHtml(p.deliveryMessage):"<i>(Belum disetel)</i>")+"\n\nKirim pesan baru atau <code>-</code> untuk kosongkan.");
+  });
+  bot.callbackQuery(/^dga_delivmsg_clear_([a-f\\d]{24})$/i, adminOnly, async (ctx) => { await ctx.answerCallbackQuery({text:"Pesan pengiriman dikosongkan."}); await ProductModel.updateOne({_id:ctx.match[1]},{$set:{deliveryMessage:""}}); await renderProduct(ctx,ctx.match[1]); });
+  bot.callbackQuery(/^dga_warr_([a-f\\d]{24})(?:_(\\d+))?$/i, adminOnly, async (ctx) => {
+    await ctx.answerCallbackQuery(); const id=ctx.match[1]; const p=await ProductModel.findById(id).select("name warrantyDuration warrantyUnit").lean(); if(!p)return;
+    await ask(ctx,{type:"edit_product",productId:id,field:"warranty"},"🛡️ <b>Ubah Durasi Garansi: "+escapeHtml(p.name)+"</b>\n\nSaat ini: <b>"+(p.warrantyDuration>0?p.warrantyDuration+" "+p.warrantyUnit:"Tanpa Garansi")+"</b>\n\nContoh: <code>24 jam</code>, <code>7 hari</code>, <code>2 minggu</code>, <code>1 bulan</code>, <code>0</code>.");
+  });
+  bot.callbackQuery(/^dga_warr_clear_([a-f\\d]{24})(?:_(\\d+))?$/i, adminOnly, async (ctx) => { await ctx.answerCallbackQuery({text:"Garansi dinonaktifkan."}); await ProductModel.updateOne({_id:ctx.match[1]},{$set:{warrantyDuration:0,warrantyUnit:"NONE"}}); await renderProduct(ctx,ctx.match[1]); });
+  bot.callbackQuery(/^dga_mclm_([a-f\\d]{24})(?:_(\\d+))?$/i, adminOnly, async (ctx) => {
+    await ctx.answerCallbackQuery(); const id=ctx.match[1]; const p=await ProductModel.findById(id).select("name maxClaims").lean(); if(!p)return;
+    await ask(ctx,{type:"edit_product",productId:id,field:"maxClaims"},"🔢 <b>Ubah Batas Maksimal Klaim: "+escapeHtml(p.name)+"</b>\n\nSaat ini: <b>"+(p.maxClaims??1)+"x klaim</b> per order.\n\nKirim angka baru:");
+  });
+  bot.callbackQuery(/^dga_stk_add_([a-f\\d]{24})$/i, adminOnly, async (ctx) => { await ctx.answerCallbackQuery(); const id=ctx.match[1]; const p=await ProductModel.findById(id).select("name").lean(); if(p) await ask(ctx,{type:"add_stock",productId:id},"📥 <b>Tambah Stok: "+escapeHtml(p.name)+"</b>\n\n1 baris = 1 item.\n<code>email|password</code>\n<code>email|password|accountCode|totpSecret</code>"); });
+  bot.callbackQuery(/^dga_stk_view_([a-f\\d]{24})_(\\d+)$/i, adminOnly, async (ctx) => {
+    await ctx.answerCallbackQuery(); const id=ctx.match[1]; const page=Number(ctx.match[2]); const p=await getProductWithStock(id); if(!p)return;
+    if(p.fulfillmentType==="CUSTOM") return void await ctx.reply("📦 <b>"+escapeHtml(p.name)+"</b>\n\nCreate by Order aktif. Produk ini tidak memakai stok.",{parse_mode:"HTML",reply_markup:productActions(id,p.isActive,p.fulfillmentType)});
+    const d=await getUnsoldStockPaginated(id,page,5); const kb=new InlineKeyboard();
+    let t="📦 <b>Kelola & Ambil Stok: "+escapeHtml(p.name)+"</b>\n────────────────────────\n\n📊 <b>Total Stok Tersedia:</b> <b>"+d.total+" item</b>\n";
+    for(const [i,item] of d.items.entries()){const n=d.page*5+i+1; t+="<b>"+n+".</b> <code>"+escapeHtml(item.value.length>45?item.value.slice(0,42)+"...":item.value)+"</code>\n"; kb.text("📤 Ambil #"+n,"dga_stk_take_"+item._id+"_"+d.page).text("🔍 #"+n,"dga_stk_det_"+item._id+"_"+d.page).text("🗑️","dga_stk_del_"+item._id+"_"+d.page).row();}
+    if(!d.total)t+="<i>Tidak ada stok yang tersedia saat ini.</i>\n";
+    kb.text("⚡ Ambil 1 Teratas (FIFO)","dga_stk_take_first_"+id+"_"+d.page).text("🔢 Ambil N Stok...","dga_stk_take_n_"+id+"_"+d.page).row();
+    if(d.page>0)kb.text("⬅️ Prev","dga_stk_view_"+id+"_"+(d.page-1)); if(d.page<d.totalPages-1)kb.text("Next ➡️","dga_stk_view_"+id+"_"+(d.page+1)); if(d.totalPages>1)kb.row();
+    kb.text("📥 ➕ Tambah Stok","dga_stk_add_"+id).text("🧹 Kosongkan Semua","dga_stk_clr_"+id).row().text("🔙 Kembali ke Detail Produk","dga_p_"+id+"_"+d.page);
+    await ctx.editMessageText(t,{parse_mode:"HTML",reply_markup:kb}).catch(()=>ctx.reply(t,{parse_mode:"HTML",reply_markup:kb}));
+  });
+  bot.callbackQuery(/^dga_stk_take_([a-f\\d]{24})_(\\d+)$/i, adminOnly, async (ctx) => { const item=await takeStockItem(ctx.match[1]); if(!item)return void await ctx.answerCallbackQuery({text:"⚠️ Item stok sudah tidak tersedia.",show_alert:true}); await ctx.answerCallbackQuery({text:"✅ 1 Item stok berhasil diambil!"}); await ctx.reply("📤 <b>1 Item Stok Berhasil Diambil & Dikeluarkan!</b>\n\n🔑 <b>Data Stok:</b>\n<code>"+escapeHtml(item.value)+"</code>",{parse_mode:"HTML",reply_markup:new InlineKeyboard().text("📦 Kelola Stok Lagi","dga_stk_view_"+item.productId+"_"+ctx.match[2]).text("🔙 Detail Produk","dga_p_"+item.productId+"_0")}); });
+  bot.callbackQuery(/^dga_stk_take_first_([a-f\\d]{24})_(\\d+)$/i, adminOnly, async (ctx) => { const items=await takeStockBulk(ctx.match[1],1); if(!items.length)return void await ctx.answerCallbackQuery({text:"⚠️ Stok kosong.",show_alert:true}); await ctx.answerCallbackQuery({text:"✅ 1 Item stok FIFO berhasil diambil!"}); const item=items[0]!; await ctx.reply("📤 <b>1 Item Stok Teratas Berhasil Diambil!</b>\n\n🔑 <b>Data Stok:</b>\n<code>"+escapeHtml(item.value)+"</code>",{parse_mode:"HTML",reply_markup:new InlineKeyboard().text("📦 Kelola Stok Lagi","dga_stk_view_"+ctx.match[1]+"_"+ctx.match[2]).text("🔙 Detail Produk","dga_p_"+ctx.match[1]+"_0")}); });
+  bot.callbackQuery(/^dga_stk_take_n_([a-f\\d]{24})_(\\d+)$/i, adminOnly, async (ctx) => { await ctx.answerCallbackQuery(); const p=await getProductWithStock(ctx.match[1]); if(p) await ask(ctx,{type:"remove_stock",productId:ctx.match[1]},"📤 <b>Ambil Sejumlah N Stok: "+escapeHtml(p.name)+"</b>\n\nKetik jumlah stok yang ingin diambil: <code>1</code>, <code>5</code>, <code>10</code>"); });
+  bot.callbackQuery(/^dga_stk_del_([a-f\\d]{24})_(\\d+)$/i, adminOnly, async (ctx) => { await ctx.answerCallbackQuery(); const item=await getSingleStockItem(ctx.match[1]); const pid=item?String(item.productId):""; if(!await deleteStockItem(ctx.match[1]))return void await ctx.reply("⚠️ Item stok sudah tidak ditemukan."); if(pid)await ctx.reply("🗑️ <b>1 Item stok berhasil dihapus.</b>",{parse_mode:"HTML",reply_markup:new InlineKeyboard().text("📦 Kelola Stok","dga_stk_view_"+pid+"_"+ctx.match[2]).text("🔙 Detail Produk","dga_p_"+pid+"_0")}); });
+  bot.callbackQuery(/^dga_stk_clr_([a-f\\d]{24})$/i, adminOnly, async (ctx) => { await ctx.answerCallbackQuery(); const id=ctx.match[1]; const p=await getProductWithStock(id); if(!p)return; await ctx.reply("⚠️ <b>Konfirmasi Kosongkan Stok</b>\n\nHapus semua stok belum terjual ("+p.stockCount+" item)?",{parse_mode:"HTML",reply_markup:new InlineKeyboard().text("🧹 Ya, Kosongkan Semua Stok","dga_stk_clrconf_"+id).row().text("❌ Batal","dga_p_"+id+"_0")}); });
+  bot.callbackQuery(/^dga_stk_clrconf_([a-f\\d]{24})$/i, adminOnly, async (ctx) => { await ctx.answerCallbackQuery({text:"Stok berhasil dikosongkan."}); await clearStock(ctx.match[1]); await renderProduct(ctx,ctx.match[1]); });
+  bot.callbackQuery(/^dga_bulk_([a-f\\d]{24})(?:_(\\d+))?$/i, adminOnly, async (ctx) => { await ctx.answerCallbackQuery(); const id=ctx.match[1], page=ctx.match[2]?Number(ctx.match[2]):0; const p=await getProductWithStock(id); if(!p)return; const kb=new InlineKeyboard(); for(const t of p.bulkDiscounts)kb.text("🗑️ Hapus Tier (≥"+t.minQty+"x @ Rp"+t.pricePerUnit.toLocaleString("id-ID")+")","dga_bulk_del_"+id+"_"+t.minQty+"_"+page).row(); kb.text("➕ Tambah Tier Grosir","dga_bulk_add_"+id+"_"+page).row(); if(p.bulkDiscounts.length)kb.text("🧹 Hapus Semua Tier","dga_bulk_clr_"+id+"_"+page).row(); kb.text("🔙 Kembali ke Detail Produk","dga_p_"+id+"_"+page); await ctx.editMessageText("🏷️ <b>Kelola Diskon Grosir / Bulk Order: "+escapeHtml(p.name)+"</b>\n\n💰 <b>Harga Normal Satuan:</b> <b>Rp"+p.price.toLocaleString("id-ID")+"</b>\n\n"+(p.bulkDiscounts.length?p.bulkDiscounts.map(t=>"• Beli ≥ <b>"+t.minQty+" item</b> ➔ <b>Rp"+t.pricePerUnit.toLocaleString("id-ID")+"</b>/item").join("\n"):"<i>Belum ada tingkatan diskon grosir.</i>"),{parse_mode:"HTML",reply_markup:kb}); });
+  bot.callbackQuery(/^dga_bulk_add_([a-f\\d]{24})(?:_(\\d+))?$/i, adminOnly, async (ctx) => { await ctx.answerCallbackQuery(); await ask(ctx,{type:"bulk_add",productId:ctx.match[1]},"🏷️ Format: <code>minQty hargaPerUnit</code> atau <code>minQty persen%</code>"); });
+  bot.callbackQuery(/^dga_bulk_del_([a-f\\d]{24})_(\\d+)(?:_(\\d+))?$/i, adminOnly, async (ctx) => { await ctx.answerCallbackQuery({text:"Tier grosir dihapus."}); await deleteBulkDiscount(ctx.match[1],Number(ctx.match[2])); await ctx.reply("✅ Tier grosir dihapus.",{reply_markup:new InlineKeyboard().text("🏷️ Bulk","dga_bulk_"+ctx.match[1]+"_"+(ctx.match[3]??"0")).text("🔙 Product","dga_p_"+ctx.match[1]+"_"+(ctx.match[3]??"0"))}); });
+  bot.callbackQuery(/^dga_bulk_clr_([a-f\\d]{24})_(\\d+)$/i, adminOnly, async (ctx) => { await ctx.answerCallbackQuery(); await ctx.reply("⚠️ <b>Hapus semua tier grosir?</b>",{parse_mode:"HTML",reply_markup:new InlineKeyboard().text("🧹 Ya, Hapus Semua Tier","dga_bulk_clrconf_"+ctx.match[1]+"_"+ctx.match[2]).row().text("❌ Batal","dga_bulk_"+ctx.match[1]+"_"+ctx.match[2])}); });
+  bot.callbackQuery(/^dga_bulk_clrconf_([a-f\\d]{24})_(\\d+)$/i, adminOnly, async (ctx) => { await ctx.answerCallbackQuery({text:"Semua tier grosir berhasil dihapus."}); await clearBulkDiscounts(ctx.match[1]); await renderProduct(ctx,ctx.match[1]); });
   bot.callbackQuery(/^panel:bulk:([a-f\d]{24})$/i, adminOnly, async (ctx) => {
     await ctx.answerCallbackQuery();
     const id = ctx.match[1];
@@ -873,7 +890,6 @@ bot.callbackQuery(/^panel:products:(\d+)$/i, adminOnly, async (ctx) => {
     const productId = ctx.match[1]!;
     const field = ctx.match[2] as "price" | "description" | "deliveryMessage" | "warranty" | "maxClaims" | undefined;
     if (!field) {
-      await handleAction(ctx, "");
       ctx.session.adminAction = { type: "edit_product", productId };
       await ctx.reply("✏️ <b>EDIT PRODUCT</b>\n\nPilih bagian yang mau diubah:", {
         parse_mode: "HTML",
