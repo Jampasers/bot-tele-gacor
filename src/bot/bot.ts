@@ -196,16 +196,37 @@ telegramBot.callbackQuery(/^product:([a-f\d]{24})$/, async (ctx) => {
   await ctx.answerCallbackQuery();
   const product = await ProductModel.findOne({ _id: ctx.match[1], isActive: true }).lean();
   if (!product) return ctx.reply("Produk tidak tersedia.");
-  const keyboard = new InlineKeyboard().text("➖", `buy:${String(product._id)}:1`).text("🛒 Keranjang", `cart:add:${String(product._id)}:1`).text("➕", `buy:${String(product._id)}:2`).row().text("🛍️ Beli Sekarang", `buy:${String(product._id)}:1`).row().text("⬅️ Kembali", "shop");
-  const availability = product.fulfillmentType === "CUSTOM" ? "Create by Order" : String(await getAvailableStock(String(product._id)));
+
+  const available = product.fulfillmentType === "CUSTOM" ? "Create by Order" : String(await getAvailableStock(String(product._id)));
   const bulk = product.bulkDiscounts?.length
-    ? "\nDiskon jumlah:\n" + product.bulkDiscounts.slice().sort((a, b) => a.minQty - b.minQty).map((tier) => `≥${tier.minQty}: Rp${tier.pricePerUnit.toLocaleString("id-ID")}/item`).join("\n")
+    ? "\n\n🏷️ <b>Harga Grosir</b>\n" + product.bulkDiscounts.slice().sort((a, b) => a.minQty - b.minQty).map((tier) => "• ≥" + tier.minQty + " item → Rp" + tier.pricePerUnit.toLocaleString("id-ID") + "/item").join("\n")
     : "";
-  const warranty = product.warrantyDuration
-    ? `\nGaransi: ${product.warrantyDuration} ${product.warrantyUnit}`
-    : "";
-  await ctx.reply(`${product.name}\n${product.description}\nHarga: Rp${product.price.toLocaleString("id-ID")}\nDelivery: ${product.deliveryType}\nStok: ${availability}${bulk}${warranty}${product.deliveryMessage ? "\n\n" + product.deliveryMessage : ""}`, { reply_markup: keyboard });
+  const warranty = product.warrantyDuration ? "\n🛡️ <b>Garansi:</b> " + product.warrantyDuration + " " + product.warrantyUnit : "";
+  const delivery = product.deliveryType === "DYNAMIC_API" ? "⚡ Dynamic API" : product.deliveryType === "FILE" ? "📁 File" : product.deliveryType === "MANUAL_PREORDER" ? "⏳ Manual / Pre-Order" : "🔑 Credential";
+
+  const keyboard = new InlineKeyboard().text("🛒 Beli 1x", "buy:" + String(product._id) + ":1").text("🛒 Beli 2x", "buy:" + String(product._id) + ":2").row();
+  const presets = [5, 10].filter((q) => product.fulfillmentType === "CUSTOM" || Number(available) >= q);
+  for (const qty of presets) keyboard.text("🛒 Beli " + qty + "x", "buy:" + String(product._id) + ":" + qty);
+  if (presets.length) keyboard.row();
+  keyboard.text("➕ Keranjang 1x", "cart:add:" + String(product._id) + ":1").text("🛒 Lihat Keranjang", "cart:view").row().text("⬅️ Kategori", "shop");
+
+  const text = [
+    "📦 <b>" + escapeHtml(product.name) + "</b>",
+    "━━━━━━━━━━━━━━━━━━━━",
+    "",
+    "📁 <b>Kategori:</b> " + escapeHtml(product.category || "Umum"),
+    "💰 <b>Harga:</b> Rp" + product.price.toLocaleString("id-ID") + "/item",
+    "📊 <b>Stok:</b> " + available,
+    "🚚 <b>Delivery:</b> " + delivery,
+    bulk,
+    warranty,
+    product.description ? "\n📝 <b>Deskripsi:</b>\n" + escapeHtml(product.description) : "",
+    product.deliveryMessage ? "\n📨 <b>Info Pengiriman:</b>\n" + escapeHtml(product.deliveryMessage) : "",
+  ].filter(Boolean).join("\n");
+
+  await ctx.reply(text, { parse_mode: "HTML", reply_markup: keyboard });
 });
+
 telegramBot.callbackQuery(/^cart:add:([a-f\d]{24}):(\d{1,3})$/, async (ctx) => {
   await ctx.answerCallbackQuery({ text: "Ditambahkan ke keranjang." });
   if (!ctx.from) return;
@@ -213,46 +234,74 @@ telegramBot.callbackQuery(/^cart:add:([a-f\d]{24}):(\d{1,3})$/, async (ctx) => {
   if (!product) return ctx.reply("Produk tidak tersedia.");
   const quantity = Number(ctx.match[2]);
   if (!Number.isSafeInteger(quantity) || quantity < 1) return ctx.reply("Jumlah tidak valid.");
-  if (product.fulfillmentType !== "CUSTOM" && (await getAvailableStock(String(product._id))) < quantity) return ctx.reply("Stok tidak cukup.");
   const user = await UserModel.findOne({ telegramId: String(ctx.from.id) }).select("_id").lean();
   if (!user) return ctx.reply("Data user belum tersedia.");
   const cart = await getCart(String(user._id));
   const current = cart?.items.find((item) => String(item.productId) === String(product._id))?.quantity ?? 0;
-  await setCartItem(String(user._id), String(product._id), current + quantity);
-  await ctx.reply("🛒 <b>KERANJANG</b>\\n\\n" + product.name + " × " + (current + quantity) + " ditambahkan.", {
+  const nextQuantity = current + quantity;
+  if (product.fulfillmentType !== "CUSTOM" && (await getAvailableStock(String(product._id))) < nextQuantity) return ctx.reply("Stok tidak cukup.");
+  await setCartItem(String(user._id), String(product._id), nextQuantity);
+  await ctx.reply("🛒 <b>KERANJANG</b>\n\n" + escapeHtml(product.name) + " × <b>" + nextQuantity + "</b> ditambahkan.", {
     parse_mode: "HTML",
     reply_markup: new InlineKeyboard().text("🛒 Lihat Keranjang", "cart:view").text("🛍️ Lanjut Belanja", "shop"),
   });
 });
+
+async function renderUserCart(ctx: Context, userId: string): Promise<void> {
+  const cart = await getCart(userId);
+  if (!cart?.items.length) {
+    await ctx.reply("🛒 <b>KERANJANG KOSONG</b>\n\nBelum ada produk di keranjang.", { parse_mode: "HTML", reply_markup: new InlineKeyboard().text("🛍️ Catalog", "shop").row().text("🏠 Menu", "main-menu") });
+    return;
+  }
+  const ids = cart.items.map((item) => item.productId);
+  const products = await ProductModel.find({ _id: { $in: ids }, isActive: true }).lean();
+  const byId = new Map(products.map((p) => [String(p._id), p]));
+  const lines = ["🛒 <b>KERANJANG BELANJA</b>", "━━━━━━━━━━━━━━━━━━━━", ""];
+  const keyboard = new InlineKeyboard();
+  let total = 0;
+  for (const item of cart.items) {
+    const product = byId.get(String(item.productId));
+    if (!product) continue;
+    const available = product.fulfillmentType === "CUSTOM" ? Number.MAX_SAFE_INTEGER : await getAvailableStock(String(product._id));
+    const quantity = product.fulfillmentType === "CUSTOM" ? item.quantity : Math.min(item.quantity, available);
+    if (quantity <= 0) continue;
+    const unitPrice = getUnitPrice(product, quantity);
+    const subtotal = unitPrice * quantity;
+    total += subtotal;
+    lines.push("📦 <b>" + escapeHtml(product.name) + "</b>", "   " + quantity + "x × Rp" + unitPrice.toLocaleString("id-ID") + " = <b>Rp" + subtotal.toLocaleString("id-ID") + "</b>", "   " + (product.fulfillmentType === "CUSTOM" ? "⚡ Create by Order" : "📊 Stok: " + available), "");
+    keyboard.text("➖", "cart:set:" + product._id + ":" + Math.max(0, quantity - 1)).text("➕", "cart:set:" + product._id + ":" + (quantity + 1)).text("🗑️", "cart:set:" + product._id + ":0").row();
+  }
+  lines.push("━━━━━━━━━━━━━━━━━━━━", "💵 <b>Total: Rp" + total.toLocaleString("id-ID") + "</b>");
+  keyboard.text("🛍️ Checkout", "cart:checkout").text("🗑️ Kosongkan", "cart:clear").row().text("⬅️ Catalog", "shop");
+  await ctx.reply(lines.join("\n"), { parse_mode: "HTML", reply_markup: keyboard });
+}
 
 telegramBot.callbackQuery("cart:view", async (ctx) => {
   await ctx.answerCallbackQuery();
   if (!ctx.from) return;
   const user = await UserModel.findOne({ telegramId: String(ctx.from.id) }).select("_id").lean();
   if (!user) return ctx.reply("Data user belum tersedia.");
-  const cart = await getCart(String(user._id));
-  if (!cart?.items.length) return ctx.reply("🛒 Keranjang masih kosong.", { reply_markup: mainKeyboard() });
-  const ids = cart.items.map((item) => item.productId);
-  const products = await ProductModel.find({ _id: { $in: ids }, isActive: true }).lean();
-  const byId = new Map(products.map((p) => [String(p._id), p]));
-  const lines = ["🛒 <b>KERANJANG</b>", ""];
-  let total = 0;
-  for (const item of cart.items) {
-    const product = byId.get(String(item.productId));
-    if (!product) continue;
-    const unit = getUnitPrice(product, item.quantity);
-    const subtotal = unit * item.quantity;
-    total += subtotal;
-    lines.push(product.name + " × " + item.quantity + " — Rp" + subtotal.toLocaleString("id-ID"));
-  }
-  lines.push("", "Total: <b>Rp" + total.toLocaleString("id-ID") + "</b>");
-  await ctx.reply(lines.join("\\n"), {
-    parse_mode: "HTML",
-    reply_markup: new InlineKeyboard().text("🛍️ Checkout Item", "cart:checkout:first").row().text("🗑️ Kosongkan", "cart:clear").text("⬅️ Catalog", "shop"),
-  });
+  await renderUserCart(ctx, String(user._id));
 });
 
-telegramBot.callbackQuery("cart:checkout:first", async (ctx) => {
+telegramBot.callbackQuery(/^cart:set:([a-f\d]{24}):(\d{1,3})$/, async (ctx) => {
+  await ctx.answerCallbackQuery();
+  if (!ctx.from) return;
+  const user = await UserModel.findOne({ telegramId: String(ctx.from.id) }).select("_id").lean();
+  if (!user) return ctx.reply("Data user belum tersedia.");
+  const product = await ProductModel.findOne({ _id: ctx.match[1], isActive: true }).lean();
+  if (!product) return ctx.reply("Produk tidak tersedia.");
+  const quantity = Number(ctx.match[2]);
+  if (!Number.isSafeInteger(quantity) || quantity < 0 || quantity > 999) return ctx.reply("Jumlah tidak valid.");
+  if (quantity > 0 && product.fulfillmentType !== "CUSTOM") {
+    const available = await getAvailableStock(String(product._id));
+    if (quantity > available) return ctx.reply("Stok tidak cukup. Tersedia: " + available + ".");
+  }
+  await setCartItem(String(user._id), String(product._id), quantity);
+  await renderUserCart(ctx, String(user._id));
+});
+
+telegramBot.callbackQuery("cart:checkout", async (ctx) => {
   await ctx.answerCallbackQuery();
   if (!ctx.from) return;
   const user = await UserModel.findOne({ telegramId: String(ctx.from.id) }).select("_id").lean();
@@ -262,7 +311,10 @@ telegramBot.callbackQuery("cart:checkout:first", async (ctx) => {
   if (!first) return ctx.reply("Keranjang kosong.");
   const product = await ProductModel.findOne({ _id: first.productId, isActive: true }).lean();
   if (!product) return ctx.reply("Produk di keranjang sudah tidak tersedia.");
-  await ctx.reply("Checkout item dari keranjang:", { reply_markup: new InlineKeyboard().text("Bayar Sekarang", "buy:" + String(product._id) + ":" + first.quantity).row().text("⬅️ Keranjang", "cart:view") });
+  await ctx.reply("🧾 <b>CHECKOUT</b>\n\n" + escapeHtml(product.name) + " × " + first.quantity + "\n\nLanjutkan pembayaran untuk item ini?", {
+    parse_mode: "HTML",
+    reply_markup: new InlineKeyboard().text("💳 Bayar Sekarang", "buy:" + String(product._id) + ":" + first.quantity).row().text("⬅️ Keranjang", "cart:view"),
+  });
 });
 
 telegramBot.callbackQuery("cart:clear", async (ctx) => {
@@ -271,118 +323,6 @@ telegramBot.callbackQuery("cart:clear", async (ctx) => {
   const user = await UserModel.findOne({ telegramId: String(ctx.from.id) }).select("_id").lean();
   if (user) await clearCart(String(user._id));
   await ctx.reply("🗑️ Keranjang dikosongkan.", { reply_markup: mainKeyboard(config.adminTelegramIds.has(String(ctx.from.id))) });
-});
-
-telegramBot.callbackQuery(/^buy:([a-f\d]{24}):(\d{1,3})$/, async (ctx) => {
-  await ctx.answerCallbackQuery();
-  const quantity = Number(ctx.match[2]);
-  if (!Number.isSafeInteger(quantity) || quantity < 1) return ctx.reply("Stok atau jumlah tidak valid.");
-  if (!ctx.from) return ctx.reply("Pengguna tidak teridentifikasi.");
-  const telegramId = String(ctx.from.id);
-  const idempotencyKey = `checkout:${telegramId}:${ctx.callbackQuery.id}`;
-  const existing = await OrderModel.findOne({ idempotencyKey }).lean();
-  if (existing) return ctx.reply(`Pesanan ${existing.orderNumber} sudah dibuat.`);
-  const product = await ProductModel.findOne({ _id: ctx.match[1], isActive: true }).select("name price fulfillmentType bulkDiscounts").lean();
-  if (!product) return ctx.reply("Stok atau jumlah tidak valid.");
-  const applicableDiscount = (product.bulkDiscounts ?? [])
-    .filter((tier) => quantity >= tier.minQty)
-    .sort((a, b) => b.minQty - a.minQty)[0];
-  const unitPrice = applicableDiscount?.pricePerUnit ?? product.price;
-  const baseAmount = unitPrice * quantity;
-  const existingAmounts = await PaymentModel.distinct("amount", { status: "PENDING", expiresAt: { $gt: new Date() } });
-  const amount = allocateUniqueAmount(baseAmount, new Set(existingAmounts));
-  const orderNumber = `ORD-${crypto.randomUUID().replaceAll("-", "").slice(0, 8).toUpperCase()}`;
-  const expiresAt = new Date(Date.now() + config.PAYMENT_EXPIRY_MINUTES * 60_000);
-  const session = await mongoose.startSession();
-  let checkout: { orderId: string; productName: string } | undefined;
-  try {
-    await session.withTransaction(async () => {
-      checkout = undefined;
-      let claimedProduct: { _id: typeof product._id; name: string; price: number; fulfillmentType: "STOCK" | "CUSTOM"; stock: string[] } | null = null;
-      let reservedStock: string[] = [];
-
-      if (product.fulfillmentType === "CUSTOM") {
-        claimedProduct = await ProductModel.findOne({ _id: product._id, isActive: true, price: product.price })
-          .select("name price fulfillmentType stock")
-          .session(session)
-          .lean();
-        if (!claimedProduct) return;
-      } else {
-        const stockProduct = await ProductModel.findOneAndUpdate(
-          { _id: product._id, isActive: true, price: product.price, fulfillmentType: "STOCK", $expr: { $gte: [{ $size: "$stock" }, quantity] } },
-          [{ $set: { stock: { $slice: ["$stock", quantity, { $size: "$stock" }] } } }],
-          { new: false, session },
-        ).select("name price fulfillmentType stock").lean();
-        if (!stockProduct) return;
-        claimedProduct = stockProduct;
-        reservedStock = reserveInventory(stockProduct.stock, quantity) ?? [];
-        if (reservedStock.length !== quantity) return;
-      }
-      const user = await UserModel.findOne({ telegramId }).select("_id").session(session).lean();
-      if (!user) throw new Error("Checkout user not found");
-      const order = new OrderModel({
-        orderNumber,
-        userId: user._id,
-        items: [{ productId: claimedProduct._id, name: claimedProduct.name, unitPrice: claimedProduct.price, quantity }],
-        reservedStock,
-        subtotal: baseAmount,
-        total: baseAmount,
-        expiresAt,
-        idempotencyKey,
-      });
-      await order.save({ session });
-      const payment = new PaymentModel({
-        orderId: order._id,
-        provider: "gobiz",
-        providerReference: orderNumber,
-        merchantId: config.GOPAY_MERCHANT_ID,
-        amount,
-        baseAmount,
-        uniqueCode: amount - baseAmount,
-        expiresAt,
-        qrisPayload: "",
-        qrisImage: "",
-      });
-      await payment.save({ session });
-      order.paymentId = payment._id;
-      await order.save({ session });
-      checkout = { orderId: String(order._id), productName: claimedProduct.name };
-    });
-  } finally {
-    await session.endSession();
-  }
-  if (!checkout) return ctx.reply("Stok atau jumlah tidak valid.");
-  const completedCheckout = checkout;
-  let invoice;
-  try {
-    invoice = await gateway.createInvoice({ amount, reference: orderNumber });
-  } catch (error: unknown) {
-    const failureSession = await mongoose.startSession();
-    try {
-      await failureSession.withTransaction(async () => {
-        const failedOrder = await OrderModel.findOneAndUpdate(
-          { _id: completedCheckout.orderId, status: "PENDING_PAYMENT" },
-          { $set: { status: "FAILED", reservedStock: [] } },
-          { new: false, session: failureSession },
-        ).select("+reservedStock items").lean();
-        if (!failedOrder) return;
-        await PaymentModel.updateOne({ orderId: completedCheckout.orderId, status: "PENDING" }, { $set: { status: "CANCELLED" } }, { session: failureSession });
-        const productId = failedOrder.items[0]?.productId;
-        if (productId && failedOrder.reservedStock.length > 0) {
-          await ProductModel.updateOne(
-            { _id: productId },
-            { $push: { stock: { $each: restoreInventory([], failedOrder.reservedStock) } } },
-            { session: failureSession },
-          );
-        }
-      });
-    } finally {
-      await failureSession.endSession();
-    }
-    throw error;
-  }
-  await PaymentModel.updateOne({ orderId: completedCheckout.orderId }, { $set: { expiresAt: invoice.expiresAt, qrisImage: invoice.imageDataUri } });
-  await ctx.replyWithPhoto(new InputFile(Buffer.from(invoice.imageDataUri.split(",")[1] ?? "", "base64"), "qris.png"), { caption: `🛒 ORDER DETAILS\n\nOrder ID: #${orderNumber}\nProduct: ${checkout.productName}\nQuantity: ${quantity}\nPrice: Rp${unitPrice.toLocaleString("id-ID")} / item\nTotal: Rp${baseAmount.toLocaleString("id-ID")}\n\nTransfer tepat Rp${amount.toLocaleString("id-ID")} via QRIS. Selisih kode unik menjadi saldo toko.\nBerlaku 15 menit.`, reply_markup: new InlineKeyboard().text("Cek Transaksi", "orders") });
 });
 telegramBot.callbackQuery("orders", async (ctx) => {
   await ctx.answerCallbackQuery();
