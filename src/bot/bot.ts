@@ -369,6 +369,7 @@ async function startCheckout(ctx: Context, requestedItems: {productId:string; qu
   const reservedByProduct: {productId:string; values:string[]}[] = [];
   let baseAmount = 0;
   let orderId = "";
+  let paidFromBalance = false;
   const expiresAt = new Date(Date.now() + config.PAYMENT_EXPIRY_MINUTES * 60_000);
   try {
     await sessionDb.withTransaction(async () => {
@@ -403,14 +404,28 @@ async function startCheckout(ctx: Context, requestedItems: {productId:string; qu
       }], {session:sessionDb});
       orderId = String(order[0]!._id);
       const discountedBaseAmount = Math.max(1, baseAmount - Math.max(0, promoDiscountAmount));
-      const existingAmounts = await PaymentModel.distinct("amount", {status:"PENDING",expiresAt:{$gt:new Date()}});
-      const amount = allocateUniqueAmount(discountedBaseAmount, new Set(existingAmounts));
-      baseAmount = discountedBaseAmount;
-      const payment = await PaymentModel.create([{
-        orderId: order[0]!._id, provider:"gobiz", providerReference:orderNumber, merchantId:config.GOPAY_MERCHANT_ID,
-        amount, baseAmount, uniqueCode:amount-baseAmount, expiresAt, qrisPayload:"", qrisImage:"",
-      }], {session:sessionDb});
-      await OrderModel.updateOne({_id:order[0]!._id},{$set:{paymentId:payment[0]!._id}},{session:sessionDb});
+      const balanceDebit = await UserModel.updateOne(
+        { _id: new mongoose.Types.ObjectId(userId), balance: { $gte: discountedBaseAmount } },
+        { $inc: { balance: -discountedBaseAmount } },
+        { session: sessionDb },
+      );
+      if (balanceDebit.modifiedCount === 1) {
+        const payment = await PaymentModel.create([{
+          orderId: order[0]!._id, provider:"balance", providerReference:orderNumber, merchantId:config.GOPAY_MERCHANT_ID,
+          amount:discountedBaseAmount, baseAmount:discountedBaseAmount, uniqueCode:0, status:"PAID", paidAt:new Date(), expiresAt, qrisPayload:"", qrisImage:"",
+        }], {session:sessionDb});
+        await OrderModel.updateOne({_id:order[0]!._id},{$set:{paymentId:payment[0]!._id,status:"PAID"}},{session:sessionDb});
+        paidFromBalance = true;
+      } else {
+        const existingAmounts = await PaymentModel.distinct("amount", {status:"PENDING",expiresAt:{$gt:new Date()}});
+        const amount = allocateUniqueAmount(discountedBaseAmount, new Set(existingAmounts));
+        baseAmount = discountedBaseAmount;
+        const payment = await PaymentModel.create([{
+          orderId: order[0]!._id, provider:"gobiz", providerReference:orderNumber, merchantId:config.GOPAY_MERCHANT_ID,
+          amount, baseAmount, uniqueCode:amount-baseAmount, expiresAt, qrisPayload:"", qrisImage:"",
+        }], {session:sessionDb});
+        await OrderModel.updateOne({_id:order[0]!._id},{$set:{paymentId:payment[0]!._id}},{session:sessionDb});
+      }
     });
   } catch (error) {
     const message = error instanceof Error && error.message === "INSUFFICIENT_STOCK" ? "Stok tidak cukup." : "Checkout gagal: " + (error instanceof Error ? error.message : "unknown");
@@ -418,6 +433,11 @@ async function startCheckout(ctx: Context, requestedItems: {productId:string; qu
   } finally { if (sessionDb.inTransaction()) await sessionDb.abortTransaction().catch(()=>{}); await sessionDb.endSession().catch(()=>{}); }
   const payment = await PaymentModel.findOne({orderId}).lean();
   if (!payment) return void await ctx.reply("❌ Payment gagal dibuat.");
+  if (paidFromBalance) {
+    await queues["order-fulfillment"].add("fulfill-order", { orderId });
+    await clearCart(userId);
+    return void await ctx.reply(`✅ <b>Pembayaran berhasil dari saldo.</b>\\n\\n🧾 Order: <code>${orderNumber}</code>\\n💵 Total: Rp${payment.amount.toLocaleString("id-ID")}\\n\\n⏳ Pesanan sedang diproses...`, { parse_mode: "HTML", reply_markup: new InlineKeyboard().text("📜 Pesanan Saya", "orders") });
+  }
   try {
     const invoice = await gateway.createInvoice({amount:payment.amount, reference:orderNumber});
     await PaymentModel.updateOne({orderId},{$set:{expiresAt:invoice.expiresAt,qrisImage:invoice.imageDataUri}});
