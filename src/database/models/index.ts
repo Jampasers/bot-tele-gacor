@@ -11,6 +11,7 @@ const userSchema = new Schema({
 
 const productSchema = new Schema({
   name: { type: String, required: true, trim: true },
+  category: { type: String, default: "Umum", trim: true, index: true },
   description: { type: String, default: "" },
   price: { type: Number, required: true, min: 1, validate: Number.isSafeInteger },
   isActive: { type: Boolean, default: true, index: true },
@@ -141,6 +142,7 @@ export interface UserRecord {
 export interface ProductRecord {
   _id: Types.ObjectId;
   name: string;
+  category: string;
   description: string;
   price: number;
   isActive: boolean;
