@@ -172,12 +172,13 @@ async function renderProducts(ctx: AdminContext, page = 1, edit = false): Promis
     "<code>────────────────────────────────────────────────</code>",
   ];
 
+  const stockCounts = await Promise.all(products.map(async (product) => product.fulfillmentType === "CUSTOM" ? Number.MAX_SAFE_INTEGER : DigitalStockModel.countDocuments({ productId: product._id, status: "AVAILABLE" })));
   const table = products.length
     ? products.map((product, index) => {
         const no = String((safePage - 1) * PRODUCT_PAGE_SIZE + index + 1).padStart(2, " ");
         const name = compact(product.name, 21).padEnd(21, " ");
         const price = ("Rp" + product.price.toLocaleString("id-ID")).padStart(10, " ");
-        const stock = (product.fulfillmentType === "CUSTOM" ? "ORD" : String(product.stock.length)).padStart(3, " ");
+        const stock = (product.fulfillmentType === "CUSTOM" ? "ORD" : String(stockCounts[index])).padStart(3, " ");
         const status = product.isActive ? "ON " : "OFF";
         return no + "  " + name + "  " + price + "  " + stock + "  " + status;
       }).join("\n")
