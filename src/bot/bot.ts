@@ -496,6 +496,19 @@ async function startCheckout(ctx: Context, requestedItems: {productId:string; qu
   }
 }
 
+telegramBot.callbackQuery(/^dg_buy_([a-f\\d]{24})_(\\d+)_(\\d+)$/i, async (ctx) => {
+  await ctx.answerCallbackQuery();
+  if (!ctx.from) return;
+  const product = await ProductModel.findOne({ _id: ctx.match[1], isActive: true }).lean();
+  if (!product) return void await ctx.reply("Produk tidak tersedia.");
+  const user = await UserModel.findOne({ telegramId: String(ctx.from.id) }).select("_id").lean();
+  if (!user) return void await ctx.reply("Data user belum tersedia.");
+  const requested = Math.max(1, Number(ctx.match[2]) || 1);
+  const available = product.fulfillmentType === "CUSTOM" ? 999 : await getAvailableStock(String(product._id));
+  const quantity = Math.min(requested, Math.max(1, available));
+  await startCheckout(ctx, [{ productId: String(product._id), quantity }], String(user._id), 0);
+});
+
 telegramBot.callbackQuery(/^buy:([a-f\d]{24}):(\d{1,3})(?::promo:([A-Z0-9_-]+))?$/i, async (ctx) => {
   await ctx.answerCallbackQuery();
   if (!ctx.from) return;
@@ -508,7 +521,7 @@ telegramBot.callbackQuery(/^buy:([a-f\d]{24}):(\d{1,3})(?::promo:([A-Z0-9_-]+))?
   await startCheckout(ctx, [{productId:ctx.match[1], quantity}], String(user._id), discount, promoCode);
 });
 
-telegramBot.callbackQuery(/^dg_chk_(.+)$/i, async (ctx) => {
+telegramBot.callbackQuery(/^(?:dg_chk_|dg_chkpay_)(.+)$/i, async (ctx) => {
   await ctx.answerCallbackQuery({ text: "Mengecek pembayaran..." });
   if (!ctx.from) return;
   const orderId = ctx.match[1];
@@ -529,7 +542,7 @@ telegramBot.callbackQuery(/^dg_chk_(.+)$/i, async (ctx) => {
   await ctx.reply("✅ <b>Pembayaran terkonfirmasi.</b>\n\n⏳ Pesanan sedang diproses...", { parse_mode: "HTML", reply_markup: new InlineKeyboard().text("📜 Pesanan Saya", "orders") });
 });
 
-telegramBot.callbackQuery(/^dg_cncl_(.+)$/i, async (ctx) => {
+telegramBot.callbackQuery(/^(?:dg_cncl_|dg_cncltopup_)(.+)$/i, async (ctx) => {
   await ctx.answerCallbackQuery({ text: "Pembayaran dibatalkan." });
   if (!ctx.from) return;
   const orderId = ctx.match[1];
