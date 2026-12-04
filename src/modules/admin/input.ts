@@ -30,7 +30,18 @@ export function parseProductInput(input: string): {
   const fileId = parts[8] || undefined;
   const fileUrl = parts[9] || undefined;
   const webhookUrl = parts[10] || undefined;
-  const apiHeader = parts[11] ? JSON.parse(parts[11]) as Record<string, string> : undefined;
+  let apiHeader: Record<string, string> | undefined;
+  if (parts[11]) {
+    try {
+      const parsed = JSON.parse(parts[11]) as unknown;
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+      apiHeader = Object.fromEntries(
+        Object.entries(parsed).filter((entry): entry is [string, string] => typeof entry[1] === "string"),
+      );
+    } catch {
+      return null;
+    }
+  }
   const warrantyDuration = parts[12] ? Number(parts[12]) : 0;
   const warrantyUnit = (parts[13] || "NONE").toUpperCase() as "HOURS" | "DAYS" | "WEEKS" | "MONTHS" | "NONE";
   const maxClaims = parts[14] ? Number(parts[14]) : 1;
