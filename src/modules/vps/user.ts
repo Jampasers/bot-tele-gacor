@@ -68,7 +68,7 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
 
   bot.callbackQuery("vps:catalog", async (ctx) => {
     await ctx.answerCallbackQuery();
-    await showCatalog(ctx);
+    await showVpsCatalog(ctx);
   });
 
   bot.callbackQuery(/^vps:image:([a-f\d]{24})$/i, async (ctx) => {
@@ -112,7 +112,7 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
       await ctx.reply("🪟 <b>GANTI IMAGE</b>\n\nPembayaran order tetap dipakai. Pilih image pengganti:", { parse_mode: "HTML", reply_markup: kb });
       return;
     }
-    await showCatalog(ctx);
+    await showVpsCatalog(ctx);
   });
 
   bot.callbackQuery(/^vps:swap-image:([a-f\d]{24})$/i, async (ctx) => {
