@@ -94,7 +94,7 @@ function productActions(productId: string, active: boolean, fulfillmentType: "ST
   }
 
   keyboard
-    .text(active ? "🔴 Disable" : "🟢 Enable", active ? "panel:confirm:disable:" + productId : "panel:status:on:" + productId)
+    .text("🗑️ Delete", "panel:confirm:delete:" + productId).row()\n    .text(active ? "🔴 Disable" : "🟢 Enable", active ? "panel:confirm:disable:" + productId : "panel:status:on:" + productId)
     .row()
     .text("⬅️ Products", "panel:products:1")
     .text("🏠 Panel", "panel:home");
@@ -795,7 +795,7 @@ export function registerAdminPanel(bot: Bot<AdminContext>): void {
     await renderProduct(ctx, id);
   });
 
-  bot.callbackQuery(/^panel:confirm:(clear|disable|restore):([a-f\d]{24})$/i, adminOnly, async (ctx) => {
+  bot.callbackQuery(/^panel:confirm:(clear|disable|restore|delete):([a-f\d]{24})$/i, adminOnly, async (ctx) => {
     await ctx.answerCallbackQuery();
     const action = ctx.match[1];
     const id = ctx.match[2];
@@ -803,10 +803,12 @@ export function registerAdminPanel(bot: Bot<AdminContext>): void {
     if (!product) return void await ctx.reply("Produk tidak ditemukan.");
 
     const isClear = action === "clear";
-    const isDisable = action === "disable";
-    const title = isClear ? "KOSONGKAN STOK" : isDisable ? "NONAKTIFKAN PRODUK" : "RESTORE PRODUK";
+    const isDisable = action === "disable";\n    const isDelete = action === "delete";
+    const title = isClear ? "KOSONGKAN STOK" : isDisable ? "NONAKTIFKAN PRODUK" : isDelete ? "HAPUS PRODUK" : "RESTORE PRODUK";
     const warning = isClear
       ? "Semua " + product.stock.length + " item stok akan dihapus."
+      : isDelete
+        ? "Produk, stok digital, dan claim terkait akan dihapus permanen."
       : isDisable
         ? "Produk tidak akan tampil/terjual sebagai produk aktif. Stok tetap aman."
         : "Produk akan diaktifkan kembali.";
@@ -821,7 +823,7 @@ export function registerAdminPanel(bot: Bot<AdminContext>): void {
     });
   });
 
-  bot.callbackQuery(/^panel:confirmyes:(clear|disable|restore):([a-f\d]{24})$/i, adminOnly, async (ctx) => {
+  bot.callbackQuery(/^panel:confirmyes:(clear|disable|restore|delete):([a-f\d]{24})$/i, adminOnly, async (ctx) => {
     await ctx.answerCallbackQuery({ text: "Diproses..." });
     const action = ctx.match[1];
     const id = ctx.match[2];
@@ -837,6 +839,14 @@ export function registerAdminPanel(bot: Bot<AdminContext>): void {
         resourceId: id,
         metadata: { removedCount: product.stock.length },
       });
+    } else if (action === "delete") {
+      await ProductModel.deleteOne({ _id: id });
+      const { DigitalStockModel, CartModel } = await import("../../database/models/index.js");
+      await DigitalStockModel.deleteMany({ productId: id });
+      await CartModel.updateMany({}, { $pull: { items: { productId: id } } });
+      await WarrantyClaimModel.deleteMany({ productId: id });
+      await writeAdminAudit({ actorId: String(ctx.from?.id ?? "unknown"), action: "PRODUCT_DELETE", resource: "product", resourceId: id });
+      return void await renderProducts(ctx, 1);
     } else {
       const active = action === "restore";
       await ProductModel.updateOne({ _id: id }, { $set: { isActive: active } });
