@@ -36,7 +36,7 @@ telegramBot.use(async (ctx, next) => {
   await next();
 });
 
-async function showCatalog(ctx: Context, category?: string): Promise<void> {
+async function showCatalog(ctx: Context, category?: string, page = 0): Promise<void> {
   const normalizedCategory = category?.trim();
   if (!normalizedCategory) {
     const products = await ProductModel.find({ isActive: true }).select("category fulfillmentType stock").lean();
@@ -58,11 +58,11 @@ async function showCatalog(ctx: Context, category?: string): Promise<void> {
   }
 
   const PAGE_SIZE = 8;
-  const page = Math.max(0, Number((ctx as Context & { session?: unknown }).session && 0) || 0);
+  const safePage = Math.max(0, Math.floor(page));
   const products = await ProductModel.find({ isActive: true, category: normalizedCategory })
     .select("name description price stock category fulfillmentType deliveryType bulkDiscounts warrantyDuration warrantyUnit")
     .sort({ name: 1 }).lean();
-  const visible = products.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
+  const visible = products.slice(safePage * PAGE_SIZE, (safePage + 1) * PAGE_SIZE);
   const keyboard = new InlineKeyboard();
   keyboard.text("🛒 Keranjang", "cart:view").row();
   if (!products.length) {
@@ -74,7 +74,7 @@ async function showCatalog(ctx: Context, category?: string): Promise<void> {
     const icon = p.fulfillmentType === "CUSTOM" ? "⚡" : p.stock.length > 0 ? "🟢" : "🔴";
     keyboard.text(`${icon} ${p.name} · Rp${p.price.toLocaleString("id-ID")} · ${stock}`, "product:" + String(p._id)).row();
   }
-  keyboard.text("⬅️ Kategori", "catalog").text("🏠 Menu", "main-menu");
+  const totalPages = Math.ceil(products.length / PAGE_SIZE);\n  if (safePage > 0) keyboard.text("⬅️ Prev", `catalog:page:${encodeURIComponent(normalizedCategory)}:${safePage - 1}`);\n  if (safePage < totalPages - 1) keyboard.text("Next ➡️", `catalog:page:${encodeURIComponent(normalizedCategory)}:${safePage + 1}`);\n  if (safePage > 0 || safePage < totalPages - 1) keyboard.row();\n  keyboard.text("⬅️ Kategori", "catalog").text("🏠 Menu", "main-menu");
   await ctx.reply("📁 <b>" + escapeHtml(normalizedCategory) + "</b>\n━━━━━━━━━━━━━━━━━━━━\n\nPilih produk:", { parse_mode: "HTML", reply_markup: keyboard });
 }
 
@@ -141,7 +141,7 @@ telegramBot.callbackQuery("main-menu", async (ctx) => {
 });
 telegramBot.callbackQuery("shop", async (ctx) => { await ctx.answerCallbackQuery(); await showCatalog(ctx); });
 telegramBot.callbackQuery("catalog", async (ctx) => { await ctx.answerCallbackQuery(); await showCatalog(ctx); });
-telegramBot.callbackQuery(/^catalog:category:(.+)$/i, async (ctx) => {
+telegramBot.callbackQuery(/^catalog:page:(.+):(\\d+)$/i, async (ctx) => { await ctx.answerCallbackQuery(); const category = decodeURIComponent(ctx.match[1]); await showCatalog(ctx, category, Number(ctx.match[2])); });\n\ntelegramBot.callbackQuery(/^catalog:category:(.+)$/i, async (ctx) => {
   await ctx.answerCallbackQuery();
   await showCatalog(ctx, decodeURIComponent(ctx.match[1]));
 });
