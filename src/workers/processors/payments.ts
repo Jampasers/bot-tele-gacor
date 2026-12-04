@@ -1,6 +1,6 @@
 import { Queue, Worker } from "bullmq";
 import { Redis } from "ioredis";
-import { PaymentModel, OrderModel, UserModel, DigitalStockModel, PromoCodeModel } from "../../database/models/index.js";
+import { PaymentModel, OrderModel, UserModel, DigitalStockModel } from "../../database/models/index.js";
 import type { GoBizGateway } from "../../integrations/payment/gobiz.js";
 import { applySettlement } from "../../modules/payments/apply-settlement.js";
 import { logger } from "../../shared/logger.js";
