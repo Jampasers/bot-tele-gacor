@@ -31,17 +31,51 @@ telegramBot.use(async (ctx, next) => {
   await next();
 });
 
-async function showCatalog(ctx: Context): Promise<void> {
-  const products = await ProductModel.find({ isActive: true }).select("name description price stock").limit(50).lean();
-  if (products.length === 0) {
-    await ctx.reply("Belum ada produk yang tersedia.", { reply_markup: mainKeyboard() });
+async function showCatalog(ctx: Context, category?: string): Promise<void> {
+  const normalizedCategory = category?.trim();
+  const filter = normalizedCategory
+    ? { isActive: true, category: normalizedCategory }
+    : { isActive: true };
+
+  if (!normalizedCategory) {
+    const products = await ProductModel.find({ isActive: true }).select("category").lean();
+    const categories = [...new Set(products.map((product) => product.category || "Umum"))].sort((a, b) => a.localeCompare(b, "id"));
+    if (categories.length === 0) {
+      await ctx.reply("Belum ada produk yang tersedia.", { reply_markup: mainKeyboard() });
+      return;
+    }
+
+    const keyboard = new InlineKeyboard();
+    for (const item of categories) keyboard.text("📁 " + item, "catalog:category:" + encodeURIComponent(item)).row();
+    keyboard.row().text("🏠 Menu Utama", "main-menu");
+    await ctx.reply("🛍️ <b>KATALOG PRODUK</b>\n\nPilih kategori:", {
+      parse_mode: "HTML",
+      reply_markup: keyboard,
+    });
     return;
   }
-  const keyboard = new InlineKeyboard();
-  for (const product of products) keyboard.text(`${product.name} · Rp${product.price.toLocaleString("id-ID")}`, `product:${String(product._id)}`).row();
-  await ctx.reply("Pilih produk:", { reply_markup: keyboard });
-}
 
+  const products = await ProductModel.find(filter).select("name description price stock category").limit(50).lean();
+  if (products.length === 0) {
+    await ctx.reply("Tidak ada produk di kategori ini.", {
+      reply_markup: new InlineKeyboard().text("⬅️ Kategori", "catalog").row().text("🏠 Menu Utama", "main-menu"),
+    });
+    return;
+  }
+
+  const keyboard = new InlineKeyboard();
+  for (const product of products) {
+    keyboard.text(
+      product.name + " · Rp" + product.price.toLocaleString("id-ID"),
+      "product:" + String(product._id),
+    ).row();
+  }
+  keyboard.row().text("⬅️ Kategori", "catalog").text("🏠 Menu", "main-menu");
+  await ctx.reply(
+    "📁 <b>" + normalizedCategory.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;") + "</b>\n\nPilih produk:",
+    { parse_mode: "HTML", reply_markup: keyboard },
+  );
+}
 
 telegramBot.command("start", async (ctx) => {
   const from = ctx.from;
@@ -96,6 +130,10 @@ telegramBot.callbackQuery("main-menu", async (ctx) => {
 });
 telegramBot.callbackQuery("shop", async (ctx) => { await ctx.answerCallbackQuery(); await showCatalog(ctx); });
 telegramBot.callbackQuery("catalog", async (ctx) => { await ctx.answerCallbackQuery(); await showCatalog(ctx); });
+telegramBot.callbackQuery(/^catalog:category:(.+)$/i, async (ctx) => {
+  await ctx.answerCallbackQuery();
+  await showCatalog(ctx, decodeURIComponent(ctx.match[1]));
+});
 telegramBot.callbackQuery("info-user", async (ctx) => {
   if (!ctx.from) return;
   await ctx.answerCallbackQuery();
