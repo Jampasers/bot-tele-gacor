@@ -1,3 +1,5 @@
+export type ProductDeliveryType = "CREDENTIAL" | "FILE" | "DYNAMIC_API" | "MANUAL_PREORDER";
+
 export function parseProductInput(input: string): {
   price: number;
   name: string;
@@ -5,31 +7,62 @@ export function parseProductInput(input: string): {
   description: string;
   fulfillmentType: "STOCK" | "CUSTOM";
   provider: string;
+  deliveryType: ProductDeliveryType;
+  deliveryMessage: string;
+  fileId?: string;
+  fileUrl?: string;
+  webhookUrl?: string;
+  apiHeader?: Record<string, string>;
+  warrantyDuration: number;
+  warrantyUnit: "HOURS" | "DAYS" | "WEEKS" | "MONTHS" | "NONE";
+  maxClaims: number;
+  bulkDiscounts: { minQty: number; pricePerUnit: number }[];
 } | null {
   const parts = input.split("|").map((part) => part.trim());
   const price = Number(parts[0]);
   const name = parts[1] ?? "";
-  const category = parts.length >= 4 ? (parts[2] ?? "") : "Umum";
-  const hasAdvancedFields = parts.length >= 6;
-  const description = hasAdvancedFields ? (parts[3] ?? "") : (parts.length >= 4 ? parts.slice(3).join("|").trim() : parts.slice(2).join("|").trim());
-  const rawType = hasAdvancedFields ? (parts[4] ?? "STOCK").toUpperCase() : "STOCK";
-  const provider = hasAdvancedFields ? (parts[5] ?? "internal-stock") : "internal-stock";
-  const fulfillmentType = rawType === "CUSTOM" ? "CUSTOM" : rawType === "STOCK" ? "STOCK" : null;
+  const category = parts[2] || "Umum";
+  const description = parts[3] ?? "";
+  const rawType = (parts[4] || "STOCK").toUpperCase();
+  const provider = parts[5] || "internal-stock";
+  const deliveryType = (parts[6] || (rawType === "CUSTOM" ? "DYNAMIC_API" : "CREDENTIAL")).toUpperCase() as ProductDeliveryType;
+  const deliveryMessage = parts[7] || "";
+  const fileId = parts[8] || undefined;
+  const fileUrl = parts[9] || undefined;
+  const webhookUrl = parts[10] || undefined;
+  const apiHeader = parts[11] ? JSON.parse(parts[11]) as Record<string, string> : undefined;
+  const warrantyDuration = parts[12] ? Number(parts[12]) : 0;
+  const warrantyUnit = (parts[13] || "NONE").toUpperCase() as "HOURS" | "DAYS" | "WEEKS" | "MONTHS" | "NONE";
+  const maxClaims = parts[14] ? Number(parts[14]) : 1;
+  const bulkDiscounts = parts[15] ? parts[15].split(";").map((tier) => {
+    const [minQty, pricePerUnit] = tier.split(":").map(Number);
+    return { minQty, pricePerUnit };
+  }) : [];
 
   if (
-    !Number.isSafeInteger(price) ||
-    price < 1 ||
-    !name ||
-    name.length > 100 ||
-    !category ||
-    category.length > 50 ||
-    description.length > 500 ||
-    !fulfillmentType ||
-    !provider ||
-    provider.length > 50
+    !Number.isSafeInteger(price) || price < 1 ||
+    !name || name.length > 120 ||
+    !category || category.length > 50 ||
+    description.length > 1000 ||
+    !["STOCK", "CUSTOM"].includes(rawType) ||
+    !provider || provider.length > 100 ||
+    !["CREDENTIAL", "FILE", "DYNAMIC_API", "MANUAL_PREORDER"].includes(deliveryType) ||
+    deliveryMessage.length > 2000 ||
+    (fileId && fileId.length > 300) ||
+    (fileUrl && fileUrl.length > 2000) ||
+    (webhookUrl && webhookUrl.length > 2000) ||
+    warrantyDuration < 0 ||
+    !["HOURS", "DAYS", "WEEKS", "MONTHS", "NONE"].includes(warrantyUnit) ||
+    !Number.isSafeInteger(maxClaims) || maxClaims < 0 ||
+    bulkDiscounts.some((tier) => !Number.isSafeInteger(tier.minQty) || tier.minQty < 2 || !Number.isSafeInteger(tier.pricePerUnit) || tier.pricePerUnit < 0)
   ) return null;
 
-  return { price, name, category, description, fulfillmentType, provider };
+  return {
+    price, name, category, description,
+    fulfillmentType: rawType as "STOCK" | "CUSTOM",
+    provider, deliveryType, deliveryMessage, fileId, fileUrl, webhookUrl,
+    apiHeader, warrantyDuration, warrantyUnit, maxClaims, bulkDiscounts,
+  };
 }
 
 export function parseStockInput(input: string): { productId: string; items: string[] } | null {
