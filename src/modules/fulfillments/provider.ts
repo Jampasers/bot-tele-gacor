@@ -114,6 +114,7 @@ export async function fulfillPaidOrder(orderId: string, provider: ProductProvide
     });
     return items;
   } catch (error: unknown) {
+    await DigitalStockModel.updateMany({ orderId, status: "RESERVED" }, { $set: { status: "AVAILABLE" }, $unset: { orderId: 1, reservedAt: 1 } });
     await Promise.all([
       FulfillmentModel.updateOne({ orderId, status: "PROCESSING" }, { $set: { status: "FAILED", error: error instanceof Error ? error.message : "Fulfillment failed" } }),
       OrderModel.updateOne({ _id: orderId, status: "PROCESSING" }, { $set: { status: "FAILED" as OrderStatus } }),
