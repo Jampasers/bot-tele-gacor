@@ -89,6 +89,8 @@ const orderSchema = new Schema({
   reservedStock: { type: [String], default: [], select: false },
   subtotal: { type: Number, required: true, min: 1 },
   total: { type: Number, required: true, min: 1 },
+  promoCode: { type: String, trim: true, uppercase: true },
+  promoDiscount: { type: Number, default: 0, min: 0 },
   status: { type: String, enum: orderStatuses, default: "PENDING_PAYMENT", index: true },
   paymentId: { type: Schema.Types.ObjectId, ref: "Payment" },
   fulfillmentId: { type: Schema.Types.ObjectId, ref: "Fulfillment" },
