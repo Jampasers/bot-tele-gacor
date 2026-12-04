@@ -15,6 +15,7 @@ const productSchema = new Schema({
   description: { type: String, default: "" },
   price: { type: Number, required: true, min: 1, validate: Number.isSafeInteger },
   isActive: { type: Boolean, default: true, index: true },
+  fulfillmentType: { type: String, enum: ["STOCK", "CUSTOM"], default: "STOCK", index: true },
   provider: { type: String, default: "internal-stock" },
   providerProductId: String,
   stock: { type: [String], default: [] },
@@ -146,6 +147,7 @@ export interface ProductRecord {
   description: string;
   price: number;
   isActive: boolean;
+  fulfillmentType: "STOCK" | "CUSTOM";
   provider: string;
   providerProductId?: string;
   stock: string[];
