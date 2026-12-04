@@ -57,6 +57,11 @@ async function start(): Promise<void> {
   );
   logger.info({ productId: chatGptProduct._id, price: chatGptProduct.price }, "ChatGPT custom product ready");
 
+  await ProductModel.updateMany(
+    { provider: "gpt", fulfillmentType: "CUSTOM" },
+    { $set: { deliveryType: "DYNAMIC_API" } },
+  );
+
   await seedVpsImages();
   logger.info("VPS image catalog ready");
 
