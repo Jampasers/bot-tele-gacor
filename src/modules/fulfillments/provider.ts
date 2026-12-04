@@ -1,5 +1,5 @@
 import mongoose from "mongoose";
-import { FulfillmentModel, OrderModel, ProductModel, UserModel, AuditLogModel } from "../../database/models/index.js";
+import { FulfillmentModel, DigitalStockModel, OrderModel, ProductModel, UserModel, AuditLogModel } from "../../database/models/index.js";
 import type { OrderStatus } from "../orders/order-state.js";
 import { canTransitionOrder } from "../orders/order-state.js";
 import { GptProvider } from "./gpt-provider.js";
@@ -109,6 +109,7 @@ export async function fulfillPaidOrder(orderId: string, provider: ProductProvide
     await session.withTransaction(async () => {
       await FulfillmentModel.updateOne({ orderId, status: "PROCESSING" }, { $set: { status: "FULFILLED", result: JSON.stringify(items), completedAt: new Date() } }, { session });
       await OrderModel.updateOne({ _id: orderId, status: "PROCESSING" }, { $set: { status: "FULFILLED", completedAt: new Date() } }, { session });
+      await DigitalStockModel.updateMany({ orderId, status: "RESERVED" }, { $set: { status: "SOLD", soldAt: new Date() } }, { session });
       await AuditLogModel.create([{ actorId: "system", action: "ORDER_FULFILLED", resource: "order", resourceId: orderId, metadata: {} }], { session });
     });
     return items;
