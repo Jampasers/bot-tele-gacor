@@ -34,6 +34,11 @@ const envSchema = z.object({
   ADMIN_CONTACT: z.string().default(""),
   VPS_CREDENTIAL_SECRET: z.string().min(16),
   VPS_SSH_PRIVATE_KEY_PATH: optionalString(),
+  // GPT Auto API
+  GPT_API_BASE_URL: z.string().url().default("https://gpt.dankastur.com"),
+  GPT_API_KEY: optionalString(),
+  GPT_MAX_CREATE_RETRIES: z.coerce.number().int().min(1).max(20).default(5),
+  GPT_POLL_TIMEOUT_MS: z.coerce.number().int().min(10_000).default(600_000),
 }).superRefine((env, ctx) => {
   const hasGojekCredentials = Boolean(env.GOJEK_EMAIL && env.GOJEK_PASSWORD);
   const hasAccessToken = Boolean(env.GOPAY_ACCESS_TOKEN);
