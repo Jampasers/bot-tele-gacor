@@ -28,6 +28,7 @@ export type VpsUserAction =
   | "choose_password";
 
 export interface AdminSession {
+  userAction?: { type: "warranty_claim"; orderId: string; productId: string };
   adminAction?: AdminPanelAction;
   vpsAction?: VpsUserAction;
   vpsImageId?: string;
