@@ -351,6 +351,7 @@ async function startCheckout(ctx: Context, requestedItems: {productId:string; qu
   const existing = await OrderModel.findOne({ idempotencyKey }).lean();
   if (existing) return void await ctx.reply(`Pesanan ${existing.orderNumber} sudah dibuat.`);
   const orderNumber = `ORD-${crypto.randomUUID().replaceAll("-", "").slice(0, 8).toUpperCase()}`;
+  const mongoOrderId = new mongoose.Types.ObjectId();
   const sessionDb = await mongoose.startSession();
   const reservedByProduct: {productId:string; values:string[]}[] = [];
   let baseAmount = 0;
@@ -374,7 +375,7 @@ async function startCheckout(ctx: Context, requestedItems: {productId:string; qu
         const reserved = availableRows.map((row) => row.value);
         await DigitalStockModel.updateMany(
           { _id: { $in: availableRows.map((row) => row._id) }, status:"AVAILABLE" },
-          { $set:{ status:"RESERVED", orderId:new mongoose.Types.ObjectId(orderNumber) } },
+          { $set:{ status:"RESERVED", orderId:mongoOrderId, reservedAt:new Date() } },
           { session:sessionDb },
         ).catch(async () => {
           await DigitalStockModel.updateMany({ _id:{ $in:availableRows.map((row)=>row._id) }, status:"AVAILABLE" }, { $set:{status:"RESERVED", reservedAt:new Date()} }, {session:sessionDb});
@@ -384,7 +385,7 @@ async function startCheckout(ctx: Context, requestedItems: {productId:string; qu
         baseAmount += pricing.totalPrice;
       }
       const order = await OrderModel.create([{
-        orderNumber, userId: new mongoose.Types.ObjectId(userId), items,
+        _id:mongoOrderId, orderNumber, userId: new mongoose.Types.ObjectId(userId), items,
         reservedStock: reservedByProduct.flatMap((x)=>x.values), subtotal:baseAmount, total:baseAmount, expiresAt, idempotencyKey,
       }], {session:sessionDb});
       orderId = String(order[0]!._id);
