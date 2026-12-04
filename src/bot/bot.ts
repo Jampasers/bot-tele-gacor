@@ -100,11 +100,9 @@ telegramBot.callbackQuery("info-user", async (ctx) => {
   if (!ctx.from) return;
   await ctx.answerCallbackQuery();
   const telegramId = String(ctx.from.id);
-  const [user, totalOrders] = await Promise.all([
-    UserModel.findOne({ telegramId }).lean(),
-    OrderModel.countDocuments({ userId: (await UserModel.findOne({ telegramId }).select("_id").lean())?._id }),
-  ]);
+  const user = await UserModel.findOne({ telegramId }).lean();
   if (!user) return void await ctx.reply("Data user belum tersedia.");
+  const totalOrders = await OrderModel.countDocuments({ userId: user._id });
   const fullName = [ctx.from.first_name, ctx.from.last_name].filter(Boolean).join(" ") || "—";
   const username = ctx.from.username ? "@" + ctx.from.username : "—";
   const language = ctx.from.language_code ?? "—";
