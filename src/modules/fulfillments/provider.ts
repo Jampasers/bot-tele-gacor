@@ -99,7 +99,7 @@ export async function fulfillPaidOrder(orderId: string, provider: ProductProvide
       claimed = true;
     });
     if (!claimed) return null;
-    const order = await OrderModel.findById(orderId).lean();
+    const order = await OrderModel.findById(orderId).select("+reservedStock").lean();
     if (!order) throw new Error("Order not found");
     const items: string[] = [];
     for (const item of order.items) {
