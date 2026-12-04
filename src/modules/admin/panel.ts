@@ -8,7 +8,7 @@ import { WarrantyClaimModel } from "../../database/models/index.js";
 
 export type AdminPanelAction =
   | { type: "add_product" }
-  | { type: "edit_product"; productId: string }
+  | { type: "edit_product"; productId: string; field?: "price" | "description" | "deliveryMessage" | "warranty" | "maxClaims" }
   | { type: "add_stock"; productId: string }
   | { type: "remove_stock"; productId: string }
   | { type: "bulk_add"; productId: string }
@@ -436,19 +436,74 @@ async function handleAction(ctx: AdminContext, input: string): Promise<boolean> 
   }
 
   if (action.type === "edit_product") {
-    const parsed = parseProductInput(input);
-    if (!parsed) {
-      await ctx.reply("Format produk tidak valid. Gunakan format lengkap dari menu Edit Product.", { parse_mode: "HTML" });
+    const product = await ProductModel.findById(action.productId).select("name price description deliveryMessage warrantyDuration warrantyUnit maxClaims isActive fulfillmentType").lean();
+    if (!product) {
+      ctx.session.adminAction = undefined;
+      await ctx.reply("Produk tidak ditemukan.");
       return true;
     }
 
-    const product = await ProductModel.findByIdAndUpdate(
-      action.productId,
-      { $set: parsed },
-      { new: true, runValidators: true },
-    ).select("name category price isActive stock fulfillmentType");
+    const field = action.field;
+    if (!field) {
+      await ctx.reply("Pilih field produk yang mau diubah.", {
+        parse_mode: "HTML",
+        reply_markup: new InlineKeyboard()
+          .text("💰 Harga", "panel:edit:" + action.productId + ":price")
+          .text("📝 Deskripsi", "panel:edit:" + action.productId + ":description")
+          .row()
+          .text("💬 Delivery Message", "panel:edit:" + action.productId + ":deliveryMessage")
+          .row()
+          .text("🛡️ Garansi", "panel:edit:" + action.productId + ":warranty")
+          .text("🔢 Max Klaim", "panel:edit:" + action.productId + ":maxClaims")
+          .row()
+          .text("⬅️ Product", "panel:product:" + action.productId),
+      });
+      return true;
+    }
 
-    if (!product) {
+    let update: Record<string, unknown>;
+    let label: string;
+    if (field === "price") {
+      const value = Number(input.trim());
+      if (!Number.isSafeInteger(value) || value < 0) {
+        await ctx.reply("Harga tidak valid. Kirim angka, misalnya <code>15000</code>.", { parse_mode: "HTML" });
+        return true;
+      }
+      update = { price: value };
+      label = "harga";
+    } else if (field === "description") {
+      update = { description: input.trim() === "-" ? "" : input.trim() };
+      label = "deskripsi";
+    } else if (field === "deliveryMessage") {
+      update = { deliveryMessage: input.trim() === "-" ? "" : input.trim() };
+      label = "delivery message";
+    } else if (field === "warranty") {
+      const match = input.trim().toLowerCase().match(/^(\\d+)\\s*(jam|hari|minggu|bulan|h|d|w|m)?$/);
+      if (!match) {
+        await ctx.reply("Format garansi tidak valid. Contoh: <code>24 jam</code>, <code>7 hari</code>, <code>2 minggu</code>, <code>1 bulan</code>, atau <code>0</code>.", { parse_mode: "HTML" });
+        return true;
+      }
+      const duration = Number(match[1]);
+      const unit = match[2] ?? "hari";
+      if (duration === 0) update = { warrantyDuration: 0, warrantyUnit: "NONE" };
+      else {
+        const warrantyUnit = unit === "jam" || unit === "h" ? "HOURS" : unit === "minggu" || unit === "w" ? "WEEKS" : unit === "bulan" || unit === "m" ? "MONTHS" : "DAYS";
+        update = { warrantyDuration: duration, warrantyUnit };
+      }
+      label = "garansi";
+    } else {
+      const value = Number(input.trim());
+      if (!Number.isSafeInteger(value) || value < 0) {
+        await ctx.reply("Max klaim tidak valid. Kirim angka, misalnya <code>1</code>.", { parse_mode: "HTML" });
+        return true;
+      }
+      update = { maxClaims: value };
+      label = "max klaim";
+    }
+
+    const updated = await ProductModel.findByIdAndUpdate(action.productId, { $set: update }, { new: true, runValidators: true })
+      .select("name isActive fulfillmentType");
+    if (!updated) {
       ctx.session.adminAction = undefined;
       await ctx.reply("Produk tidak ditemukan.");
       return true;
@@ -460,10 +515,10 @@ async function handleAction(ctx: AdminContext, input: string): Promise<boolean> 
       action: "PRODUCT_UPDATE",
       resource: "product",
       resourceId: action.productId,
-      metadata: { price: parsed.price, name: parsed.name, category: parsed.category },
+      metadata: { field: label },
     });
-    await ctx.reply("✅ Produk diperbarui.", {
-      reply_markup: productActions(action.productId, product.isActive, product.fulfillmentType),
+    await ctx.reply("✅ " + label + " produk diperbarui.", {
+      reply_markup: productActions(action.productId, updated.isActive, updated.fulfillmentType),
     });
     return true;
   }
@@ -813,13 +868,36 @@ bot.callbackQuery(/^panel:products:(\d+)$/i, adminOnly, async (ctx) => {
     await renderProduct(ctx, ctx.match[1], true);
   });
 
-  bot.callbackQuery(/^panel:edit:([a-f\d]{24})$/i, adminOnly, async (ctx) => {
+  bot.callbackQuery(/^panel:edit:([a-f\d]{24})(?::(price|description|deliveryMessage|warranty|maxClaims))?$/i, adminOnly, async (ctx) => {
     await ctx.answerCallbackQuery();
-    await ask(
-      ctx,
-      { type: "edit_product", productId: ctx.match[1] },
-      "✏️ <b>EDIT PRODUCT</b>\n\nGunakan format lengkap yang sama seperti Add Product.",
-    );
+    const productId = ctx.match[1]!;
+    const field = ctx.match[2] as "price" | "description" | "deliveryMessage" | "warranty" | "maxClaims" | undefined;
+    if (!field) {
+      await handleAction(ctx, "");
+      ctx.session.adminAction = { type: "edit_product", productId };
+      await ctx.reply("✏️ <b>EDIT PRODUCT</b>\n\nPilih bagian yang mau diubah:", {
+        parse_mode: "HTML",
+        reply_markup: new InlineKeyboard()
+          .text("💰 Harga", "panel:edit:" + productId + ":price")
+          .text("📝 Deskripsi", "panel:edit:" + productId + ":description")
+          .row()
+          .text("💬 Delivery Message", "panel:edit:" + productId + ":deliveryMessage")
+          .row()
+          .text("🛡️ Garansi", "panel:edit:" + productId + ":warranty")
+          .text("🔢 Max Klaim", "panel:edit:" + productId + ":maxClaims")
+          .row()
+          .text("⬅️ Product", "panel:product:" + productId),
+      });
+      return;
+    }
+    const prompts: Record<string,string> = {
+      price: "💰 Kirim harga baru, contoh: <code>15000</code>",
+      description: "📝 Kirim deskripsi baru. Kirim <code>-</code> untuk kosongkan.",
+      deliveryMessage: "💬 Kirim delivery message baru. Kirim <code>-</code> untuk kosongkan.",
+      warranty: "🛡️ Kirim garansi: <code>24 jam</code> / <code>7 hari</code> / <code>2 minggu</code> / <code>1 bulan</code> / <code>0</code>",
+      maxClaims: "🔢 Kirim jumlah maksimal klaim, contoh: <code>1</code>",
+    };
+    await ask(ctx, { type: "edit_product", productId, field }, prompts[field]);
   });
 
   bot.callbackQuery(/^panel:stock:add:([a-f\d]{24})$/i, adminOnly, async (ctx) => {
