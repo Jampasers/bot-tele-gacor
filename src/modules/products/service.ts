@@ -311,3 +311,76 @@ export async function getPlatformStats() {
   ]);
   return { totalProducts, activeProducts, totalCategories: categories.length, totalStockAvailable, totalStockSold, totalRevenue: revenueAgg[0]?.total ?? 0 };
 }
+
+
+export interface CartSummaryItem {
+  productId: string;
+  productName: string;
+  category: string;
+  quantity: number;
+  unitPrice: number;
+  lineTotalPrice: number;
+  discountAmount: number;
+  fulfillmentType: "STOCK" | "CUSTOM";
+  deliveryType: "CREDENTIAL" | "FILE" | "DYNAMIC_API" | "MANUAL_PREORDER";
+  availableStock: number;
+  isAvailable: boolean;
+  unavailableReason?: string;
+}
+
+export interface CartSummary {
+  items: CartSummaryItem[];
+  totalQuantity: number;
+  totalUniqueItems: number;
+  totalRawPrice: number;
+  totalDiscount: number;
+  totalPrice: number;
+  isCartValid: boolean;
+}
+
+export async function getCartSummary(userId: string): Promise<CartSummary> {
+  const cart = await CartModel.findOne({ userId }).lean();
+  if (!cart?.items.length) {
+    return { items: [], totalQuantity: 0, totalUniqueItems: 0, totalRawPrice: 0, totalDiscount: 0, totalPrice: 0, isCartValid: true };
+  }
+  const ids = cart.items.map((item) => item.productId);
+  const products = await ProductModel.find({ _id: { $in: ids } }).lean();
+  const byId = new Map(products.map((p) => [String(p._id), p]));
+  const items: CartSummaryItem[] = [];
+  for (const item of cart.items) {
+    const product = byId.get(String(item.productId));
+    if (!product || !product.isActive) {
+      items.push({
+        productId: String(item.productId), productName: product?.name ?? "Produk tidak tersedia",
+        category: product?.category ?? "Umum", quantity: item.quantity, unitPrice: 0, lineTotalPrice: 0,
+        discountAmount: 0, fulfillmentType: product?.fulfillmentType ?? "STOCK",
+        deliveryType: product?.deliveryType ?? "CREDENTIAL", availableStock: 0,
+        isAvailable: false, unavailableReason: "Produk tidak tersedia atau dinonaktifkan",
+      });
+      continue;
+    }
+    const availableStock = product.fulfillmentType === "CUSTOM" ? Number.MAX_SAFE_INTEGER : await getAvailableStock(String(product._id));
+    const pricing = calculatePricing(product, item.quantity);
+    const isAvailable = product.fulfillmentType === "CUSTOM" || availableStock >= item.quantity;
+    items.push({
+      productId: String(product._id), productName: product.name, category: product.category,
+      quantity: item.quantity, unitPrice: pricing.unitPrice, lineTotalPrice: pricing.totalPrice,
+      discountAmount: pricing.discountAmount, fulfillmentType: product.fulfillmentType,
+      deliveryType: product.deliveryType, availableStock, isAvailable,
+      unavailableReason: isAvailable ? undefined : `Stok tidak cukup (tersedia ${availableStock})`,
+    });
+  }
+  const validItems = items.filter((item) => item.isAvailable);
+  const totalQuantity = validItems.reduce((sum, item) => sum + item.quantity, 0);
+  const totalRawPrice = validItems.reduce((sum, item) => sum + item.quantity * (products.find((p) => String(p._id) === item.productId)?.price ?? item.unitPrice), 0);
+  const totalPrice = validItems.reduce((sum, item) => sum + item.lineTotalPrice, 0);
+  return {
+    items, totalQuantity, totalUniqueItems: validItems.length, totalRawPrice,
+    totalDiscount: Math.max(0, totalRawPrice - totalPrice), totalPrice,
+    isCartValid: items.length > 0 && items.every((item) => item.isAvailable),
+  };
+}
+
+export async function getUserProductOrders(userId: string, limit = 10) {
+  return OrderModel.find({ userId }).sort({ createdAt: -1 }).limit(Math.max(1, Math.min(50, limit))).lean();
+}
