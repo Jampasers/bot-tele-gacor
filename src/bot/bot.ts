@@ -57,16 +57,19 @@ async function showCatalog(ctx: Context, category?: string): Promise<void> {
     return void await ctx.reply("🛍️ <b>KATALOG PRODUK DIGITAL</b>\n━━━━━━━━━━━━━━━━━━━━\n\nPilih kategori:", { parse_mode: "HTML", reply_markup: keyboard });
   }
 
+  const PAGE_SIZE = 8;
+  const page = Math.max(0, Number((ctx as Context & { session?: unknown }).session && 0) || 0);
   const products = await ProductModel.find({ isActive: true, category: normalizedCategory })
     .select("name description price stock category fulfillmentType deliveryType bulkDiscounts warrantyDuration warrantyUnit")
-    .sort({ name: 1 }).limit(50).lean();
+    .sort({ name: 1 }).lean();
+  const visible = products.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
   const keyboard = new InlineKeyboard();
   keyboard.text("🛒 Keranjang", "cart:view").row();
   if (!products.length) {
     keyboard.text("⬅️ Kategori", "catalog").row().text("🏠 Menu", "main-menu");
     return void await ctx.reply("📁 <b>" + escapeHtml(normalizedCategory) + "</b>\n\n<i>Kategori ini belum memiliki produk aktif.</i>", { parse_mode: "HTML", reply_markup: keyboard });
   }
-  for (const p of products) {
+  for (const p of visible) {
     const stock = p.fulfillmentType === "CUSTOM" ? "Create by Order" : String(p.stock.length);
     const icon = p.fulfillmentType === "CUSTOM" ? "⚡" : p.stock.length > 0 ? "🟢" : "🔴";
     keyboard.text(`${icon} ${p.name} · Rp${p.price.toLocaleString("id-ID")} · ${stock}`, "product:" + String(p._id)).row();
@@ -74,6 +77,16 @@ async function showCatalog(ctx: Context, category?: string): Promise<void> {
   keyboard.text("⬅️ Kategori", "catalog").text("🏠 Menu", "main-menu");
   await ctx.reply("📁 <b>" + escapeHtml(normalizedCategory) + "</b>\n━━━━━━━━━━━━━━━━━━━━\n\nPilih produk:", { parse_mode: "HTML", reply_markup: keyboard });
 }
+
+telegramBot.command("produk", async (ctx) => { await showCatalog(ctx); });
+telegramBot.command("pesananku", async (ctx) => {
+  if (!ctx.from) return;
+  const user = await UserModel.findOne({ telegramId: String(ctx.from.id) }).select("_id").lean();
+  if (!user) return void await ctx.reply("Belum ada data user.");
+  const orders = await getUserProductOrders(String(user._id), 10);
+  if (!orders.length) return void await ctx.reply("📜 <b>Belum ada riwayat pembelian produk.</b>", { parse_mode: "HTML", reply_markup: new InlineKeyboard().text("🛍️ Produk", "catalog") });
+  await ctx.reply("📜 <b>RIWAYAT PESANAN</b>\\n━━━━━━━━━━━━━━━━━━━━\\n\\n" + orders.map(o => `📦 <b>#${o.orderNumber}</b> · ${o.status} · Rp${o.total.toLocaleString("id-ID")}`).join("\\n"), { parse_mode: "HTML", reply_markup: new InlineKeyboard().text("🛍️ Produk", "catalog") });
+});
 
 telegramBot.command("start", async (ctx) => {
   const from = ctx.from;
@@ -461,6 +474,8 @@ telegramBot.callbackQuery(/^order:([a-f\d]{24})$/i, async (ctx) => {
   keyboard.text("⬅️ Riwayat","orders");
   await ctx.reply(`🧾 <b>ORDER DETAIL</b>\n\n🆔 <code>${order.orderNumber}</code>\n📦 ${order.items.map(i=>`${escapeHtml(i.name)} × ${i.quantity} · Rp${(i.unitPrice*i.quantity).toLocaleString("id-ID")}`).join("\n")}\n\n💵 <b>Total Rp${order.total.toLocaleString("id-ID")}</b>\n📊 Status: <b>${order.status}</b>`,{parse_mode:"HTML",reply_markup:keyboard});
 });
+
+telegramBot.callbackQuery("claim:cancel", async (ctx) => { await ctx.answerCallbackQuery(); if (ctx.session.userAction?.type === "warranty_claim") ctx.session.userAction = undefined; await ctx.reply("❌ Klaim garansi dibatalkan."); });
 
 telegramBot.callbackQuery(/^claim:([a-f\d]{24})$/i, async (ctx) => {
   await ctx.answerCallbackQuery();
