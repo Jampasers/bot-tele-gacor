@@ -51,7 +51,7 @@ async function showCatalog(ctx: Context, category?: string, page = 0): Promise<v
     }
     for (const cat of categories) {
       const list = products.filter((p) => (p.category || "Umum") === cat);
-      const stock = list.reduce((sum, p) => sum + (p.fulfillmentType === "CUSTOM" ? 0 : p.stock.length), 0);
+      const stock = list.reduce((sum, p) => sum + (p.fulfillmentType === "CUSTOM" ? 0 : (stockCounts.get(String(p._id)) ?? 0)), 0);
       keyboard.text(`📁 ${escapeHtml(cat)} (${list.length} produk · stok ${stock})`, "catalog:category:" + encodeURIComponent(cat)).row();
     }
     keyboard.text("📜 Riwayat Pesanan", "orders").row().text("🏠 Menu Utama", "main-menu");
@@ -61,7 +61,7 @@ async function showCatalog(ctx: Context, category?: string, page = 0): Promise<v
   const PAGE_SIZE = 8;
   const safePage = Math.max(0, Math.floor(page));
   const products = await ProductModel.find({ isActive: true, category: normalizedCategory })
-    .select("name description price stock category fulfillmentType deliveryType bulkDiscounts warrantyDuration warrantyUnit")
+    .select("name description price category fulfillmentType deliveryType bulkDiscounts warrantyDuration warrantyUnit")
     .sort({ name: 1 }).lean();
   const visible = products.slice(safePage * PAGE_SIZE, (safePage + 1) * PAGE_SIZE);
   const keyboard = new InlineKeyboard();
@@ -71,8 +71,9 @@ async function showCatalog(ctx: Context, category?: string, page = 0): Promise<v
     return void await ctx.reply("📁 <b>" + escapeHtml(normalizedCategory) + "</b>\n\n<i>Kategori ini belum memiliki produk aktif.</i>", { parse_mode: "HTML", reply_markup: keyboard });
   }
   for (const p of visible) {
-    const stock = p.fulfillmentType === "CUSTOM" ? "Create by Order" : String(p.stock.length);
-    const icon = p.fulfillmentType === "CUSTOM" ? "⚡" : p.stock.length > 0 ? "🟢" : "🔴";
+    const availableStock = p.fulfillmentType === "CUSTOM" ? 0 : await getAvailableStock(String(p._id));
+    const stock = p.fulfillmentType === "CUSTOM" ? "Create by Order" : String(availableStock);
+    const icon = p.fulfillmentType === "CUSTOM" ? "⚡" : availableStock > 0 ? "🟢" : "🔴";
     keyboard.text(`${icon} ${p.name} · Rp${p.price.toLocaleString("id-ID")} · ${stock}`, "product:" + String(p._id)).row();
   }
   const totalPages = Math.ceil(products.length / PAGE_SIZE);
