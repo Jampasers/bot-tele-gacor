@@ -205,7 +205,7 @@ telegramBot.callbackQuery(/^product:([a-f\d]{24})$/, async (ctx) => {
     : "";
   await ctx.reply(`${product.name}\n${product.description}\nHarga: Rp${product.price.toLocaleString("id-ID")}\nDelivery: ${product.deliveryType}\nStok: ${availability}${bulk}${warranty}${product.deliveryMessage ? "\n\n" + product.deliveryMessage : ""}`, { reply_markup: keyboard });
 });
-telegramBot.callbackQuery(/^cart:add:([a-f\\d]{24}):(\\d{1,3})$/, async (ctx) => {
+telegramBot.callbackQuery(/^cart:add:([a-f\d]{24}):(\d{1,3})$/, async (ctx) => {
   await ctx.answerCallbackQuery({ text: "Ditambahkan ke keranjang." });
   if (!ctx.from) return;
   const product = await ProductModel.findOne({ _id: ctx.match[1], isActive: true }).lean();
