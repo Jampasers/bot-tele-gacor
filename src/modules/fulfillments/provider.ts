@@ -109,7 +109,8 @@ export async function fulfillPaidOrder(orderId: string, provider: ProductProvide
     await session.withTransaction(async () => {
       await FulfillmentModel.updateOne({ orderId, status: "PROCESSING" }, { $set: { status: "FULFILLED", result: JSON.stringify(items), completedAt: new Date() } }, { session });
       await OrderModel.updateOne({ _id: orderId, status: "PROCESSING" }, { $set: { status: "FULFILLED", completedAt: new Date() } }, { session });
-      await DigitalStockModel.updateMany({ orderId, status: "RESERVED" }, { $set: { status: "SOLD", soldTo: String(order.userId), soldAt: new Date() } }, { session });\n      if (order.reservedStock.length) { await ProductModel.updateMany({ stock: { $in: order.reservedStock } }, { $pull: { stock: { $in: order.reservedStock } } }, { session }); }
+      await DigitalStockModel.updateMany({ orderId, status: "RESERVED" }, { $set: { status: "SOLD", soldTo: String(order.userId), soldAt: new Date() } }, { session });
+      if (order.reservedStock.length) { await ProductModel.updateMany({ stock: { $in: order.reservedStock } }, { $pull: { stock: { $in: order.reservedStock } } }, { session }); }
       await AuditLogModel.create([{ actorId: "system", action: "ORDER_FULFILLED", resource: "order", resourceId: orderId, metadata: {} }], { session });
     });
     return items;
