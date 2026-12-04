@@ -2,7 +2,7 @@ import { Bot, InlineKeyboard, InputFile, session, type Context } from "grammy";
 import crypto from "node:crypto";
 import mongoose from "mongoose";
 import { loadConfig } from "../config/env.js";
-import { UserModel, ProductModel, DigitalStockModel, OrderModel, PaymentModel, AuditLogModel } from "../database/models/index.js";
+import { UserModel, ProductModel, DigitalStockModel, OrderModel, PaymentModel, AuditLogModel, PromoCodeModel } from "../database/models/index.js";
 import { GoBizGateway } from "../integrations/payment/gobiz.js";
 import { allocateUniqueAmount } from "../modules/payments/settlement.js";
 import { adminOnly, writeAdminAudit } from "../modules/admin/auth.js";
@@ -434,6 +434,7 @@ async function startCheckout(ctx: Context, requestedItems: {productId:string; qu
   const payment = await PaymentModel.findOne({orderId}).lean();
   if (!payment) return void await ctx.reply("❌ Payment gagal dibuat.");
   if (paidFromBalance) {
+    if (promoCode) await PromoCodeModel.findOneAndUpdate({ code: promoCode.trim().toUpperCase(), isActive: true }, { $inc: { usedCount: 1 }, $addToSet: { usedBy: telegramId } });
     await queues["order-fulfillment"].add("fulfill-order", { orderId });
     await clearCart(userId);
     return void await ctx.reply(`✅ <b>Pembayaran berhasil dari saldo.</b>\\n\\n🧾 Order: <code>${orderNumber}</code>\\n💵 Total: Rp${payment.amount.toLocaleString("id-ID")}\\n\\n⏳ Pesanan sedang diproses...`, { parse_mode: "HTML", reply_markup: new InlineKeyboard().text("📜 Pesanan Saya", "orders") });
