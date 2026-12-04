@@ -564,14 +564,34 @@ async function handleAction(ctx: AdminContext, input: string): Promise<boolean> 
   }
 
   if (action.type === "bulk_add") {
-    const parts = input.trim().split(/\s+/).map(Number);
-    if (parts.length !== 2 || !Number.isSafeInteger(parts[0]) || !Number.isSafeInteger(parts[1]) || parts[0] < 2 || parts[1] < 0) {
-      await ctx.reply("Format: <code>5 14000</code>", { parse_mode: "HTML" });
+    const parts = input.trim().split(/\s+/);
+    if (parts.length !== 2) {
+      await ctx.reply("Format: <code>5 14000</code> atau <code>10 20%</code>", { parse_mode: "HTML" });
       return true;
     }
-    await addOrUpdateBulkDiscount(action.productId, parts[0], parts[1]);
+    const minQty = Number(parts[0]);
+    const rawPrice = parts[1] ?? "";
+    const product = await ProductModel.findById(action.productId).select("price isActive fulfillmentType").lean();
+    if (!product || !Number.isSafeInteger(minQty) || minQty < 2) {
+      await ctx.reply("Tier bulk tidak valid.");
+      return true;
+    }
+    let pricePerUnit = Number(rawPrice);
+    if (rawPrice.endsWith("%")) {
+      const pct = Number(rawPrice.slice(0, -1));
+      if (!Number.isFinite(pct) || pct <= 0 || pct >= 100) {
+        await ctx.reply("Persentase diskon harus 1% sampai 99%.");
+        return true;
+      }
+      pricePerUnit = Math.round(product.price * (1 - pct / 100));
+    }
+    if (!Number.isSafeInteger(pricePerUnit) || pricePerUnit < 0 || pricePerUnit >= product.price) {
+      await ctx.reply("Harga grosir harus valid dan lebih murah dari harga normal.");
+      return true;
+    }
+    await addOrUpdateBulkDiscount(action.productId, minQty, pricePerUnit);
     ctx.session.adminAction = undefined;
-    await ctx.reply("✅ Tier bulk ditambahkan.", { reply_markup: productActions(action.productId, true, "STOCK") });
+    await ctx.reply("✅ Tier bulk ditambahkan/diperbarui.", { reply_markup: productActions(action.productId, product.isActive, product.fulfillmentType) });
     return true;
   }
 
