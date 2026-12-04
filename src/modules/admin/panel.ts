@@ -595,7 +595,7 @@ async function handleAction(ctx: AdminContext, input: string): Promise<boolean> 
       "Order: <code>" + claim.orderId + "</code>",
       "Product: <code>" + claim.productId + "</code>",
       "Reason: " + escapeHtml(claim.reason),
-    ].join("\\n"), { parse_mode: "HTML", reply_markup: new InlineKeyboard()
+    ].join("\n"), { parse_mode: "HTML", reply_markup: new InlineKeyboard()
       .text("♻️ Replace", "panel:claim:replace:" + claim._id)
       .text("💸 Refund", "panel:claim:refund:" + claim._id)
       .row().text("❌ Reject", "panel:claim:reject:" + claim._id) });
@@ -811,7 +811,7 @@ bot.callbackQuery(/^panel:products:(\d+)$/i, adminOnly, async (ctx) => {
     await ask(ctx, { type: "remove_stock", productId: ctx.match[1] }, "📤 Kirim jumlah stok yang mau dihapus.");
   });
 
-  bot.callbackQuery(/^panel:stock:view:([a-f\\d]{24})$/i, adminOnly, async (ctx) => {
+  bot.callbackQuery(/^panel:stock:view:([a-f\d]{24})$/i, adminOnly, async (ctx) => {
     await ctx.answerCallbackQuery();
     const id = ctx.match[1];
     const product = await getProductWithStock(id);
