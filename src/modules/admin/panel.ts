@@ -504,30 +504,32 @@ async function handleAction(ctx: AdminContext, input: string): Promise<boolean> 
       return true;
     }
 
-    const product = await ProductModel.findById(action.productId).select("name stock isActive").lean();
+    const product = await ProductModel.findById(action.productId).select("name stock isActive fulfillmentType").lean();
     if (!product) {
       ctx.session.adminAction = undefined;
       await ctx.reply("Produk tidak ditemukan.");
       return true;
     }
-    if (product.stock.length < count) {
-      await ctx.reply("Stok tidak cukup. Tersedia: " + product.stock.length + ".");
+    if (product.fulfillmentType === "CUSTOM") {
+      await ctx.reply("Produk Create by Order tidak memiliki stok.");
       return true;
     }
-
-    await ProductModel.updateOne(
-      { _id: action.productId },
-      { $set: { stock: product.stock.slice(0, product.stock.length - count) } },
-    );
+    const available = await getUnsoldStockPaginated(action.productId, 0, 1);
+    if (available.total < count) {
+      await ctx.reply("Stok tidak cukup. Tersedia: " + available.total + ".");
+      return true;
+    }
+    const removed = await takeStockBulk(action.productId, count);
+    const values = removed.values;
     ctx.session.adminAction = undefined;
     await writeAdminAudit({
       actorId: String(ctx.from?.id ?? "unknown"),
       action: "PRODUCT_STOCK_REMOVE",
       resource: "product",
       resourceId: action.productId,
-      metadata: { count },
+      metadata: { count, values },
     });
-    await ctx.reply("🧹 " + count + " item stok dihapus.", {
+    await ctx.reply("🧹 " + count + " item stok diambil/dihapus.", {
       reply_markup: productActions(action.productId, product.isActive, product.fulfillmentType),
     });
     return true;
