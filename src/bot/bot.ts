@@ -11,7 +11,7 @@ import { parseProductInput, parseStockInput } from "../modules/admin/input.js";
 import { createQueues, createRedisConnection } from "../workers/queues/index.js";
 import { registerVpsUser, showVpsCatalog } from "../modules/vps/user.js";
 import { mainKeyboard } from "./keyboards.js";
-import { getUnitPrice, getAvailableStock, getCart, setCartItem, clearCart } from "../modules/products/service.js";
+import { getUnitPrice, getAvailableStock, getCart, setCartItem, clearCart, createWarrantyClaim } from "../modules/products/service.js";
 
 const config = loadConfig();
 const telegramBot = new Bot<AdminContext>(config.BOT_TOKEN);
@@ -388,9 +388,30 @@ telegramBot.callbackQuery("orders", async (ctx) => {
   const user = await UserModel.findOne({ telegramId: String(ctx.from.id) }).select("_id").lean();
   if (!user) return ctx.reply("Belum ada pesanan.");
   const orders = await OrderModel.find({ userId: user._id }).sort({ createdAt: -1 }).limit(10).lean();
-  await ctx.reply(orders.length ? orders.map((order) => `#${order.orderNumber} · ${order.status} · Rp${order.total.toLocaleString("id-ID")}`).join("\n") : "Belum ada pesanan.", { reply_markup: mainKeyboard() });
+  if (!orders.length) return void await ctx.reply("Belum ada pesanan.", { reply_markup: mainKeyboard() });\n  const keyboard = new InlineKeyboard();\n  for (const order of orders) keyboard.text("#" + order.orderNumber + " · " + order.status, "order:" + String(order._id)).row();\n  await ctx.reply(orders.map((order) => `#${order.orderNumber} · ${order.status} · Rp${order.total.toLocaleString("id-ID")}`).join("\n"), { reply_markup: keyboard });
 });
-telegramBot.callbackQuery("check", async (ctx) => { await ctx.answerCallbackQuery(); if (!ctx.from) return; await ctx.reply("Status pesanan Anda diperbarui otomatis setelah settlement GoBiz terverifikasi."); });
+telegramBot.callbackQuery(/^order:([a-f\\d]{24})$/, async (ctx) => {
+  await ctx.answerCallbackQuery();
+  if (!ctx.from) return;
+  const user = await UserModel.findOne({ telegramId: String(ctx.from.id) }).select("_id").lean();
+  const order = user ? await OrderModel.findOne({ _id: ctx.match[1], userId: user._id }).lean() : null;
+  if (!order) return ctx.reply("Order tidak ditemukan.");
+  const item = order.items[0];
+  const keyboard = new InlineKeyboard().text("🛡️ Ajukan Garansi", "claim:" + String(order._id)).row().text("⬅️ Riwayat", "orders");
+  await ctx.reply(["🧾 <b>ORDER DETAIL</b>","", "Order: <code>" + order.orderNumber + "</code>","Status: <b>" + order.status + "</b>","Produk: " + item?.name,"Qty: " + item?.quantity,"Total: Rp" + order.total.toLocaleString("id-ID")].join("\n"), { parse_mode: "HTML", reply_markup: keyboard });
+});
+
+telegramBot.callbackQuery(/^claim:([a-f\\d]{24})$/, async (ctx) => {
+  await ctx.answerCallbackQuery();
+  if (!ctx.from) return;
+  const user = await UserModel.findOne({ telegramId: String(ctx.from.id) }).select("_id").lean();
+  const order = user ? await OrderModel.findOne({ _id: ctx.match[1], userId: user._id }).lean() : null;
+  if (!order || !order.items[0]) return ctx.reply("Order tidak ditemukan.");
+  ctx.session.userAction = { type: "warranty_claim", orderId: String(order._id), productId: String(order.items[0].productId) };
+  await ctx.reply("🛡️ Kirim alasan klaim garansi dalam pesan berikutnya.");
+});
+
+telegramBot.on("message:text", async (ctx) => {\n  if (!ctx.session.userAction || !ctx.from) return;\n  const action = ctx.session.userAction;\n  if (action.type !== "warranty_claim") return;\n  ctx.session.userAction = undefined;\n  try {\n    await createWarrantyClaim({ orderId: action.orderId, userId: String((await UserModel.findOne({ telegramId: String(ctx.from.id) }).select("_id").lean())?._id ?? ""), productId: action.productId, reason: ctx.message.text });\n    await ctx.reply("✅ Klaim garansi berhasil diajukan. Admin akan memprosesnya.");\n  } catch (error) {\n    await ctx.reply("❌ Gagal mengajukan garansi: " + (error instanceof Error ? error.message : "unknown"));\n  }\n});\n\ntelegramBot.callbackQuery("check", async (ctx) => { await ctx.answerCallbackQuery(); if (!ctx.from) return; await ctx.reply("Status pesanan Anda diperbarui otomatis setelah settlement GoBiz terverifikasi."); });
 telegramBot.callbackQuery("help", async (ctx) => { await ctx.answerCallbackQuery(); await ctx.reply("Pilih produk, pastikan detail pesanan, lalu bayar melalui QRIS sebelum masa berlaku habis."); });
 telegramBot.callbackQuery("admin-contact", async (ctx) => { await ctx.answerCallbackQuery(); await ctx.reply(config.ADMIN_CONTACT || "Hubungi admin toko untuk bantuan."); });
 telegramBot.callbackQuery("admin-panel", adminOnly, async (ctx) => {
