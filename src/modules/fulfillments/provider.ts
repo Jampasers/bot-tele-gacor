@@ -2,6 +2,7 @@ import mongoose from "mongoose";
 import { FulfillmentModel, OrderModel, ProductModel, UserModel, AuditLogModel } from "../../database/models/index.js";
 import type { OrderStatus } from "../orders/order-state.js";
 import { canTransitionOrder } from "../orders/order-state.js";
+import { GptProvider } from "./gpt-provider.js";
 
 export interface ProductProvider {
   checkAvailability(productId: string, quantity: number): Promise<boolean>;
@@ -41,6 +42,38 @@ export class InternalStockProvider implements ProductProvider {
   }
 }
 
+export class StoreProvider implements ProductProvider {
+  private readonly stock = new InternalStockProvider();
+  private readonly gpt: GptProvider;
+
+  constructor(adminNotify: (message: string) => Promise<void>) {
+    this.gpt = new GptProvider(adminNotify);
+  }
+
+  private async providerForProduct(productId: string): Promise<ProductProvider> {
+    const product = await ProductModel.findById(productId).select("fulfillmentType provider").lean();
+    if (!product) throw new Error("Product not found during fulfillment");
+    if (product.fulfillmentType === "CUSTOM" && product.provider === "gpt") return this.gpt;
+    return this.stock;
+  }
+
+  async checkAvailability(productId: string, quantity: number): Promise<boolean> {
+    return (await this.providerForProduct(productId)).checkAvailability(productId, quantity);
+  }
+
+  async fulfillOrder(input: { orderId: string; productId: string; quantity: number }): Promise<string[]> {
+    return (await this.providerForProduct(input.productId)).fulfillOrder(input);
+  }
+
+  async getFulfillmentStatus(orderId: string): Promise<"PENDING" | "PROCESSING" | "FULFILLED" | "FAILED"> {
+    return (await this.stock.getFulfillmentStatus(orderId));
+  }
+
+  async getResult(orderId: string): Promise<string[]> {
+    return (await this.stock.getResult(orderId));
+  }
+}
+
 export async function fulfillPaidOrder(orderId: string, provider: ProductProvider): Promise<string[] | null> {
   const session = await mongoose.startSession();
   try {
@@ -51,7 +84,7 @@ export async function fulfillPaidOrder(orderId: string, provider: ProductProvide
       if (!canTransitionOrder("PAID", "PROCESSING")) throw new Error("Illegal order transition");
       await FulfillmentModel.findOneAndUpdate(
         { orderId: order._id },
-        { $setOnInsert: { orderId: order._id, provider: "internal-stock", status: "PROCESSING", startedAt: new Date() }, $inc: { attempts: 1 } },
+        { $setOnInsert: { orderId: order._id, provider: "store", status: "PROCESSING", startedAt: new Date() }, $inc: { attempts: 1 } },
         { upsert: true, new: true, session },
       );
       claimed = true;
