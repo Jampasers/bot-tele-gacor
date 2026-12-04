@@ -1,6 +1,6 @@
 import { Queue, Worker } from "bullmq";
 import { Redis } from "ioredis";
-import { PaymentModel, OrderModel, UserModel } from "../../database/models/index.js";
+import { PaymentModel, OrderModel, UserModel, DigitalStockModel, PromoCodeModel } from "../../database/models/index.js";
 import type { GoBizGateway } from "../../integrations/payment/gobiz.js";
 import { applySettlement } from "../../modules/payments/apply-settlement.js";
 import { logger } from "../../shared/logger.js";
@@ -17,6 +17,7 @@ export function startPaymentVerificationWorker(connection: Redis, gateway: GoBiz
     for (const payment of payments) {
       if (payment.expiresAt.getTime() <= Date.now()) {
         await PaymentModel.updateOne({ _id: payment._id, status: "PENDING" }, { $set: { status: "EXPIRED" } });
+        await DigitalStockModel.updateMany({ orderId: payment.orderId, status: "RESERVED" }, { $set: { status: "AVAILABLE" }, $unset: { orderId: 1, reservedAt: 1 } });
         await OrderModel.updateOne({ _id: payment.orderId, status: "PENDING_PAYMENT" }, { $set: { status: "EXPIRED" } });
         continue;
       }
