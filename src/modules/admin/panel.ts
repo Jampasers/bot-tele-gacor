@@ -519,7 +519,7 @@ async function handleAction(ctx: AdminContext, input: string): Promise<boolean> 
   }
 
   if (action.type === "delivery_message") {
-    const value = input.trim();
+    const value = input.trim() === "-" ? "" : input.trim();
     if (value.length > 2000) { await ctx.reply("Pesan terlalu panjang."); return true; }
     await ProductModel.updateOne({ _id: action.productId }, { $set: { deliveryMessage: value } });
     ctx.session.adminAction = undefined;
@@ -528,7 +528,7 @@ async function handleAction(ctx: AdminContext, input: string): Promise<boolean> 
   }
 
   if (action.type === "warranty") {
-    const match = input.trim().match(/^(\\d+)\\s*(h|d|w|m|hours?|days?|weeks?|months?|NONE)?$/i);
+    const match = input.trim().match(/^(\d+)\s*(h|d|w|m|hours?|days?|weeks?|months?|NONE)?$/i);
     if (!match) { await ctx.reply("Format: <code>24 jam</code>, <code>7 hari</code>, <code>2 minggu</code>, <code>1 bulan</code>, atau <code>0</code>.", { parse_mode: "HTML" }); return true; }
     const duration = Number(match[1]);
     const unitRaw = (match[2] || "NONE").toLowerCase();
