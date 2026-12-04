@@ -534,7 +534,7 @@ async function handleAction(ctx: AdminContext, input: string): Promise<boolean> 
   }
 
   if (action.type === "bulk_add") {
-    const parts = input.trim().split(/\\s+/).map(Number);
+    const parts = input.trim().split(/\s+/).map(Number);
     if (parts.length !== 2 || !Number.isSafeInteger(parts[0]) || !Number.isSafeInteger(parts[1]) || parts[0] < 2 || parts[1] < 0) {
       await ctx.reply("Format: <code>5 14000</code>", { parse_mode: "HTML" });
       return true;
@@ -609,7 +609,7 @@ async function handleAction(ctx: AdminContext, input: string): Promise<boolean> 
       return true;
     }
 
-    const escaped = query.replace(/[.*+?^()|[\]\\]/g, "\\$&");
+    const escaped = query.replace(/[.*+?^()|[\]\]/g, "\$&");
     const regex = new RegExp(escaped, "i");
     const products = await ProductModel.find({
       $or: [{ name: regex }, { description: regex }, { providerProductId: regex }],
@@ -727,7 +727,7 @@ bot.callbackQuery(/^panel:products:(\d+)$/i, adminOnly, async (ctx) => {
     await renderAudit(ctx, Number(ctx.match[1]), true);
   });
 
-  bot.callbackQuery(/^panel:bulk:([a-f\\d]{24})$/i, adminOnly, async (ctx) => {
+  bot.callbackQuery(/^panel:bulk:([a-f\d]{24})$/i, adminOnly, async (ctx) => {
     await ctx.answerCallbackQuery();
     const id = ctx.match[1];
     const product = await ProductModel.findById(id).select("name price bulkDiscounts").lean();
@@ -736,11 +736,11 @@ bot.callbackQuery(/^panel:products:(\d+)$/i, adminOnly, async (ctx) => {
     const kb = new InlineKeyboard();
     for (const tier of tiers) kb.text("🗑️ ≥" + tier.minQty + " · Rp" + tier.pricePerUnit.toLocaleString("id-ID"), "panel:bulk:delete:" + id + ":" + tier.minQty).row();
     kb.text("➕ Tambah / Ubah Tier", "panel:bulk:add:" + id).row().text("🧹 Hapus Semua", "panel:bulk:clear:" + id).row().text("⬅️ Product", "panel:product:" + id);
-    await ctx.reply("🏷️ <b>BULK PRICING</b>\\n\\n" + (tiers.length ? tiers.map(t => "≥" + t.minQty + " → Rp" + t.pricePerUnit.toLocaleString("id-ID") + "/item").join("\\n") : "<i>Belum ada tier.</i>"), { parse_mode: "HTML", reply_markup: kb });
+    await ctx.reply("🏷️ <b>BULK PRICING</b>\n\n" + (tiers.length ? tiers.map(t => "≥" + t.minQty + " → Rp" + t.pricePerUnit.toLocaleString("id-ID") + "/item").join("\n") : "<i>Belum ada tier.</i>"), { parse_mode: "HTML", reply_markup: kb });
   });
-  bot.callbackQuery(/^panel:bulk:add:([a-f\\d]{24})$/i, adminOnly, async (ctx) => { await ctx.answerCallbackQuery(); await ask(ctx,{type:"bulk_add",productId:ctx.match[1]},"🏷️ Format: <code>minQty hargaPerUnit</code>"); });
-  bot.callbackQuery(/^panel:bulk:delete:([a-f\\d]{24}):(\\d+)$/i, adminOnly, async (ctx) => { await ctx.answerCallbackQuery(); await deleteBulkDiscount(ctx.match[1], Number(ctx.match[2])); await ctx.reply("✅ Tier bulk dihapus.",{reply_markup:new InlineKeyboard().text("🏷️ Bulk","panel:bulk:"+ctx.match[1]).text("⬅️ Product","panel:product:"+ctx.match[1])}); });
-  bot.callbackQuery(/^panel:bulk:clear:([a-f\\d]{24})$/i, adminOnly, async (ctx) => { await ctx.answerCallbackQuery(); await clearBulkDiscounts(ctx.match[1]); await ctx.reply("🧹 Semua tier bulk dihapus.",{reply_markup:new InlineKeyboard().text("🏷️ Bulk","panel:bulk:"+ctx.match[1]).text("⬅️ Product","panel:product:"+ctx.match[1])}); });
+  bot.callbackQuery(/^panel:bulk:add:([a-f\d]{24})$/i, adminOnly, async (ctx) => { await ctx.answerCallbackQuery(); await ask(ctx,{type:"bulk_add",productId:ctx.match[1]},"🏷️ Format: <code>minQty hargaPerUnit</code>"); });
+  bot.callbackQuery(/^panel:bulk:delete:([a-f\d]{24}):(\d+)$/i, adminOnly, async (ctx) => { await ctx.answerCallbackQuery(); await deleteBulkDiscount(ctx.match[1], Number(ctx.match[2])); await ctx.reply("✅ Tier bulk dihapus.",{reply_markup:new InlineKeyboard().text("🏷️ Bulk","panel:bulk:"+ctx.match[1]).text("⬅️ Product","panel:product:"+ctx.match[1])}); });
+  bot.callbackQuery(/^panel:bulk:clear:([a-f\d]{24})$/i, adminOnly, async (ctx) => { await ctx.answerCallbackQuery(); await clearBulkDiscounts(ctx.match[1]); await ctx.reply("🧹 Semua tier bulk dihapus.",{reply_markup:new InlineKeyboard().text("🏷️ Bulk","panel:bulk:"+ctx.match[1]).text("⬅️ Product","panel:product:"+ctx.match[1])}); });
 
   bot.callbackQuery(/^panel:delivery:([a-f\d]{24})$/i, adminOnly, async (ctx) => {
     await ctx.answerCallbackQuery();
@@ -851,20 +851,20 @@ bot.callbackQuery(/^panel:products:(\d+)$/i, adminOnly, async (ctx) => {
     );
   });
 
-  bot.callbackQuery(/^panel:stock:take:([a-f\\d]{24}):\\d+$/i, adminOnly, async (ctx) => {
+  bot.callbackQuery(/^panel:stock:take:([a-f\d]{24}):\d+$/i, adminOnly, async (ctx) => {
     await ctx.answerCallbackQuery();
     const item = await takeStockItem(ctx.match[1]);
-    await ctx.reply(item ? "✅ Stok diambil:\\n<code>" + escapeHtml(item.value) + "</code>" : "❌ Stok sudah tidak tersedia.", { parse_mode: "HTML" });
+    await ctx.reply(item ? "✅ Stok diambil:\n<code>" + escapeHtml(item.value) + "</code>" : "❌ Stok sudah tidak tersedia.", { parse_mode: "HTML" });
   });
-  bot.callbackQuery(/^panel:stock:takebulk:([a-f\\d]{24}):(\\d+)$/i, adminOnly, async (ctx) => {
+  bot.callbackQuery(/^panel:stock:takebulk:([a-f\d]{24}):(\d+)$/i, adminOnly, async (ctx) => {
     await ctx.answerCallbackQuery();
     await ask(ctx, { type: "remove_stock", productId: ctx.match[1] }, "⚡ Kirim jumlah stok yang ingin diambil/dikeluarkan.");
   });
-  bot.callbackQuery(/^panel:stock:clear:([a-f\\d]{24})$/i, adminOnly, async (ctx) => {
+  bot.callbackQuery(/^panel:stock:clear:([a-f\d]{24})$/i, adminOnly, async (ctx) => {
     await ctx.answerCallbackQuery();
     await ctx.reply("⚠️ <b>Kosongkan semua stok?</b>", { parse_mode: "HTML", reply_markup: new InlineKeyboard().text("✅ Ya", "panel:confirmyes:clear:" + ctx.match[1]).text("❌ Batal", "panel:product:" + ctx.match[1]) });
   });
-  bot.callbackQuery(/^panel:stock:page:([a-f\\d]{24}):(\\d+)$/i, adminOnly, async (ctx) => {
+  bot.callbackQuery(/^panel:stock:page:([a-f\d]{24}):(\d+)$/i, adminOnly, async (ctx) => {
     await ctx.answerCallbackQuery();
     const id = ctx.match[1];
     const page = Number(ctx.match[2]);
@@ -876,7 +876,7 @@ bot.callbackQuery(/^panel:products:(\d+)$/i, adminOnly, async (ctx) => {
     if (data.page > 0) keyboard.text("‹ Prev", "panel:stock:page:" + id + ":" + (data.page - 1));
     if (data.page < data.totalPages - 1) keyboard.text("Next ›", "panel:stock:page:" + id + ":" + (data.page + 1));
     keyboard.row().text("⬅️ Product", "panel:product:" + id);
-    await ctx.reply("📦 <b>" + escapeHtml(product.name) + "</b>\\nStok tersedia: <b>" + data.total + "</b>", { parse_mode: "HTML", reply_markup: keyboard });
+    await ctx.reply("📦 <b>" + escapeHtml(product.name) + "</b>\nStok tersedia: <b>" + data.total + "</b>", { parse_mode: "HTML", reply_markup: keyboard });
   });
 
   bot.callbackQuery(/^panel:status:(on|off):([a-f\d]{24})$/i, adminOnly, async (ctx) => {
