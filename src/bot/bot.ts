@@ -85,7 +85,7 @@ telegramBot.command("pesananku", async (ctx) => {
   if (!user) return void await ctx.reply("Belum ada data user.");
   const orders = await getUserProductOrders(String(user._id), 10);
   if (!orders.length) return void await ctx.reply("📜 <b>Belum ada riwayat pembelian produk.</b>", { parse_mode: "HTML", reply_markup: new InlineKeyboard().text("🛍️ Produk", "catalog") });
-  await ctx.reply("📜 <b>RIWAYAT PESANAN</b>\\n━━━━━━━━━━━━━━━━━━━━\\n\\n" + orders.map(o => `📦 <b>#${o.orderNumber}</b> · ${o.status} · Rp${o.total.toLocaleString("id-ID")}`).join("\\n"), { parse_mode: "HTML", reply_markup: new InlineKeyboard().text("🛍️ Produk", "catalog") });
+  await ctx.reply("📜 <b>RIWAYAT PESANAN</b>\\n━━━━━━━━━━━━━━━━━━━━\\n\\n" + orders.map(o => `📦 <b>#${o.orderNumber}</b> · ${o.status} · Rp${o.total.toLocaleString("id-ID")}`).join("\n"), { parse_mode: "HTML", reply_markup: new InlineKeyboard().text("🛍️ Produk", "catalog") });
 });
 
 telegramBot.command("start", async (ctx) => {
@@ -141,7 +141,7 @@ telegramBot.callbackQuery("main-menu", async (ctx) => {
 });
 telegramBot.callbackQuery("shop", async (ctx) => { await ctx.answerCallbackQuery(); await showCatalog(ctx); });
 telegramBot.callbackQuery("catalog", async (ctx) => { await ctx.answerCallbackQuery(); await showCatalog(ctx); });
-telegramBot.callbackQuery(/^catalog:page:(.+):(\\d+)$/i, async (ctx) => { await ctx.answerCallbackQuery(); const category = decodeURIComponent(ctx.match[1]); await showCatalog(ctx, category, Number(ctx.match[2])); });\n\ntelegramBot.callbackQuery(/^catalog:category:(.+)$/i, async (ctx) => {
+telegramBot.callbackQuery(/^catalog:page:(.+):(\d+)$/i, async (ctx) => { await ctx.answerCallbackQuery(); const category = decodeURIComponent(ctx.match[1]); await showCatalog(ctx, category, Number(ctx.match[2])); });\n\ntelegramBot.callbackQuery(/^catalog:category:(.+)$/i, async (ctx) => {
   await ctx.answerCallbackQuery();
   await showCatalog(ctx, decodeURIComponent(ctx.match[1]));
 });
