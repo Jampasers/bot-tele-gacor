@@ -55,7 +55,7 @@ async function showCatalog(ctx: Context, category?: string): Promise<void> {
     return;
   }
 
-  const products = await ProductModel.find(filter).select("name description price stock category fulfillmentType").limit(50).lean();
+  const products = await ProductModel.find(filter).select("name description price stock category fulfillmentType deliveryType").limit(50).lean();
   if (products.length === 0) {
     await ctx.reply("Tidak ada produk di kategori ini.", {
       reply_markup: new InlineKeyboard().text("⬅️ Kategori", "catalog").row().text("🏠 Menu Utama", "main-menu"),
@@ -196,7 +196,13 @@ telegramBot.callbackQuery(/^product:([a-f\d]{24})$/, async (ctx) => {
   if (!product) return ctx.reply("Produk tidak tersedia.");
   const keyboard = new InlineKeyboard().text("Beli 1", `buy:${String(product._id)}:1`).text("Beli 2", `buy:${String(product._id)}:2`).row().text("Kembali", "shop");
   const availability = product.fulfillmentType === "CUSTOM" ? "Create by Order" : String(product.stock.length);
-  await ctx.reply(`${product.name}\n${product.description}\nHarga: Rp${product.price.toLocaleString("id-ID")}\nStok: ${availability}`, { reply_markup: keyboard });
+  const bulk = product.bulkDiscounts?.length
+    ? "\nDiskon jumlah:\n" + product.bulkDiscounts.slice().sort((a, b) => a.minQty - b.minQty).map((tier) => `≥${tier.minQty}: Rp${tier.pricePerUnit.toLocaleString("id-ID")}/item`).join("\n")
+    : "";
+  const warranty = product.warrantyDuration
+    ? `\nGaransi: ${product.warrantyDuration} ${product.warrantyUnit}`
+    : "";
+  await ctx.reply(`${product.name}\n${product.description}\nHarga: Rp${product.price.toLocaleString("id-ID")}\nDelivery: ${product.deliveryType}\nStok: ${availability}${bulk}${warranty}${product.deliveryMessage ? "\n\n" + product.deliveryMessage : ""}`, { reply_markup: keyboard });
 });
 telegramBot.callbackQuery(/^buy:([a-f\d]{24}):(\d{1,3})$/, async (ctx) => {
   await ctx.answerCallbackQuery();
@@ -207,9 +213,13 @@ telegramBot.callbackQuery(/^buy:([a-f\d]{24}):(\d{1,3})$/, async (ctx) => {
   const idempotencyKey = `checkout:${telegramId}:${ctx.callbackQuery.id}`;
   const existing = await OrderModel.findOne({ idempotencyKey }).lean();
   if (existing) return ctx.reply(`Pesanan ${existing.orderNumber} sudah dibuat.`);
-  const product = await ProductModel.findOne({ _id: ctx.match[1], isActive: true }).select("name price fulfillmentType").lean();
+  const product = await ProductModel.findOne({ _id: ctx.match[1], isActive: true }).select("name price fulfillmentType bulkDiscounts").lean();
   if (!product) return ctx.reply("Stok atau jumlah tidak valid.");
-  const baseAmount = product.price * quantity;
+  const applicableDiscount = (product.bulkDiscounts ?? [])
+    .filter((tier) => quantity >= tier.minQty)
+    .sort((a, b) => b.minQty - a.minQty)[0];
+  const unitPrice = applicableDiscount?.pricePerUnit ?? product.price;
+  const baseAmount = unitPrice * quantity;
   const existingAmounts = await PaymentModel.distinct("amount", { status: "PENDING", expiresAt: { $gt: new Date() } });
   const amount = allocateUniqueAmount(baseAmount, new Set(existingAmounts));
   const orderNumber = `ORD-${crypto.randomUUID().replaceAll("-", "").slice(0, 8).toUpperCase()}`;
@@ -303,7 +313,7 @@ telegramBot.callbackQuery(/^buy:([a-f\d]{24}):(\d{1,3})$/, async (ctx) => {
     throw error;
   }
   await PaymentModel.updateOne({ orderId: completedCheckout.orderId }, { $set: { expiresAt: invoice.expiresAt, qrisImage: invoice.imageDataUri } });
-  await ctx.replyWithPhoto(new InputFile(Buffer.from(invoice.imageDataUri.split(",")[1] ?? "", "base64"), "qris.png"), { caption: `🛒 ORDER DETAILS\n\nOrder ID: #${orderNumber}\nProduct: ${checkout.productName}\nQuantity: ${quantity}\nPrice: Rp${product.price.toLocaleString("id-ID")}\nTotal: Rp${baseAmount.toLocaleString("id-ID")}\n\nTransfer tepat Rp${amount.toLocaleString("id-ID")} via QRIS. Selisih kode unik menjadi saldo toko.\nBerlaku 15 menit.`, reply_markup: new InlineKeyboard().text("Cek Transaksi", "orders") });
+  await ctx.replyWithPhoto(new InputFile(Buffer.from(invoice.imageDataUri.split(",")[1] ?? "", "base64"), "qris.png"), { caption: `🛒 ORDER DETAILS\n\nOrder ID: #${orderNumber}\nProduct: ${checkout.productName}\nQuantity: ${quantity}\nPrice: Rp${unitPrice.toLocaleString("id-ID")} / item\nTotal: Rp${baseAmount.toLocaleString("id-ID")}\n\nTransfer tepat Rp${amount.toLocaleString("id-ID")} via QRIS. Selisih kode unik menjadi saldo toko.\nBerlaku 15 menit.`, reply_markup: new InlineKeyboard().text("Cek Transaksi", "orders") });
 });
 telegramBot.callbackQuery("orders", async (ctx) => {
   await ctx.answerCallbackQuery();
