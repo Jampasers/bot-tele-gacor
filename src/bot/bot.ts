@@ -411,7 +411,20 @@ telegramBot.callbackQuery(/^claim:([a-f\d]{24})$/, async (ctx) => {
   await ctx.reply("🛡️ Kirim alasan klaim garansi dalam pesan berikutnya.");
 });
 
-telegramBot.on("message:text", async (ctx) => {\n  if (!ctx.session.userAction || !ctx.from) return;\n  const action = ctx.session.userAction;\n  if (action.type !== "warranty_claim") return;\n  ctx.session.userAction = undefined;\n  try {\n    await createWarrantyClaim({ orderId: action.orderId, userId: String((await UserModel.findOne({ telegramId: String(ctx.from.id) }).select("_id").lean())?._id ?? ""), productId: action.productId, reason: ctx.message.text });\n    await ctx.reply("✅ Klaim garansi berhasil diajukan. Admin akan memprosesnya.");\n  } catch (error) {\n    await ctx.reply("❌ Gagal mengajukan garansi: " + (error instanceof Error ? error.message : "unknown"));\n  }\n});\n\ntelegramBot.callbackQuery("check", async (ctx) => { await ctx.answerCallbackQuery(); if (!ctx.from) return; await ctx.reply("Status pesanan Anda diperbarui otomatis setelah settlement GoBiz terverifikasi."); });
+telegramBot.on("message:text", async (ctx) => {
+  if (!ctx.session.userAction || !ctx.from) return;
+  const action = ctx.session.userAction;
+  if (action.type !== "warranty_claim") return;
+  ctx.session.userAction = undefined;
+  try {
+    await createWarrantyClaim({ orderId: action.orderId, userId: String((await UserModel.findOne({ telegramId: String(ctx.from.id) }).select("_id").lean())?._id ?? ""), productId: action.productId, reason: ctx.message.text });
+    await ctx.reply("✅ Klaim garansi berhasil diajukan. Admin akan memprosesnya.");
+  } catch (error) {
+    await ctx.reply("❌ Gagal mengajukan garansi: " + (error instanceof Error ? error.message : "unknown"));
+  }
+});
+
+telegramBot.callbackQuery("check", async (ctx) => { await ctx.answerCallbackQuery(); if (!ctx.from) return; await ctx.reply("Status pesanan Anda diperbarui otomatis setelah settlement GoBiz terverifikasi."); });
 telegramBot.callbackQuery("help", async (ctx) => { await ctx.answerCallbackQuery(); await ctx.reply("Pilih produk, pastikan detail pesanan, lalu bayar melalui QRIS sebelum masa berlaku habis."); });
 telegramBot.callbackQuery("admin-contact", async (ctx) => { await ctx.answerCallbackQuery(); await ctx.reply(config.ADMIN_CONTACT || "Hubungi admin toko untuk bantuan."); });
 telegramBot.callbackQuery("admin-panel", adminOnly, async (ctx) => {
