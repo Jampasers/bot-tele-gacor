@@ -196,7 +196,7 @@ telegramBot.callbackQuery(/^product:([a-f\d]{24})$/, async (ctx) => {
   if (!product) return ctx.reply("Produk tidak tersedia.");
   const keyboard = new InlineKeyboard().text("Beli 1", `buy:${String(product._id)}:1`).text("Beli 2", `buy:${String(product._id)}:2`).row().text("Kembali", "shop");
   const availability = product.fulfillmentType === "CUSTOM" ? "Create by Order" : String(product.stock.length);
-  await ctx.reply(`${product.name}\n${product.description}\nHarga: Rp${product.price.toLocaleString("id-ID")}\nTipe: ${product.fulfillmentType === "CUSTOM" ? "Custom" : "Stock"}\nStok: ${availability}`, { reply_markup: keyboard });
+  await ctx.reply(`${product.name}\n${product.description}\nHarga: Rp${product.price.toLocaleString("id-ID")}\nStok: ${availability}`, { reply_markup: keyboard });
 });
 telegramBot.callbackQuery(/^buy:([a-f\d]{24}):(\d{1,3})$/, async (ctx) => {
   await ctx.answerCallbackQuery();
