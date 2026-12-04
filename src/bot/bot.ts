@@ -389,7 +389,11 @@ telegramBot.callbackQuery("orders", async (ctx) => {
   const user = await UserModel.findOne({ telegramId: String(ctx.from.id) }).select("_id").lean();
   if (!user) return ctx.reply("Belum ada pesanan.");
   const orders = await OrderModel.find({ userId: user._id }).sort({ createdAt: -1 }).limit(10).lean();
-  if (!orders.length) return void await ctx.reply("Belum ada pesanan.", { reply_markup: mainKeyboard() });\n  const keyboard = new InlineKeyboard();\n  for (const order of orders) keyboard.text("#" + order.orderNumber + " · " + order.status, "order:" + String(order._id)).row();\n  await ctx.reply(orders.map((order) => `#${order.orderNumber} · ${order.status} · Rp${order.total.toLocaleString("id-ID")}`).join("\n"), { reply_markup: keyboard });
+  if (!orders.length) return void await ctx.reply("Belum ada pesanan.", { reply_markup: mainKeyboard() });
+  const keyboard = new InlineKeyboard();
+  for (const order of orders) keyboard.text("#" + order.orderNumber + " · " + order.status, "order:" + String(order._id)).row();
+  await ctx.reply(orders.map((order) => `#${order.orderNumber} · ${order.status} · Rp${order.total.toLocaleString("id-ID")}`).join("
+"), { reply_markup: keyboard });
 });
 telegramBot.callbackQuery(/^order:([a-f\d]{24})$/, async (ctx) => {
   await ctx.answerCallbackQuery();
