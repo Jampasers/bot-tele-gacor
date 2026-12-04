@@ -203,6 +203,7 @@ telegramBot.callbackQuery(/^product:([a-f\d]{24})$/i, async (ctx) => {
     .text("🛒 Beli", `qty:${product._id}:1`)
     .text("➕ Keranjang", `cart:add:${product._id}:1`).row()
     .text("🛒 Lihat Keranjang", "cart:view").row()
+    .text("🔔 Restock", `dg_restock_${product._id}`).row()
     .text("⬅️ Kategori", "catalog:category:" + encodeURIComponent(product.category || "Umum"));
   const text = [
     `📦 <b>${escapeHtml(product.name)}</b>`, "━━━━━━━━━━━━━━━━━━━━", "",
@@ -239,7 +240,8 @@ telegramBot.callbackQuery(/^qty:([a-f\d]{24}):(\d{1,3})$/i, async (ctx) => {
     keyboard.text(`${(product.bulkDiscounts ?? []).some(t=>t.minQty===q) ? "🏷️ " : ""}${q}x`, `qty:${product._id}:${q}`);
   }
   keyboard.row()
-    .text(`➕ Keranjang (${quantity}x)`, `cart:add:${product._id}:${quantity}`).row()
+    .text(`➕ Keranjang (${quantity}x)`, `cart:add:${product._id}:${quantity}`)
+    .text("🎟️ Promo", `dg_promo_${product._id}_${quantity}`).row()
     .text(`💳 Beli Sekarang · Rp${pricing.totalPrice.toLocaleString("id-ID")}`, `buy:${product._id}:${quantity}`).row()
     .text("✏️ Ketik Jumlah", `qtymanual:${product._id}`).row()
     .text("⬅️ Detail", `product:${product._id}`);
@@ -449,7 +451,14 @@ telegramBot.callbackQuery(/^order:([a-f\d]{24})$/i, async (ctx) => {
   const user = await UserModel.findOne({telegramId:String(ctx.from.id)}).select("_id").lean();
   const order = user ? await OrderModel.findOne({_id:ctx.match[1],userId:user._id}).lean() : null;
   if (!order) return void await ctx.reply("Order tidak ditemukan.");
-  const keyboard = new InlineKeyboard().text("🛡️ Ajukan Garansi", "claim:" + order._id).row().text("⬅️ Riwayat","orders");
+  const keyboard = new InlineKeyboard().text("🛡️ Ajukan Garansi", "claim:" + order._id).row();
+  const soldStocks = order.status === "FULFILLED"
+    ? await DigitalStockModel.find({ orderId: order._id, status: "SOLD", soldTo: String(ctx.from.id) }).select("_id accountCode").lean()
+    : [];
+  for (const stock of soldStocks) {
+    if (stock.accountCode) keyboard.text(`🔐 2FA ${stock.accountCode}`, `totp_refresh_${stock._id}`).row();
+  }
+  keyboard.text("⬅️ Riwayat","orders");
   await ctx.reply(`🧾 <b>ORDER DETAIL</b>\n\n🆔 <code>${order.orderNumber}</code>\n📦 ${order.items.map(i=>`${escapeHtml(i.name)} × ${i.quantity} · Rp${(i.unitPrice*i.quantity).toLocaleString("id-ID")}`).join("\n")}\n\n💵 <b>Total Rp${order.total.toLocaleString("id-ID")}</b>\n📊 Status: <b>${order.status}</b>`,{parse_mode:"HTML",reply_markup:keyboard});
 });
 
