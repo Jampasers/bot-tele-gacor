@@ -259,6 +259,8 @@ export interface OrderRecord {
   reservedStock: string[];
   subtotal: number;
   total: number;
+  promoCode?: string;
+  promoDiscount?: number;
   status: import("../../modules/orders/order-state.js").OrderStatus;
   paymentId?: Types.ObjectId;
   fulfillmentId?: Types.ObjectId;
