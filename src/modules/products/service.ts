@@ -93,7 +93,9 @@ export async function setCartItem(userId: string, productId: string, quantity: n
   const existing = cart.items.find((item) => String(item.productId) === productId);
   if (existing) existing.quantity = quantity;
   else if (quantity > 0) cart.items.push({ productId: new Types.ObjectId(productId), quantity });
-  cart.items = cart.items.filter((item) => item.quantity > 0);
+  for (let i = cart.items.length - 1; i >= 0; i -= 1) {
+    if (cart.items[i]?.quantity <= 0) cart.items.splice(i, 1);
+  }
   await cart.save();
 }
 
