@@ -11,6 +11,7 @@ import { parseProductInput, parseStockInput } from "../modules/admin/input.js";
 import { createQueues, createRedisConnection } from "../workers/queues/index.js";
 import { registerVpsUser, showVpsCatalog } from "../modules/vps/user.js";
 import { mainKeyboard } from "./keyboards.js";
+import { getUnitPrice, getAvailableStock, getCart, setCartItem, clearCart } from "../modules/products/service.js";
 
 const config = loadConfig();
 const telegramBot = new Bot<AdminContext>(config.BOT_TOKEN);
@@ -194,8 +195,8 @@ telegramBot.callbackQuery(/^product:([a-f\d]{24})$/, async (ctx) => {
   await ctx.answerCallbackQuery();
   const product = await ProductModel.findOne({ _id: ctx.match[1], isActive: true }).lean();
   if (!product) return ctx.reply("Produk tidak tersedia.");
-  const keyboard = new InlineKeyboard().text("Beli 1", `buy:${String(product._id)}:1`).text("Beli 2", `buy:${String(product._id)}:2`).row().text("Kembali", "shop");
-  const availability = product.fulfillmentType === "CUSTOM" ? "Create by Order" : String(product.stock.length);
+  const keyboard = new InlineKeyboard().text("➖", `buy:${String(product._id)}:1`).text("🛒 Keranjang", `cart:add:${String(product._id)}:1`).text("➕", `buy:${String(product._id)}:2`).row().text("🛍️ Beli Sekarang", `buy:${String(product._id)}:1`).row().text("⬅️ Kembali", "shop");
+  const availability = product.fulfillmentType === "CUSTOM" ? "Create by Order" : String(await getAvailableStock(String(product._id)));
   const bulk = product.bulkDiscounts?.length
     ? "\nDiskon jumlah:\n" + product.bulkDiscounts.slice().sort((a, b) => a.minQty - b.minQty).map((tier) => `≥${tier.minQty}: Rp${tier.pricePerUnit.toLocaleString("id-ID")}/item`).join("\n")
     : "";
@@ -204,6 +205,60 @@ telegramBot.callbackQuery(/^product:([a-f\d]{24})$/, async (ctx) => {
     : "";
   await ctx.reply(`${product.name}\n${product.description}\nHarga: Rp${product.price.toLocaleString("id-ID")}\nDelivery: ${product.deliveryType}\nStok: ${availability}${bulk}${warranty}${product.deliveryMessage ? "\n\n" + product.deliveryMessage : ""}`, { reply_markup: keyboard });
 });
+telegramBot.callbackQuery(/^cart:add:([a-f\\d]{24}):(\\d{1,3})$/, async (ctx) => {
+  await ctx.answerCallbackQuery({ text: "Ditambahkan ke keranjang." });
+  if (!ctx.from) return;
+  const product = await ProductModel.findOne({ _id: ctx.match[1], isActive: true }).lean();
+  if (!product) return ctx.reply("Produk tidak tersedia.");
+  const quantity = Number(ctx.match[2]);
+  if (!Number.isSafeInteger(quantity) || quantity < 1) return ctx.reply("Jumlah tidak valid.");
+  if (product.fulfillmentType !== "CUSTOM" && (await getAvailableStock(String(product._id))) < quantity) return ctx.reply("Stok tidak cukup.");
+  const user = await UserModel.findOne({ telegramId: String(ctx.from.id) }).select("_id").lean();
+  if (!user) return ctx.reply("Data user belum tersedia.");
+  const cart = await getCart(String(user._id));
+  const current = cart?.items.find((item) => String(item.productId) === String(product._id))?.quantity ?? 0;
+  await setCartItem(String(user._id), String(product._id), current + quantity);
+  await ctx.reply("🛒 <b>KERANJANG</b>\\n\\n" + product.name + " × " + (current + quantity) + " ditambahkan.", {
+    parse_mode: "HTML",
+    reply_markup: new InlineKeyboard().text("🛒 Lihat Keranjang", "cart:view").text("🛍️ Lanjut Belanja", "shop"),
+  });
+});
+
+telegramBot.callbackQuery("cart:view", async (ctx) => {
+  await ctx.answerCallbackQuery();
+  if (!ctx.from) return;
+  const user = await UserModel.findOne({ telegramId: String(ctx.from.id) }).select("_id").lean();
+  if (!user) return ctx.reply("Data user belum tersedia.");
+  const cart = await getCart(String(user._id));
+  if (!cart?.items.length) return ctx.reply("🛒 Keranjang masih kosong.", { reply_markup: mainKeyboard() });
+  const ids = cart.items.map((item) => item.productId);
+  const products = await ProductModel.find({ _id: { $in: ids }, isActive: true }).lean();
+  const byId = new Map(products.map((p) => [String(p._id), p]));
+  const lines = ["🛒 <b>KERANJANG</b>", ""];
+  let total = 0;
+  for (const item of cart.items) {
+    const product = byId.get(String(item.productId));
+    if (!product) continue;
+    const unit = getUnitPrice(product, item.quantity);
+    const subtotal = unit * item.quantity;
+    total += subtotal;
+    lines.push(product.name + " × " + item.quantity + " — Rp" + subtotal.toLocaleString("id-ID"));
+  }
+  lines.push("", "Total: <b>Rp" + total.toLocaleString("id-ID") + "</b>");
+  await ctx.reply(lines.join("\\n"), {
+    parse_mode: "HTML",
+    reply_markup: new InlineKeyboard().text("💳 Checkout Keranjang", "cart:checkout").row().text("🗑️ Kosongkan", "cart:clear").text("⬅️ Catalog", "shop"),
+  });
+});
+
+telegramBot.callbackQuery("cart:clear", async (ctx) => {
+  await ctx.answerCallbackQuery();
+  if (!ctx.from) return;
+  const user = await UserModel.findOne({ telegramId: String(ctx.from.id) }).select("_id").lean();
+  if (user) await clearCart(String(user._id));
+  await ctx.reply("🗑️ Keranjang dikosongkan.", { reply_markup: mainKeyboard(config.adminTelegramIds.has(String(ctx.from.id))) });
+});
+
 telegramBot.callbackQuery(/^buy:([a-f\d]{24}):(\d{1,3})$/, async (ctx) => {
   await ctx.answerCallbackQuery();
   const quantity = Number(ctx.match[2]);
