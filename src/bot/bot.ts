@@ -95,6 +95,41 @@ telegramBot.callbackQuery("main-menu", async (ctx) => {
   });
 });
 telegramBot.callbackQuery("shop", async (ctx) => { await ctx.answerCallbackQuery(); await showCatalog(ctx); });
+telegramBot.callbackQuery("catalog", async (ctx) => { await ctx.answerCallbackQuery(); await showCatalog(ctx); });
+telegramBot.callbackQuery("info-user", async (ctx) => {
+  if (!ctx.from) return;
+  await ctx.answerCallbackQuery();
+  const telegramId = String(ctx.from.id);
+  const [user, totalOrders] = await Promise.all([
+    UserModel.findOne({ telegramId }).lean(),
+    OrderModel.countDocuments({ userId: (await UserModel.findOne({ telegramId }).select("_id").lean())?._id }),
+  ]);
+  if (!user) return void await ctx.reply("Data user belum tersedia.");
+  const fullName = [ctx.from.first_name, ctx.from.last_name].filter(Boolean).join(" ") || "—";
+  const username = ctx.from.username ? "@" + ctx.from.username : "—";
+  const language = ctx.from.language_code ?? "—";
+  const premium = ctx.from.is_premium ? "Ya ⭐" : "Tidak";
+  await ctx.reply(
+    "👤 <b>INFORMASI USER</b>\\n" +
+    "━━━━━━━━━━━━━━━━━━━━\\n\\n" +
+    "🪪 Telegram ID   <code>" + telegramId + "</code>\\n" +
+    "📛 Nama         " + fullName + "\\n" +
+    "🔗 Username     " + username + "\\n" +
+    "🌐 Bahasa       " + language + "\\n" +
+    "⭐ Premium      " + premium + "\\n\\n" +
+    "💰 Saldo        Rp" + user.balance.toLocaleString("id-ID") + "\\n" +
+    "📦 Pesanan      " + totalOrders,
+    { parse_mode: "HTML", reply_markup: mainKeyboard(config.adminTelegramIds.has(telegramId)) },
+  );
+});
+telegramBot.callbackQuery("topup", async (ctx) => {
+  await ctx.answerCallbackQuery();
+  await ctx.reply("💳 <b>TOPUP</b>\\n\\nFitur topup saldo belum tersedia di versi ini.", { parse_mode: "HTML", reply_markup: mainKeyboard(config.adminTelegramIds.has(String(ctx.from.id))) });
+});
+telegramBot.callbackQuery("affiliate", async (ctx) => {
+  await ctx.answerCallbackQuery();
+  await ctx.reply("👥 <b>AFILIASI</b>\\n\\nFitur afiliasi belum tersedia di versi ini.", { parse_mode: "HTML", reply_markup: mainKeyboard(config.adminTelegramIds.has(String(ctx.from.id))) });
+});
 telegramBot.callbackQuery(/^product:([a-f\d]{24})$/, async (ctx) => {
   await ctx.answerCallbackQuery();
   const product = await ProductModel.findOne({ _id: ctx.match[1], isActive: true }).lean();
