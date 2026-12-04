@@ -46,7 +46,7 @@ async function start(): Promise<void> {
       {
         $set: {
           name: "ChatGPT Free Plan Verify Codex",
-          category: "GPT",
+          category: "Umum",
           description: "Create by order melalui GPT Auto API.",
           price: config.GPT_PRODUCT_PRICE,
           fulfillmentType: "CUSTOM",
