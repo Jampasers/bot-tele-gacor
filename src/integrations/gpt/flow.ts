@@ -15,6 +15,7 @@ export interface GptFlowConfig {
   /** Guard infinite loop kalau tiap create terus ketemu offer. Default 5. */
   maxCreateRetries?: number;
   pollTimeoutMs?: number;
+  accountCount?: number;
 }
 
 export interface GptFlowResult {
@@ -47,6 +48,7 @@ export async function runGptFlow(config: GptFlowConfig): Promise<GptFlowResult> 
     notifyUser,
     maxCreateRetries = 5,
     pollTimeoutMs = 10 * 60 * 1_000,
+    accountCount = 1,
   } = config;
 
   let loopsRan = 0;
@@ -56,7 +58,7 @@ export async function runGptFlow(config: GptFlowConfig): Promise<GptFlowResult> 
     loopsRan++;
 
     // 1. Buat akun baru
-    const createSubmit = await client.createJob(1);
+    const createSubmit = await client.createJob(accountCount);
     const createJob = await pollUntilDone(client, createSubmit.job_id, { timeoutMs: pollTimeoutMs });
     if (createJob.status !== "success") {
       throw new Error(
