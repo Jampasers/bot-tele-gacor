@@ -783,14 +783,32 @@ export function registerAdminPanel(bot: Bot<AdminContext>): void {
     await ask(ctx, { type: "remove_stock", productId: ctx.match[1] }, "📤 Kirim jumlah stok yang mau dihapus.");
   });
 
-  bot.callbackQuery(/^panel:stock:view:([a-f\d]{24})$/i, adminOnly, async (ctx) => {
+  bot.callbackQuery(/^panel:stock:view:([a-f\\d]{24})$/i, adminOnly, async (ctx) => {
     await ctx.answerCallbackQuery();
     const id = ctx.match[1];
-    const product = await ProductModel.findById(id).select("name isActive stock fulfillmentType").lean();
+    const product = await getProductWithStock(id);
     if (!product) return void await ctx.reply("Produk tidak ditemukan.");
+    if (product.fulfillmentType === "CUSTOM") {
+      return void await ctx.reply(
+        "📦 <b>" + escapeHtml(product.name) + "</b>\n\nCreate by Order aktif. Produk ini tidak memakai stok; item dibuat saat order diproses.",
+        { parse_mode: "HTML", reply_markup: productActions(id, product.isActive, product.fulfillmentType) },
+      );
+    }
+    const data = await getUnsoldStockPaginated(id, 0, 5);
+    const keyboard = new InlineKeyboard();
+    for (const item of data.items) {
+      const preview = item.value.length > 28 ? item.value.slice(0, 25) + "..." : item.value;
+      keyboard.text("📤 " + preview, "panel:stock:take:" + String(item._id) + ":0").row();
+    }
+    keyboard
+      .text("⚡ Ambil N", "panel:stock:takebulk:" + id + ":0")
+      .text("🧹 Clear", "panel:stock:clear:" + id)
+      .row()
+      .text("⬅️ Product", "panel:product:" + id);
+    if (data.totalPages > 1) keyboard.row().text("Next ›", "panel:stock:page:" + id + ":1");
     await ctx.reply(
-      "📦 <b>" + escapeHtml(product.name) + "</b>\nStok tersedia: <b>" + (product.fulfillmentType === "CUSTOM" ? "Create by Order" : product.stock.length) + "</b>\n\n" + (product.fulfillmentType === "CUSTOM" ? "Produk dibuat saat order diproses." : "Isi stok tidak ditampilkan."),
-      { parse_mode: "HTML", reply_markup: productActions(id, product.isActive, product.fulfillmentType) },
+      "📦 <b>" + escapeHtml(product.name) + "</b>\nStok tersedia: <b>" + data.total + "</b>\n\nKlik item untuk mengambil stok FIFO.",
+      { parse_mode: "HTML", reply_markup: keyboard },
     );
   });
 
