@@ -37,6 +37,26 @@ async function start(): Promise<void> {
     logger.info({ count: legacyProducts.modifiedCount }, "Legacy products migrated to default category");
   }
 
+  // Built-in custom product: managed normally from Admin Panel after initial creation.
+  // The seed only creates it when missing and never overwrites the admin-managed price/config.
+  const chatGptProduct = await ProductModel.findOneAndUpdate(
+    { name: "ChatGPT Free Plan Verify Codex", provider: "gpt", fulfillmentType: "CUSTOM" },
+    {
+      $setOnInsert: {
+        name: "ChatGPT Free Plan Verify Codex",
+        category: "Umum",
+        description: "Create by order melalui GPT Auto API.",
+        price: 15000,
+        isActive: true,
+        fulfillmentType: "CUSTOM",
+        provider: "gpt",
+        stock: [],
+      },
+    },
+    { upsert: true, new: true, setDefaultsOnInsert: true },
+  );
+  logger.info({ productId: chatGptProduct._id, price: chatGptProduct.price }, "ChatGPT custom product ready");
+
   await seedVpsImages();
   logger.info("VPS image catalog ready");
 
