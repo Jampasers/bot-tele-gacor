@@ -3,7 +3,7 @@ import crypto from "node:crypto";
 import mongoose from "mongoose";
 import { Bot, Context, InlineKeyboard, InputFile, session } from "grammy";
 import { loadConfig } from "../config/env.js";
-import { UserModel, ProductModel, OrderModel, PaymentModel, AuditLogModel } from "../database/models/index.js";
+import { UserModel, ProductModel, DigitalStockModel, OrderModel, PaymentModel, AuditLogModel } from "../database/models/index.js";
 import { GoBizGateway } from "../integrations/payment/gobiz.js";
 import { allocateUniqueAmount } from "../modules/payments/settlement.js";
 import { reserveInventory, restoreInventory } from "../modules/orders/inventory-reservation.js";
