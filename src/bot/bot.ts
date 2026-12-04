@@ -134,9 +134,8 @@ telegramBot.callbackQuery(/^catalog:category:(.+)$/i, async (ctx) => {
   await ctx.answerCallbackQuery();
   await showCatalog(ctx, decodeURIComponent(ctx.match[1]));
 });
-telegramBot.callbackQuery("info-user", async (ctx) => {
+telegramBot.hears("👤 Info User", async (ctx) => {
   if (!ctx.from) return;
-  await ctx.answerCallbackQuery();
   const telegramId = String(ctx.from.id);
   const user = await UserModel.findOne({ telegramId }).lean();
   if (!user) return void await ctx.reply("Data user belum tersedia.");
@@ -146,26 +145,51 @@ telegramBot.callbackQuery("info-user", async (ctx) => {
   const language = ctx.from.language_code ?? "—";
   const premium = ctx.from.is_premium ? "Ya ⭐" : "Tidak";
   await ctx.reply(
-    "👤 <b>INFORMASI USER</b>\n" +
-    "━━━━━━━━━━━━━━━━━━━━\n\n" +
-    "🪪 Telegram ID   <code>" + telegramId + "</code>\n" +
-    "📛 Nama         " + fullName + "\n" +
-    "🔗 Username     " + username + "\n" +
-    "🌐 Bahasa       " + language + "\n" +
-    "⭐ Premium      " + premium + "\n\n" +
-    "💰 Saldo        Rp" + user.balance.toLocaleString("id-ID") + "\n" +
+    "👤 <b>INFORMASI USER</b>\\n" +
+    "━━━━━━━━━━━━━━━━━━━━\\n\\n" +
+    "🪪 Telegram ID   <code>" + telegramId + "</code>\\n" +
+    "📛 Nama         " + fullName + "\\n" +
+    "🔗 Username     " + username + "\\n" +
+    "🌐 Bahasa       " + language + "\\n" +
+    "⭐ Premium      " + premium + "\\n\\n" +
+    "💰 Saldo        Rp" + user.balance.toLocaleString("id-ID") + "\\n" +
     "📦 Pesanan      " + totalOrders,
     { parse_mode: "HTML", reply_markup: mainKeyboard(config.adminTelegramIds.has(telegramId)) },
   );
 });
-telegramBot.callbackQuery("topup", async (ctx) => {
-  await ctx.answerCallbackQuery();
-  await ctx.reply("💳 <b>TOPUP</b>\n\nFitur topup saldo belum tersedia di versi ini.", { parse_mode: "HTML", reply_markup: mainKeyboard(config.adminTelegramIds.has(String(ctx.from.id))) });
+telegramBot.hears("🛍️ Catalog", async (ctx) => { await showCatalog(ctx); });
+telegramBot.hears("💳 Topup", async (ctx) => {
+  await ctx.reply("💳 <b>TOPUP</b>\\n\\nFitur topup saldo belum tersedia di versi ini.", {
+    parse_mode: "HTML",
+    reply_markup: mainKeyboard(config.adminTelegramIds.has(String(ctx.from?.id))),
+  });
 });
-telegramBot.callbackQuery("affiliate", async (ctx) => {
-  await ctx.answerCallbackQuery();
-  await ctx.reply("👥 <b>AFILIASI</b>\n\nFitur afiliasi belum tersedia di versi ini.", { parse_mode: "HTML", reply_markup: mainKeyboard(config.adminTelegramIds.has(String(ctx.from.id))) });
+telegramBot.hears("👥 Afiliasi", async (ctx) => {
+  await ctx.reply("👥 <b>AFILIASI</b>\\n\\nFitur afiliasi belum tersedia di versi ini.", {
+    parse_mode: "HTML",
+    reply_markup: mainKeyboard(config.adminTelegramIds.has(String(ctx.from?.id))),
+  });
 });
+telegramBot.hears("❓ Help", async (ctx) => {
+  await ctx.reply("❓ <b>HELP</b>\\n\\nPilih produk dari Catalog, cek detailnya, lalu lanjutkan pembelian. Untuk VPS, gunakan menu VPS Installer.", {
+    parse_mode: "HTML",
+    reply_markup: mainKeyboard(config.adminTelegramIds.has(String(ctx.from?.id))),
+  });
+});
+telegramBot.hears("🖥️ VPS Installer", async (ctx) => {
+  await showVpsCatalog(ctx);
+});
+telegramBot.hears("⚙️ Admin Panel", adminOnly, async (ctx) => {
+  if (!ctx.from) return;
+  await writeAdminAudit({
+    actorId: String(ctx.from.id),
+    action: "ADMIN_PANEL_VIEW",
+    resource: "admin",
+    resourceId: String(ctx.from.id),
+  });
+  await openAdminPanel(ctx);
+});
+
 telegramBot.callbackQuery(/^product:([a-f\d]{24})$/, async (ctx) => {
   await ctx.answerCallbackQuery();
   const product = await ProductModel.findOne({ _id: ctx.match[1], isActive: true }).lean();
