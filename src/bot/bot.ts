@@ -65,19 +65,19 @@ telegramBot.command("start", async (ctx) => {
   const balance = `Rp${user.balance.toLocaleString("id-ID")}`;
 
   const text =
-    `👋 <b>SELAMAT DATANG DI DANKA STUR</b>\\n` +
-    `━━━━━━━━━━━━━━━━━━━━\\n\\n` +
-    `👤 <b>PROFIL</b>\\n\\n` +
-    `📛 Nama          ${fullName}\\n` +
-    `🔗 Username      ${username}\\n` +
-    `🪪 Telegram ID   <code>${telegramId}</code>\\n` +
-    `🌐 Bahasa        ${language}\\n` +
-    `⭐ Premium       ${premium}\\n\\n` +
-    `━━━━━━━━━━━━━━━━━━━━\\n\\n` +
-    `🛒 <b>AKUN TOKO</b>\\n\\n` +
-    `💰 Saldo         ${balance}\\n` +
-    `📦 Pesanan       ${totalOrders}\\n\\n` +
-    `━━━━━━━━━━━━━━━━━━━━\\n\\n` +
+    `👋 <b>SELAMAT DATANG DI DANKA STUR</b>\n` +
+    `━━━━━━━━━━━━━━━━━━━━\n\n` +
+    `👤 <b>PROFIL</b>\n\n` +
+    `📛 Nama          ${fullName}\n` +
+    `🔗 Username      ${username}\n` +
+    `🪪 Telegram ID   <code>${telegramId}</code>\n` +
+    `🌐 Bahasa        ${language}\n` +
+    `⭐ Premium       ${premium}\n\n` +
+    `━━━━━━━━━━━━━━━━━━━━\n\n` +
+    `🛒 <b>AKUN TOKO</b>\n\n` +
+    `💰 Saldo         ${balance}\n` +
+    `📦 Pesanan       ${totalOrders}\n\n` +
+    `━━━━━━━━━━━━━━━━━━━━\n\n` +
     `Silakan pilih menu di bawah untuk mulai. 🛍️`;
 
   const keyboard = mainKeyboard(config.adminTelegramIds.has(telegramId));
@@ -89,7 +89,7 @@ telegramBot.command("start", async (ctx) => {
 telegramBot.callbackQuery("main-menu", async (ctx) => {
   if (!ctx.from) return;
   await ctx.answerCallbackQuery();
-  await ctx.reply("🏠 <b>MENU UTAMA</b>\\n\\nSilakan pilih menu di bawah.", {
+  await ctx.reply("🏠 <b>MENU UTAMA</b>\n\nSilakan pilih menu di bawah.", {
     parse_mode: "HTML",
     reply_markup: mainKeyboard(config.adminTelegramIds.has(String(ctx.from.id))),
   });
@@ -108,25 +108,25 @@ telegramBot.callbackQuery("info-user", async (ctx) => {
   const language = ctx.from.language_code ?? "—";
   const premium = ctx.from.is_premium ? "Ya ⭐" : "Tidak";
   await ctx.reply(
-    "👤 <b>INFORMASI USER</b>\\n" +
-    "━━━━━━━━━━━━━━━━━━━━\\n\\n" +
-    "🪪 Telegram ID   <code>" + telegramId + "</code>\\n" +
-    "📛 Nama         " + fullName + "\\n" +
-    "🔗 Username     " + username + "\\n" +
-    "🌐 Bahasa       " + language + "\\n" +
-    "⭐ Premium      " + premium + "\\n\\n" +
-    "💰 Saldo        Rp" + user.balance.toLocaleString("id-ID") + "\\n" +
+    "👤 <b>INFORMASI USER</b>\n" +
+    "━━━━━━━━━━━━━━━━━━━━\n\n" +
+    "🪪 Telegram ID   <code>" + telegramId + "</code>\n" +
+    "📛 Nama         " + fullName + "\n" +
+    "🔗 Username     " + username + "\n" +
+    "🌐 Bahasa       " + language + "\n" +
+    "⭐ Premium      " + premium + "\n\n" +
+    "💰 Saldo        Rp" + user.balance.toLocaleString("id-ID") + "\n" +
     "📦 Pesanan      " + totalOrders,
     { parse_mode: "HTML", reply_markup: mainKeyboard(config.adminTelegramIds.has(telegramId)) },
   );
 });
 telegramBot.callbackQuery("topup", async (ctx) => {
   await ctx.answerCallbackQuery();
-  await ctx.reply("💳 <b>TOPUP</b>\\n\\nFitur topup saldo belum tersedia di versi ini.", { parse_mode: "HTML", reply_markup: mainKeyboard(config.adminTelegramIds.has(String(ctx.from.id))) });
+  await ctx.reply("💳 <b>TOPUP</b>\n\nFitur topup saldo belum tersedia di versi ini.", { parse_mode: "HTML", reply_markup: mainKeyboard(config.adminTelegramIds.has(String(ctx.from.id))) });
 });
 telegramBot.callbackQuery("affiliate", async (ctx) => {
   await ctx.answerCallbackQuery();
-  await ctx.reply("👥 <b>AFILIASI</b>\\n\\nFitur afiliasi belum tersedia di versi ini.", { parse_mode: "HTML", reply_markup: mainKeyboard(config.adminTelegramIds.has(String(ctx.from.id))) });
+  await ctx.reply("👥 <b>AFILIASI</b>\n\nFitur afiliasi belum tersedia di versi ini.", { parse_mode: "HTML", reply_markup: mainKeyboard(config.adminTelegramIds.has(String(ctx.from.id))) });
 });
 telegramBot.callbackQuery(/^product:([a-f\d]{24})$/, async (ctx) => {
   await ctx.answerCallbackQuery();
