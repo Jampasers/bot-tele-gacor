@@ -40,6 +40,27 @@ async function start(): Promise<void> {
   await seedVpsImages();
   logger.info("VPS image catalog ready");
 
+  if (config.GPT_PRODUCT_PRICE) {
+    const gptProduct = await ProductModel.findOneAndUpdate(
+      { provider: "gpt", providerProductId: "chatgpt-free-plan-verify-codex" },
+      {
+        $set: {
+          name: "ChatGPT Free Plan Verify Codex",
+          category: "GPT",
+          description: "Create by order melalui GPT Auto API.",
+          price: config.GPT_PRODUCT_PRICE,
+          fulfillmentType: "CUSTOM",
+          provider: "gpt",
+          providerProductId: "chatgpt-free-plan-verify-codex",
+          isActive: true,
+        },
+        $setOnInsert: { stock: [] },
+      },
+      { upsert: true, new: true, setDefaultsOnInsert: true },
+    ).lean();
+    logger.info({ productId: String(gptProduct._id), price: gptProduct.price }, "GPT custom product ready");
+  }
+
   await telegramBot.api.setMyCommands([
     { command: "start", description: "Buka menu utama" },
   ]);
