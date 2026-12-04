@@ -5,6 +5,7 @@ import { loadConfig } from "../config/env.js";
 import { UserModel, ProductModel, DigitalStockModel, OrderModel, PaymentModel, AuditLogModel, PromoCodeModel } from "../database/models/index.js";
 import { GoBizGateway } from "../integrations/payment/gobiz.js";
 import { allocateUniqueAmount } from "../modules/payments/settlement.js";
+import { applySettlement } from "../modules/payments/apply-settlement.js";
 import { adminOnly, writeAdminAudit } from "../modules/admin/auth.js";
 import { openAdminPanel, registerAdminPanel, type AdminContext, type AdminSession } from "../modules/admin/panel.js";
 import { createQueues, createRedisConnection } from "../workers/queues/index.js";
@@ -297,7 +298,7 @@ async function renderUserCart(ctx: Context, userId: string): Promise<void> {
   for (const item of summary.items) {
     const status = item.isAvailable ? (item.fulfillmentType === "CUSTOM" ? "⚡ Create by Order" : `🟢 Stok ${item.availableStock}`) : `🔴 ${item.unavailableReason}`;
     lines.push(`📦 <b>${escapeHtml(item.productName)}</b>`, `   ${item.quantity}x × Rp${item.unitPrice.toLocaleString("id-ID")} = <b>Rp${item.lineTotalPrice.toLocaleString("id-ID")}</b>`, `   ${status}`, "");
-    keyboard.text("➖", `cart:set:${item.productId}:${Math.max(0,item.quantity-1)}`).text("➕", `cart:set:${item.productId}:${item.quantity+1}`).text("🗑️", `cart:set:${item.productId}:0`).row();
+    keyboard.text("➖", `dg_cart_dec_${item.productId}`).text("➕", `dg_cart_inc_${item.productId}`).text("🗑️", `dg_cart_del_${item.productId}`).row();
   }
   lines.push("━━━━━━━━━━━━━━━━━━━━", `🔢 Total item: <b>${summary.totalQuantity}</b>`, `💰 Subtotal: Rp${summary.totalRawPrice.toLocaleString("id-ID")}`, `🏷️ Diskon: -Rp${summary.totalDiscount.toLocaleString("id-ID")}`, `💵 <b>Total: Rp${summary.totalPrice.toLocaleString("id-ID")}</b>`);
   if (summary.isCartValid) keyboard.text(`💳 Checkout Semua · Rp${summary.totalPrice.toLocaleString("id-ID")}`, "cart:checkout").row();
@@ -311,6 +312,41 @@ telegramBot.callbackQuery("cart:view", async (ctx) => {
   if (!ctx.from) return;
   const user = await UserModel.findOne({ telegramId: String(ctx.from.id) }).select("_id").lean();
   if (!user) return void await ctx.reply("Data user belum tersedia.");
+  await renderUserCart(ctx, String(user._id));
+});
+
+telegramBot.callbackQuery(/^dg_cart_inc_([a-f\\d]{24})$/i, async (ctx) => {
+  await ctx.answerCallbackQuery();
+  if (!ctx.from) return;
+  const user = await UserModel.findOne({ telegramId: String(ctx.from.id) }).select("_id").lean();
+  if (!user) return;
+  const product = await ProductModel.findOne({ _id: ctx.match[1], isActive: true }).lean();
+  if (!product) return void await ctx.reply("Produk tidak tersedia.");
+  const cart = await getCart(String(user._id));
+  const current = cart?.items.find((item) => String(item.productId) === String(product._id))?.quantity ?? 0;
+  const next = current + 1;
+  if (product.fulfillmentType !== "CUSTOM" && next > await getAvailableStock(String(product._id))) return void await ctx.reply("Stok tidak cukup.");
+  await setCartItem(String(user._id), String(product._id), next);
+  await renderUserCart(ctx, String(user._id));
+});
+
+telegramBot.callbackQuery(/^dg_cart_dec_([a-f\\d]{24})$/i, async (ctx) => {
+  await ctx.answerCallbackQuery();
+  if (!ctx.from) return;
+  const user = await UserModel.findOne({ telegramId: String(ctx.from.id) }).select("_id").lean();
+  if (!user) return;
+  const cart = await getCart(String(user._id));
+  const current = cart?.items.find((item) => String(item.productId) === String(ctx.match[1]))?.quantity ?? 0;
+  await setCartItem(String(user._id), String(ctx.match[1]), Math.max(0, current - 1));
+  await renderUserCart(ctx, String(user._id));
+});
+
+telegramBot.callbackQuery(/^dg_cart_del_([a-f\\d]{24})$/i, async (ctx) => {
+  await ctx.answerCallbackQuery();
+  if (!ctx.from) return;
+  const user = await UserModel.findOne({ telegramId: String(ctx.from.id) }).select("_id").lean();
+  if (!user) return;
+  await setCartItem(String(user._id), String(ctx.match[1]), 0);
   await renderUserCart(ctx, String(user._id));
 });
 
@@ -443,7 +479,7 @@ async function startCheckout(ctx: Context, requestedItems: {productId:string; qu
     await PaymentModel.updateOne({orderId},{$set:{expiresAt:invoice.expiresAt,qrisImage:invoice.imageDataUri}});
     await ctx.replyWithPhoto(new InputFile(Buffer.from(invoice.imageDataUri.split(",")[1] ?? "","base64"),"qris.png"),{
       caption:`🧾 <b>ORDER #${orderNumber}</b>\n\n${requestedItems.map(i=>`• ${i.quantity}x`).join(" ")}\n💵 Total: Rp${payment.baseAmount.toLocaleString("id-ID")}\n💳 Bayar tepat: Rp${payment.amount.toLocaleString("id-ID")}\n⏱ Berlaku sampai ${invoice.expiresAt.toLocaleString("id-ID")}`,
-      parse_mode:"HTML", reply_markup:new InlineKeyboard().text("📜 Pesanan Saya","orders").text("🛒 Keranjang","cart:view"),
+      parse_mode:"HTML", reply_markup:new InlineKeyboard().text("✅ Saya Sudah Bayar", `dg_chk_${orderId}`).row().text("❌ Batal", `dg_cncl_${orderId}`).row().text("📜 Pesanan Saya","orders").text("🛒 Keranjang","cart:view"),
     });
     await clearCart(userId);
   } catch (error) {
@@ -464,6 +500,43 @@ telegramBot.callbackQuery(/^buy:([a-f\d]{24}):(\d{1,3})(?::promo:([A-Z0-9_-]+))?
   let discount=0; let promoCode:string|undefined;
   if(ctx.match[3]){ promoCode=decodeURIComponent(ctx.match[3]); const product=await ProductModel.findById(ctx.match[1]).lean(); if(product){const pricing=calculatePricing(product,quantity);const validation=await validatePromo(promoCode,String(ctx.from.id),pricing.totalPrice);if(!validation.valid)return void await ctx.reply(validation.message,{parse_mode:"HTML"});discount=validation.discountAmount;} }
   await startCheckout(ctx, [{productId:ctx.match[1], quantity}], String(user._id), discount, promoCode);
+});
+
+telegramBot.callbackQuery(/^dg_chk_(.+)$/i, async (ctx) => {
+  await ctx.answerCallbackQuery({ text: "Mengecek pembayaran..." });
+  if (!ctx.from) return;
+  const orderId = ctx.match[1];
+  const user = await UserModel.findOne({ telegramId: String(ctx.from.id) }).select("_id telegramId").lean();
+  if (!user || !mongoose.Types.ObjectId.isValid(orderId)) return void await ctx.reply("Invoice tidak ditemukan.");
+  const order = await OrderModel.findOne({ _id: orderId, userId: user._id }).lean();
+  if (!order) return void await ctx.reply("Invoice ini bukan milik kamu.");
+  const payment = await PaymentModel.findOne({ orderId: order._id }).lean();
+  if (!payment) return void await ctx.reply("Payment tidak ditemukan.");
+  if (payment.status === "PAID" || order.status === "PAID" || order.status === "FULFILLED") return void await ctx.reply("✅ Pembayaran sudah terkonfirmasi. Pesanan sedang diproses.");
+  if (payment.status !== "PENDING") return void await ctx.reply("⚠️ Payment sudah tidak aktif.");
+  if (payment.expiresAt.getTime() <= Date.now()) return void await ctx.reply("⏱ Payment sudah kedaluwarsa.");
+  const settlement = await gateway.getPaymentStatus({ amount: payment.amount, createdAt: payment.createdAt, expiresAt: payment.expiresAt, merchantId: payment.merchantId });
+  if (!settlement) return void await ctx.reply("⏳ Pembayaran belum terdeteksi. Pastikan nominal yang dibayar tepat.");
+  const applied = await applySettlement({ paymentId: String(payment._id), orderId: String(order._id), telegramId: String(user.telegramId), transactionId: settlement.transactionId, settlement });
+  if (!applied) return void await ctx.reply("⚠️ Pembayaran sudah diproses atau tidak dapat diproses ulang.");
+  await queues["order-fulfillment"].add("fulfill-order", { orderId: String(order._id) });
+  await ctx.reply("✅ <b>Pembayaran terkonfirmasi.</b>\n\n⏳ Pesanan sedang diproses...", { parse_mode: "HTML", reply_markup: new InlineKeyboard().text("📜 Pesanan Saya", "orders") });
+});
+
+telegramBot.callbackQuery(/^dg_cncl_(.+)$/i, async (ctx) => {
+  await ctx.answerCallbackQuery({ text: "Pembayaran dibatalkan." });
+  if (!ctx.from) return;
+  const orderId = ctx.match[1];
+  const user = await UserModel.findOne({ telegramId: String(ctx.from.id) }).select("_id").lean();
+  if (!user || !mongoose.Types.ObjectId.isValid(orderId)) return void await ctx.reply("Invoice tidak ditemukan.");
+  const order = await OrderModel.findOne({ _id: orderId, userId: user._id }).lean();
+  if (!order) return void await ctx.reply("Invoice ini bukan milik kamu.");
+  const payment = await PaymentModel.findOne({ orderId: order._id }).lean();
+  if (!payment || payment.status !== "PENDING" || order.status !== "PENDING_PAYMENT") return void await ctx.reply("⚠️ Payment ini sudah tidak bisa dibatalkan.");
+  await PaymentModel.updateOne({ _id: payment._id, status: "PENDING" }, { $set: { status: "CANCELLED" } });
+  await OrderModel.updateOne({ _id: order._id, status: "PENDING_PAYMENT" }, { $set: { status: "CANCELLED" } });
+  await DigitalStockModel.updateMany({ orderId: order._id, status: "RESERVED" }, { $set: { status: "AVAILABLE" }, $unset: { orderId: 1, reservedAt: 1 } });
+  await ctx.reply("❌ <b>Pembayaran dibatalkan.</b>\nStok yang sempat di-reserve sudah dikembalikan.", { parse_mode: "HTML", reply_markup: new InlineKeyboard().text("🛍️ Catalog", "catalog") });
 });
 
 telegramBot.callbackQuery("orders", async (ctx) => {
