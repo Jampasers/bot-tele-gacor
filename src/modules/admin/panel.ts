@@ -462,7 +462,7 @@ async function handleAction(ctx: AdminContext, input: string): Promise<boolean> 
       metadata: { count: parsed.items.length },
     });
     await ctx.reply("✅ " + parsed.items.length + " item stok ditambahkan. Stok sekarang: " + product.stock.length + ".", {
-      reply_markup: productActions(action.productId, product.isActive),
+      reply_markup: productActions(action.productId, product.isActive, product.fulfillmentType),
     });
     return true;
   }
@@ -498,7 +498,7 @@ async function handleAction(ctx: AdminContext, input: string): Promise<boolean> 
       metadata: { count },
     });
     await ctx.reply("🧹 " + count + " item stok dihapus.", {
-      reply_markup: productActions(action.productId, product.isActive),
+      reply_markup: productActions(action.productId, product.isActive, product.fulfillmentType),
     });
     return true;
   }
@@ -689,7 +689,7 @@ export function registerAdminPanel(bot: Bot<AdminContext>): void {
     if (!product) return void await ctx.reply("Produk tidak ditemukan.");
     await ctx.reply(
       "📦 <b>" + escapeHtml(product.name) + "</b>\nTipe: <b>" + product.fulfillmentType + "</b>\nStok tersedia: <b>" + (product.fulfillmentType === "CUSTOM" ? "Create by Order" : product.stock.length) + "</b>\n\nIsi stok tidak ditampilkan.",
-      { parse_mode: "HTML", reply_markup: productActions(id, product.isActive) },
+      { parse_mode: "HTML", reply_markup: productActions(id, product.isActive, product.fulfillmentType) },
     );
   });
 
