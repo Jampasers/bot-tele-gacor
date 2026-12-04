@@ -1,5 +1,5 @@
 import { Bot, InlineKeyboard, type Context, type SessionFlavor } from "grammy";
-import { AuditLogModel, OrderModel, ProductModel, UserModel, PromoCodeModel } from "../../database/models/index.js";
+import { AuditLogModel, OrderModel, ProductModel, UserModel, PromoCodeModel, DigitalStockModel } from "../../database/models/index.js";
 import { adminOnly, writeAdminAudit } from "./auth.js";
 import { parseProductInput, parseStockInput } from "./input.js";
 import { handleVpsAdminAction, registerVpsAdminPanel } from "../vps/admin-actions.js";
