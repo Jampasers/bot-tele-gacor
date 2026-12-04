@@ -2,7 +2,7 @@ import { Bot, InlineKeyboard, InputFile, session, type Context } from "grammy";
 import crypto from "node:crypto";
 import mongoose from "mongoose";
 import { loadConfig } from "../config/env.js";
-import { UserModel, ProductModel, DigitalStockModel, OrderModel, PaymentModel, AuditLogModel, PromoCodeModel } from "../database/models/index.js";
+import { UserModel, ProductModel, DigitalStockModel, OrderModel, PaymentModel, FulfillmentModel, AuditLogModel, PromoCodeModel } from "../database/models/index.js";
 import { GoBizGateway } from "../integrations/payment/gobiz.js";
 import { allocateUniqueAmount } from "../modules/payments/settlement.js";
 import { applySettlement } from "../modules/payments/apply-settlement.js";
@@ -576,15 +576,35 @@ telegramBot.callbackQuery(/^order:([a-f\d]{24})$/i, async (ctx) => {
   const user = await UserModel.findOne({telegramId:String(ctx.from.id)}).select("_id").lean();
   const order = user ? await OrderModel.findOne({_id:ctx.match[1],userId:user._id}).lean() : null;
   if (!order) return void await ctx.reply("Order tidak ditemukan.");
-  const keyboard = new InlineKeyboard().text("🛡️ Ajukan Garansi", "claim:" + order._id).row();
+  const fulfillment = await FulfillmentModel.findOne({ orderId: order._id }).select("+result status error").lean();
+  const keyboard = new InlineKeyboard();
   const soldStocks = order.status === "FULFILLED"
     ? await DigitalStockModel.find({ orderId: order._id, status: "SOLD", soldTo: String(ctx.from.id) }).select("_id accountCode").lean()
     : [];
   for (const stock of soldStocks) {
     if (stock.accountCode) keyboard.text(`🔐 2FA ${stock.accountCode}`, `totp_refresh_${stock._id}`).row();
   }
+  const product = order.items[0] ? await ProductModel.findById(order.items[0].productId).select("warrantyDuration warrantyUnit maxClaims deliveryMessage").lean() : null;
+  let warrantyOpen = false;
+  if (product && product.warrantyDuration > 0 && product.warrantyUnit !== "NONE") {
+    const expires = new Date(order.createdAt);
+    if (product.warrantyUnit === "HOURS") expires.setHours(expires.getHours() + product.warrantyDuration);
+    else if (product.warrantyUnit === "DAYS") expires.setDate(expires.getDate() + product.warrantyDuration);
+    else if (product.warrantyUnit === "WEEKS") expires.setDate(expires.getDate() + product.warrantyDuration * 7);
+    else if (product.warrantyUnit === "MONTHS") expires.setMonth(expires.getMonth() + product.warrantyDuration);
+    warrantyOpen = expires.getTime() > Date.now();
+  }
+  if (warrantyOpen && order.status === "FULFILLED") keyboard.text("🛡️ Ajukan Garansi", "claim:" + order._id).row();
   keyboard.text("⬅️ Riwayat","orders");
-  await ctx.reply(`🧾 <b>ORDER DETAIL</b>\n\n🆔 <code>${order.orderNumber}</code>\n📦 ${order.items.map(i=>`${escapeHtml(i.name)} × ${i.quantity} · Rp${(i.unitPrice*i.quantity).toLocaleString("id-ID")}`).join("\n")}\n\n💵 <b>Total Rp${order.total.toLocaleString("id-ID")}</b>\n📊 Status: <b>${order.status}</b>`,{parse_mode:"HTML",reply_markup:keyboard});
+  let delivered = "";
+  if (fulfillment?.result) {
+    try {
+      const values = JSON.parse(fulfillment.result) as string[];
+      if (values.length) delivered = "\n\n🔑 <b>DATA / HASIL PENGIRIMAN</b>\n" + values.map((v) => "<code>" + escapeHtml(v) + "</code>").join("\n");
+    } catch {}
+  }
+  if (product?.deliveryMessage) delivered += "\n\n📨 <b>Info Pengiriman:</b>\n" + escapeHtml(product.deliveryMessage);
+  await ctx.reply(`🧾 <b>ORDER DETAIL</b>\n\n🆔 <code>${order.orderNumber}</code>\n📦 ${order.items.map(i=>`${escapeHtml(i.name)} × ${i.quantity} · Rp${(i.unitPrice*i.quantity).toLocaleString("id-ID")}`).join("\n")}\n\n💵 <b>Total Rp${order.total.toLocaleString("id-ID")}</b>\n📊 Status: <b>${order.status}</b>${delivered}`,{parse_mode:"HTML",reply_markup:keyboard});
 });
 
 telegramBot.callbackQuery("claim:cancel", async (ctx) => { await ctx.answerCallbackQuery(); if (ctx.session.userAction?.type === "warranty_claim") ctx.session.userAction = undefined; await ctx.reply("❌ Klaim garansi dibatalkan."); });
