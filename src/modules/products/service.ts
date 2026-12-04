@@ -1,4 +1,5 @@
 import mongoose, { Types } from "mongoose";
+import crypto from "node:crypto";
 import { CartModel, DigitalStockModel, OrderModel, ProductModel, WarrantyClaimModel, PromoCodeModel, RestockAlertModel, type ProductRecord } from "../../database/models/index.js";
 
 export function getUnitPrice(product: { price: number; bulkDiscounts?: { minQty: number; pricePerUnit: number }[] }, quantity: number): number {
@@ -24,9 +25,26 @@ export async function getAvailableStock(productId: string): Promise<number> {
   return product?.fulfillmentType === "CUSTOM" ? Number.MAX_SAFE_INTEGER : product?.stock.length ?? 0;
 }
 
+function encryptTotpSecret(secret: string): string {
+  const key = crypto.createHash("sha256").update(process.env.BOT_TOKEN ?? "bot-tele-gacor-local-secret").digest();
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv("aes-256-gcm", key, iv);
+  const encrypted = Buffer.concat([cipher.update(secret.trim().toUpperCase().replace(/[\\s-]+/g, "").replace(/=+$/g, ""), "utf8"), cipher.final()]);
+  return Buffer.concat([iv, cipher.getAuthTag(), encrypted]).toString("base64");
+}
 export async function addStock(productId: string, values: string[]): Promise<number> {
   if (!values.length) return 0;
-  await DigitalStockModel.insertMany(values.map((value) => ({ productId, value, status: "AVAILABLE" })), { ordered: true });
+  const docs = values.map((raw) => {
+    const parts = raw.split("|").map((v) => v.trim());
+    const hasTotp = parts.length === 4 && /^[A-Z0-9_-]{3,40}$/i.test(parts[2] ?? "") && /^[A-Z2-7\s=-]{8,128}$/i.test(parts[3] ?? "");
+    return {
+      productId,
+      value: raw,
+      status: "AVAILABLE" as const,
+      ...(hasTotp ? { accountCode: parts[2]!.toUpperCase(), totpSecretEncrypted: encryptTotpSecret(parts[3]!) } : {}),
+    };
+  });
+  await DigitalStockModel.insertMany(docs, { ordered: true });
   await ProductModel.updateOne({ _id: productId }, { $push: { stock: { $each: values } } });
   return values.length;
 }
