@@ -414,6 +414,7 @@ async function startCheckout(ctx: Context, requestedItems: {productId:string; qu
     });
     await clearCart(userId);
   } catch (error) {
+    await DigitalStockModel.updateMany({ orderId: new mongoose.Types.ObjectId(orderId), status:"RESERVED" }, { $set:{status:"AVAILABLE"}, $unset:{orderId:1,reservedAt:1} });
     await OrderModel.updateOne({_id:orderId,status:"PENDING_PAYMENT"},{$set:{status:"FAILED"}});
     await PaymentModel.updateOne({orderId,status:"PENDING"},{$set:{status:"CANCELLED"}});
     return void await ctx.reply("❌ Gagal membuat invoice: " + (error instanceof Error ? error.message : "unknown"));
