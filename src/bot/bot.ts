@@ -145,33 +145,33 @@ telegramBot.hears("👤 Info User", async (ctx) => {
   const language = ctx.from.language_code ?? "—";
   const premium = ctx.from.is_premium ? "Ya ⭐" : "Tidak";
   await ctx.reply(
-    "👤 <b>INFORMASI USER</b>\\n" +
-    "━━━━━━━━━━━━━━━━━━━━\\n\\n" +
-    "🪪 Telegram ID   <code>" + telegramId + "</code>\\n" +
-    "📛 Nama         " + fullName + "\\n" +
-    "🔗 Username     " + username + "\\n" +
-    "🌐 Bahasa       " + language + "\\n" +
-    "⭐ Premium      " + premium + "\\n\\n" +
-    "💰 Saldo        Rp" + user.balance.toLocaleString("id-ID") + "\\n" +
+    "👤 <b>INFORMASI USER</b>\n" +
+    "━━━━━━━━━━━━━━━━━━━━\n\n" +
+    "🪪 Telegram ID   <code>" + telegramId + "</code>\n" +
+    "📛 Nama         " + fullName + "\n" +
+    "🔗 Username     " + username + "\n" +
+    "🌐 Bahasa       " + language + "\n" +
+    "⭐ Premium      " + premium + "\n\n" +
+    "💰 Saldo        Rp" + user.balance.toLocaleString("id-ID") + "\n" +
     "📦 Pesanan      " + totalOrders,
     { parse_mode: "HTML", reply_markup: mainKeyboard(config.adminTelegramIds.has(telegramId)) },
   );
 });
 telegramBot.hears("🛍️ Catalog", async (ctx) => { await showCatalog(ctx); });
 telegramBot.hears("💳 Topup", async (ctx) => {
-  await ctx.reply("💳 <b>TOPUP</b>\\n\\nFitur topup saldo belum tersedia di versi ini.", {
+  await ctx.reply("💳 <b>TOPUP</b>\n\nFitur topup saldo belum tersedia di versi ini.", {
     parse_mode: "HTML",
     reply_markup: mainKeyboard(config.adminTelegramIds.has(String(ctx.from?.id))),
   });
 });
 telegramBot.hears("👥 Afiliasi", async (ctx) => {
-  await ctx.reply("👥 <b>AFILIASI</b>\\n\\nFitur afiliasi belum tersedia di versi ini.", {
+  await ctx.reply("👥 <b>AFILIASI</b>\n\nFitur afiliasi belum tersedia di versi ini.", {
     parse_mode: "HTML",
     reply_markup: mainKeyboard(config.adminTelegramIds.has(String(ctx.from?.id))),
   });
 });
 telegramBot.hears("❓ Help", async (ctx) => {
-  await ctx.reply("❓ <b>HELP</b>\\n\\nPilih produk dari Catalog, cek detailnya, lalu lanjutkan pembelian. Untuk VPS, gunakan menu VPS Installer.", {
+  await ctx.reply("❓ <b>HELP</b>\n\nPilih produk dari Catalog, cek detailnya, lalu lanjutkan pembelian. Untuk VPS, gunakan menu VPS Installer.", {
     parse_mode: "HTML",
     reply_markup: mainKeyboard(config.adminTelegramIds.has(String(ctx.from?.id))),
   });
