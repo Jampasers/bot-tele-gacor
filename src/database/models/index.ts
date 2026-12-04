@@ -173,6 +173,29 @@ const auditLogSchema = new Schema({
   metadata: { type: Schema.Types.Mixed, default: {} },
 }, { timestamps: { createdAt: true, updatedAt: false } });
 
+const promoCodeSchema = new Schema({
+  code: { type: String, required: true, unique: true, uppercase: true, trim: true, index: true },
+  discountType: { type: String, enum: ["FIXED", "PERCENTAGE"], required: true },
+  discountValue: { type: Number, required: true, min: 0 },
+  maxDiscount: { type: Number, min: 0 },
+  minSpend: { type: Number, default: 0, min: 0 },
+  quota: { type: Number, required: true, min: 1 },
+  usedCount: { type: Number, default: 0, min: 0 },
+  usedBy: { type: [String], default: [] },
+  expiresAt: { type: Date, required: true },
+  isActive: { type: Boolean, default: true, index: true },
+}, { timestamps: true });
+promoCodeSchema.index({ isActive: 1, expiresAt: 1 });
+
+const restockAlertSchema = new Schema({
+  productId: { type: Schema.Types.ObjectId, ref: "Product", required: true },
+  userId: { type: String, required: true },
+  chatId: { type: String, required: true },
+  createdAt: { type: Date, default: Date.now },
+});
+restockAlertSchema.index({ productId: 1, userId: 1 }, { unique: true });
+restockAlertSchema.index({ productId: 1 });
+
 const walletLedgerSchema = new Schema({
   telegramId: { type: String, required: true, index: true },
   paymentId: { type: Schema.Types.ObjectId, ref: "Payment", unique: true, sparse: true },
@@ -327,3 +350,5 @@ export const VpsImageModel = mongoose.model<VpsImageRecord>("VpsImage", vpsImage
 export const VpsInstallOrderModel = mongoose.model<VpsInstallOrderRecord>("VpsInstallOrder", vpsInstallOrderSchema);
 export const AuditLogModel = mongoose.model("AuditLog", auditLogSchema);
 export const WalletLedgerModel = mongoose.model("WalletLedger", walletLedgerSchema);
+export const PromoCodeModel = mongoose.model("PromoCode", promoCodeSchema);
+export const RestockAlertModel = mongoose.model("RestockAlert", restockAlertSchema);
