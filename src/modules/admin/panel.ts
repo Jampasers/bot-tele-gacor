@@ -1,5 +1,5 @@
 import { Bot, InlineKeyboard, type Context, type SessionFlavor } from "grammy";
-import { AuditLogModel, OrderModel, ProductModel, UserModel } from "../../database/models/index.js";
+import { AuditLogModel, OrderModel, ProductModel, UserModel, PromoCodeModel } from "../../database/models/index.js";
 import { adminOnly, writeAdminAudit } from "./auth.js";
 import { parseProductInput, parseStockInput } from "./input.js";
 import { handleVpsAdminAction, registerVpsAdminPanel } from "../vps/admin-actions.js";
@@ -19,6 +19,7 @@ export type AdminPanelAction =
   | { type: "search_claim" }
   | { type: "search_product" }
   | { type: "search_order" }
+  | { type: "add_promo" }
   | { type: "vps_add" }
   | { type: "vps_edit"; imageId: string }
   | { type: "vps_url"; imageId: string; firmware: "bios" | "uefi" }
@@ -75,6 +76,7 @@ function mainKeyboard(): InlineKeyboard {
     .row()
     .text("📋 Audit Log", "panel:audit:1")
     .text("🔎 Search Product", "panel:search")
+    .text("🎟️ Promo", "panel:promo")
     .row()
     .text("🖥️ VPS Installer", "vpsadmin:list")
     .row()
@@ -117,6 +119,11 @@ function productActions(productId: string, active: boolean, fulfillmentType: "ST
   return keyboard;
 }
 
+async function renderPromos(ctx: AdminContext): Promise<void> {
+  const promos = await PromoCodeModel.find({}).sort({createdAt:-1}).limit(20).lean();
+  const text = ["🎟️ <b>PROMO / VOUCHER</b>","━━━━━━━━━━━━━━━━━━━━","",...promos.map(p=>`<code>${escapeHtml(p.code)}</code> · ${p.discountType==="PERCENTAGE"?p.discountValue+"%":"Rp"+p.discountValue.toLocaleString("id-ID")} · ${p.usedCount}/${p.quota} · ${p.isActive?"🟢":"🔴"}`), "", promos.length?"":"<i>Belum ada promo.</i>"].join("\n");
+  await ctx.reply(text,{parse_mode:"HTML",reply_markup:new InlineKeyboard().text("➕ Buat Promo","panel:promo:add").row().text("⬅️ Panel","panel:home")});
+}
 async function renderHome(ctx: AdminContext, edit = false): Promise<void> {
   const [users, products, orders, pending, paid, failed] = await Promise.all([
     UserModel.countDocuments(),
@@ -389,6 +396,18 @@ async function handleAction(ctx: AdminContext, input: string): Promise<boolean> 
   const action = ctx.session.adminAction;
   if (!action) return false;
 
+  if (action.type === "add_promo") {
+    const parts=input.split("|").map(v=>v.trim());
+    if(parts.length<6){await ctx.reply("Format: <code>KODE | FIXED/PERCENTAGE | NILAI | MIN SPEND | QUOTA | EXPIRES ISO</code>",{parse_mode:"HTML"});return true;}
+    const [code,type,value,minSpend,quota,expires]=parts;
+    if(type!=="FIXED"&&type!=="PERCENTAGE") {await ctx.reply("Tipe harus FIXED atau PERCENTAGE.");return true;}
+    const expiresAt=new Date(expires!); const discountValue=Number(value), min=Number(minSpend), q=Number(quota);
+    if(!code||!Number.isFinite(discountValue)||!Number.isFinite(min)||!Number.isInteger(q)||q<1||Number.isNaN(expiresAt.getTime())){await ctx.reply("Data promo tidak valid.");return true;}
+    await PromoCodeModel.create({code:code!.toUpperCase(),discountType:type,discountValue,minSpend:min,quota:q,expiresAt,isActive:true});
+    ctx.session.adminAction=undefined;
+    await ctx.reply("✅ Promo berhasil dibuat.",{reply_markup:new InlineKeyboard().text("🎟️ Lihat Promo","panel:promo").text("⬅️ Panel","panel:home")});
+    return true;
+  }
   if (action.type === "add_product") {
     const parsed = parseProductInput(input);
     if (!parsed) {
@@ -686,7 +705,9 @@ export function registerAdminPanel(bot: Bot<AdminContext>): void {
     await renderHome(ctx, true);
   });
 
-  bot.callbackQuery(/^panel:products:(\d+)$/i, adminOnly, async (ctx) => {
+  bot.callbackQuery("panel:promo", adminOnly, async (ctx) => { await ctx.answerCallbackQuery(); await renderPromos(ctx); });
+bot.callbackQuery("panel:promo:add", adminOnly, async (ctx) => { await ctx.answerCallbackQuery(); await ask(ctx,{type:"add_promo"},"🎟️ Format: <code>KODE | FIXED/PERCENTAGE | NILAI | MIN SPEND | QUOTA | EXPIRES ISO</code>"); });
+bot.callbackQuery(/^panel:products:(\d+)$/i, adminOnly, async (ctx) => {
     await ctx.answerCallbackQuery();
     await renderProducts(ctx, Number(ctx.match[1]), true);
   });
