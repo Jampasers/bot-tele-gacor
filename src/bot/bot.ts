@@ -9,7 +9,7 @@ import { adminOnly, writeAdminAudit } from "../modules/admin/auth.js";
 import { openAdminPanel, registerAdminPanel, type AdminContext, type AdminSession } from "../modules/admin/panel.js";
 import { parseProductInput, parseStockInput } from "../modules/admin/input.js";
 import { createQueues, createRedisConnection } from "../workers/queues/index.js";
-import { registerVpsUser } from "../modules/vps/user.js";
+import { registerVpsUser, showVpsCatalog } from "../modules/vps/user.js";
 import { mainKeyboard } from "./keyboards.js";
 
 const config = loadConfig();
