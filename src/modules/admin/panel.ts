@@ -89,8 +89,6 @@ function productActions(productId: string, active: boolean, fulfillmentType: "ST
       .text("📊 Stock", "panel:stock:view:" + productId)
       .row()
       .text("🧹 Clear Stock", "panel:confirm:clear:" + productId);
-  } else {
-    keyboard.row().text("🤖 Custom / Create-by-Order", "panel:product:" + productId);
   }
 
   keyboard
@@ -154,7 +152,7 @@ async function renderProducts(ctx: AdminContext, page = 1, edit = false): Promis
         const no = String((safePage - 1) * PRODUCT_PAGE_SIZE + index + 1).padStart(2, " ");
         const name = compact(product.name, 21).padEnd(21, " ");
         const price = ("Rp" + product.price.toLocaleString("id-ID")).padStart(10, " ");
-        const stock = (product.fulfillmentType === "CUSTOM" ? "CUS" : String(product.stock.length)).padStart(3, " ");
+        const stock = (product.fulfillmentType === "CUSTOM" ? "ORD" : String(product.stock.length)).padStart(3, " ");
         const status = product.isActive ? "ON " : "OFF";
         return no + "  " + name + "  " + price + "  " + stock + "  " + status;
       }).join("\n")
@@ -216,7 +214,6 @@ async function renderProduct(ctx: AdminContext, id: string, edit = false): Promi
     "📁 Kategori: " + escapeHtml(product.category || "Umum"),
     "💰 Rp" + product.price.toLocaleString("id-ID"),
     "📊 Status: " + (product.isActive ? "🟢 Aktif" : "🔴 Nonaktif"),
-    "⚙️ Tipe: <b>" + product.fulfillmentType + "</b>",
     "📦 Stok: <b>" + (product.fulfillmentType === "CUSTOM" ? "Create by Order" : product.stock.length) + "</b>",
     "🔌 Provider: " + escapeHtml(product.provider),
     "🔗 Provider ID: " + escapeHtml(product.providerProductId ?? "—"),
@@ -688,7 +685,7 @@ export function registerAdminPanel(bot: Bot<AdminContext>): void {
     const product = await ProductModel.findById(id).select("name isActive stock fulfillmentType").lean();
     if (!product) return void await ctx.reply("Produk tidak ditemukan.");
     await ctx.reply(
-      "📦 <b>" + escapeHtml(product.name) + "</b>\nTipe: <b>" + product.fulfillmentType + "</b>\nStok tersedia: <b>" + (product.fulfillmentType === "CUSTOM" ? "Create by Order" : product.stock.length) + "</b>\n\nIsi stok tidak ditampilkan.",
+      "📦 <b>" + escapeHtml(product.name) + "</b>\nStok tersedia: <b>" + (product.fulfillmentType === "CUSTOM" ? "Create by Order" : product.stock.length) + "</b>\n\n" + (product.fulfillmentType === "CUSTOM" ? "Produk dibuat saat order diproses." : "Isi stok tidak ditampilkan."),
       { parse_mode: "HTML", reply_markup: productActions(id, product.isActive, product.fulfillmentType) },
     );
   });
