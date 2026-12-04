@@ -3,7 +3,7 @@ import { AuditLogModel, OrderModel, ProductModel, UserModel } from "../../databa
 import { adminOnly, writeAdminAudit } from "./auth.js";
 import { parseProductInput, parseStockInput } from "./input.js";
 import { handleVpsAdminAction, registerVpsAdminPanel } from "../vps/admin-actions.js";
-import { addStock, addBulkDiscount, deleteBulkDiscount, clearBulkDiscounts, clearStock, removeStock, resolveWarrantyClaim } from "../products/service.js";
+import { addStock, addBulkDiscount, addOrUpdateBulkDiscount, deleteBulkDiscount, clearBulkDiscounts, clearStock, removeStock, resolveWarrantyClaim, getProductWithStock, getUnsoldStockPaginated, getSingleStockItem, takeStockItem, deleteStockItem, takeStockBulk, getAllProducts, getPlatformStats } from "../products/service.js";
 import { WarrantyClaimModel } from "../../database/models/index.js";
 
 export type AdminPanelAction =
@@ -92,7 +92,9 @@ function productActions(productId: string, active: boolean, fulfillmentType: "ST
     .text("🏷️ Bulk", "panel:bulk:" + productId)
     .row()
     .text("💬 Delivery", "panel:delivery:" + productId)
-    .text("🛡️ Warranty", "panel:warranty:" + productId);
+    .text("🛡️ Warranty", "panel:warranty:" + productId)
+    .row()
+    .text("🏷️ Bulk", "panel:bulk:" + productId);
 
   if (fulfillmentType === "STOCK") {
     keyboard
@@ -511,7 +513,7 @@ async function handleAction(ctx: AdminContext, input: string): Promise<boolean> 
       await ctx.reply("Format: <code>5 14000</code>", { parse_mode: "HTML" });
       return true;
     }
-    await addBulkDiscount(action.productId, parts[0], parts[1]);
+    await addOrUpdateBulkDiscount(action.productId, parts[0], parts[1]);
     ctx.session.adminAction = undefined;
     await ctx.reply("✅ Tier bulk ditambahkan.", { reply_markup: productActions(action.productId, true, "STOCK") });
     return true;
