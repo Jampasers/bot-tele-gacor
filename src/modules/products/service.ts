@@ -1,6 +1,6 @@
 import mongoose, { Types } from "mongoose";
 import crypto from "node:crypto";
-import { CartModel, DigitalStockModel, OrderModel, ProductModel, WarrantyClaimModel, PromoCodeModel, RestockAlertModel, type ProductRecord } from "../../database/models/index.js";
+import { CartModel, DigitalStockModel, OrderModel, ProductModel, WarrantyClaimModel, PromoCodeModel, RestockAlertModel, UserModel, type ProductRecord } from "../../database/models/index.js";
 
 export function getUnitPrice(product: { price: number; bulkDiscounts?: { minQty: number; pricePerUnit: number }[] }, quantity: number): number {
   return [...(product.bulkDiscounts ?? [])]
@@ -443,7 +443,7 @@ export async function validatePromo(code: string, userId: string, purchaseAmount
   if (promo.usedBy.includes(userId)) return { valid:false, discountAmount:0, discountedPrice:purchaseAmount, message:"❌ Kamu sudah pernah menggunakan promo ini." };
   if (purchaseAmount < promo.minSpend) return { valid:false, discountAmount:0, discountedPrice:purchaseAmount, message:`❌ Minimal pembelian Rp${promo.minSpend.toLocaleString("id-ID")}.` };
   let discount = promo.discountType === "FIXED" ? promo.discountValue : Math.round(purchaseAmount * promo.discountValue / 100);
-  if (promo.maxDiscount !== undefined) discount = Math.min(discount, promo.maxDiscount);
+  if (promo.maxDiscount !== undefined && promo.maxDiscount !== null) discount = Math.min(discount, promo.maxDiscount);
   discount = Math.min(discount, purchaseAmount);
   return { valid:true, discountAmount:discount, discountedPrice:purchaseAmount-discount, message:`✅ Promo ${normalized} diterapkan: -Rp${discount.toLocaleString("id-ID")}` };
 }
