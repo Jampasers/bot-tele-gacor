@@ -535,7 +535,7 @@ async function handleAction(ctx: AdminContext, input: string): Promise<boolean> 
       action: "PRODUCT_STOCK_REMOVE",
       resource: "product",
       resourceId: action.productId,
-      metadata: { count, values },
+      metadata: { count, values: values.join("\n") },
     });
     await ctx.reply("🧹 " + count + " item stok diambil/dihapus.", {
       reply_markup: productActions(action.productId, product.isActive, product.fulfillmentType),
