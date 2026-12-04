@@ -13,7 +13,7 @@ import { createQueues, createRedisConnection } from "../workers/queues/index.js"
 import { registerVpsUser, showVpsCatalog } from "../modules/vps/user.js";
 import { mainKeyboard } from "./keyboards.js";
 import { getTotpForStock } from "../modules/products/totp.js";
-import { getUnitPrice, getAvailableStock, getCart, setCartItem, clearCart, createWarrantyClaim, getCartSummary, calculatePricing, getUserProductOrders, syncLegacyStock, validatePromo, applyPromo, subscribeRestock } from "../modules/products/service.js";
+import { getUnitPrice, getAvailableStock, getCart, setCartItem, clearCart, createWarrantyClaim, getCartSummary, calculatePricing, getUserProductOrders, syncLegacyStock, validatePromo, subscribeRestock } from "../modules/products/service.js";
 
 function escapeHtml(value: string): string {
   return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll("\"", "&quot;");
