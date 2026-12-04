@@ -93,8 +93,7 @@ function productActions(productId: string, active: boolean, fulfillmentType: "ST
     .row()
     .text("💬 Delivery", "panel:delivery:" + productId)
     .text("🛡️ Warranty", "panel:warranty:" + productId)
-    .row()
-    .text("🏷️ Bulk", "panel:bulk:" + productId);
+    .row();
 
   if (fulfillmentType === "STOCK") {
     keyboard
