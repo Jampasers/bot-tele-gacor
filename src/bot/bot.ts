@@ -392,8 +392,7 @@ telegramBot.callbackQuery("orders", async (ctx) => {
   if (!orders.length) return void await ctx.reply("Belum ada pesanan.", { reply_markup: mainKeyboard() });
   const keyboard = new InlineKeyboard();
   for (const order of orders) keyboard.text("#" + order.orderNumber + " · " + order.status, "order:" + String(order._id)).row();
-  await ctx.reply(orders.map((order) => `#${order.orderNumber} · ${order.status} · Rp${order.total.toLocaleString("id-ID")}`).join("
-"), { reply_markup: keyboard });
+  await ctx.reply(orders.map((order) => `#${order.orderNumber} · ${order.status} · Rp${order.total.toLocaleString("id-ID")}`).join("\n"), { reply_markup: keyboard });
 });
 telegramBot.callbackQuery(/^order:([a-f\d]{24})$/, async (ctx) => {
   await ctx.answerCallbackQuery();
