@@ -22,15 +22,16 @@ function getGptClient(): GptApiClient {
 }
 
 function formatAccountResult(account: AccountDetail, entry: RouterEntry): string {
-  const tokenPreview = entry.accessToken.slice(0, 30);
-  return (
-    `Email      : ${account.email}\n` +
-    `Plan       : ${account.plan_type}\n` +
-    `Country    : ${account.country}\n` +
-    `Token      : ${tokenPreview}...\n` +
-    `Expires    : ${account.expires}\n` +
-    `Expired    : ${account.is_expired ? "Ya" : "Tidak"}`
-  );
+  return [
+    `Email          : ${account.email}`,
+    `Plan           : ${account.plan_type}`,
+    `Country        : ${account.country}`,
+    `Expires        : ${account.expires}`,
+    `Expired        : ${account.is_expired ? "Ya" : "Tidak"}`,
+    `Access Token   : ${entry.accessToken}`,
+    `Refresh Token  : ${entry.refreshToken}`,
+    `ID Token       : ${entry.idToken}`,
+  ].join("\n");
 }
 
 export class GptProvider implements ProductProvider {
@@ -64,6 +65,7 @@ export class GptProvider implements ProductProvider {
         },
         maxCreateRetries: config.GPT_MAX_CREATE_RETRIES,
         pollTimeoutMs: config.GPT_POLL_TIMEOUT_MS,
+        accountCount: 1,
       });
 
       for (const account of capturedAccounts) {
