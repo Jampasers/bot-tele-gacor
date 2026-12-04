@@ -55,7 +55,7 @@ async function showCatalog(ctx: Context, category?: string): Promise<void> {
     return;
   }
 
-  const products = await ProductModel.find(filter).select("name description price stock category").limit(50).lean();
+  const products = await ProductModel.find(filter).select("name description price stock category fulfillmentType").limit(50).lean();
   if (products.length === 0) {
     await ctx.reply("Tidak ada produk di kategori ini.", {
       reply_markup: new InlineKeyboard().text("⬅️ Kategori", "catalog").row().text("🏠 Menu Utama", "main-menu"),
@@ -195,7 +195,7 @@ telegramBot.callbackQuery(/^product:([a-f\d]{24})$/, async (ctx) => {
   const product = await ProductModel.findOne({ _id: ctx.match[1], isActive: true }).lean();
   if (!product) return ctx.reply("Produk tidak tersedia.");
   const keyboard = new InlineKeyboard().text("Beli 1", `buy:${String(product._id)}:1`).text("Beli 2", `buy:${String(product._id)}:2`).row().text("Kembali", "shop");
-  await ctx.reply(`${product.name}\n${product.description}\nHarga: Rp${product.price.toLocaleString("id-ID")}\nStok: ${product.stock.length}`, { reply_markup: keyboard });
+  const availability = product.fulfillmentType === "CUSTOM" ? "Create by Order" : String(product.stock.length);\n  await ctx.reply(`${product.name}\n${product.description}\nHarga: Rp${product.price.toLocaleString("id-ID")}\nTipe: ${product.fulfillmentType === "CUSTOM" ? "Custom" : "Stock"}\nStok: ${availability}`, { reply_markup: keyboard });
 });
 telegramBot.callbackQuery(/^buy:([a-f\d]{24}):(\d{1,3})$/, async (ctx) => {
   await ctx.answerCallbackQuery();
@@ -206,7 +206,7 @@ telegramBot.callbackQuery(/^buy:([a-f\d]{24}):(\d{1,3})$/, async (ctx) => {
   const idempotencyKey = `checkout:${telegramId}:${ctx.callbackQuery.id}`;
   const existing = await OrderModel.findOne({ idempotencyKey }).lean();
   if (existing) return ctx.reply(`Pesanan ${existing.orderNumber} sudah dibuat.`);
-  const product = await ProductModel.findOne({ _id: ctx.match[1], isActive: true }).select("name price").lean();
+  const product = await ProductModel.findOne({ _id: ctx.match[1], isActive: true }).select("name price fulfillmentType").lean();
   if (!product) return ctx.reply("Stok atau jumlah tidak valid.");
   const baseAmount = product.price * quantity;
   const existingAmounts = await PaymentModel.distinct("amount", { status: "PENDING", expiresAt: { $gt: new Date() } });
@@ -218,14 +218,26 @@ telegramBot.callbackQuery(/^buy:([a-f\d]{24}):(\d{1,3})$/, async (ctx) => {
   try {
     await session.withTransaction(async () => {
       checkout = undefined;
-      const claimedProduct = await ProductModel.findOneAndUpdate(
-        { _id: product._id, isActive: true, price: product.price, $expr: { $gte: [{ $size: "$stock" }, quantity] } },
-        [{ $set: { stock: { $slice: ["$stock", quantity, { $size: "$stock" }] } } }],
-        { new: false, session },
-      ).select("name price stock").lean();
-      if (!claimedProduct) return;
-      const reservedStock = reserveInventory(claimedProduct.stock, quantity);
-      if (!reservedStock) return;
+      let claimedProduct: { _id: typeof product._id; name: string; price: number; fulfillmentType: "STOCK" | "CUSTOM"; stock: string[] } | null = null;
+      let reservedStock: string[] = [];
+
+      if (product.fulfillmentType === "CUSTOM") {
+        claimedProduct = await ProductModel.findOne({ _id: product._id, isActive: true, price: product.price })
+          .select("name price fulfillmentType stock")
+          .session(session)
+          .lean();
+        if (!claimedProduct) return;
+      } else {
+        const stockProduct = await ProductModel.findOneAndUpdate(
+          { _id: product._id, isActive: true, price: product.price, fulfillmentType: "STOCK", $expr: { $gte: [{ $size: "$stock" }, quantity] } },
+          [{ $set: { stock: { $slice: ["$stock", quantity, { $size: "$stock" }] } } }],
+          { new: false, session },
+        ).select("name price fulfillmentType stock").lean();
+        if (!stockProduct) return;
+        claimedProduct = stockProduct;
+        reservedStock = reserveInventory(stockProduct.stock, quantity) ?? [];
+        if (reservedStock.length !== quantity) return;
+      }
       const user = await UserModel.findOne({ telegramId }).select("_id").session(session).lean();
       if (!user) throw new Error("Checkout user not found");
       const order = new OrderModel({
