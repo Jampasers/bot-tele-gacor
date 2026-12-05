@@ -12,6 +12,7 @@ import { createQueues, createRedisConnection, createQueueConnection } from "../w
 import { registerVpsUser, showVpsCatalog } from "../modules/vps/user.js";
 import { mainKeyboard } from "./keyboards.js";
 import { getTotpForStock } from "../modules/products/totp.js";
+import { forceSubMiddleware } from "../middlewares/force-sub.js";
 import { getUnitPrice, getAvailableStock, getCart, setCartItem, clearCart, createWarrantyClaim, getCartSummary, calculatePricing, getUserProductOrders, syncLegacyStock, validatePromo, subscribeRestock } from "../modules/products/service.js";
 
 function escapeHtml(value: string): string {
@@ -30,6 +31,7 @@ const gateway = new GoBizGateway({
 });
 
 telegramBot.use(session({ initial: (): AdminSession => ({}) }));
+telegramBot.use(forceSubMiddleware);
 
 telegramBot.use(async (ctx, next) => {
   if (ctx.callbackQuery) {
