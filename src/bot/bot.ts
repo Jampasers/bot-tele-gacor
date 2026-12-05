@@ -33,8 +33,15 @@ telegramBot.use(session({ initial: (): AdminSession => ({}) }));
 telegramBot.use(async (ctx, next) => {
   const user = ctx.from;
   if (!user) return;
-  await UserModel.updateOne({ telegramId: String(user.id) }, { $set: { username: user.username, firstName: user.first_name, lastName: user.last_name } }, { upsert: true, setDefaultsOnInsert: true });
+  const syncUser = UserModel.updateOne(
+    { telegramId: String(user.id) },
+    { $set: { username: user.username, firstName: user.first_name, lastName: user.last_name } },
+    { upsert: true, setDefaultsOnInsert: true },
+  ).catch((error) => {
+    console.error("[telegram:user-sync]", error);
+  });
   await next();
+  await syncUser;
 });
 
 async function showCatalog(ctx: Context, category?: string, page = 0): Promise<void> {
@@ -693,6 +700,11 @@ telegramBot.on("message:text", async (ctx, next) => {
   return next();
 });
 
+telegramBot.on("callback_query:data", async (ctx) => {
+  console.error("[telegram:unhandled-callback]", ctx.callbackQuery.data);
+  await ctx.answerCallbackQuery({ text: "Tombol tidak dikenali / versi bot belum ter-update.", show_alert: true }).catch(() => undefined);
+});
+
 telegramBot.callbackQuery("check", async (ctx) => { await ctx.answerCallbackQuery(); if (!ctx.from) return; await ctx.reply("Status pesanan Anda diperbarui otomatis setelah settlement GoBiz terverifikasi."); });
 telegramBot.callbackQuery("help", async (ctx) => { await ctx.answerCallbackQuery(); await ctx.reply("Pilih produk, pastikan detail pesanan, lalu bayar melalui QRIS sebelum masa berlaku habis."); });
 telegramBot.callbackQuery("admin-contact", async (ctx) => { await ctx.answerCallbackQuery(); await ctx.reply(config.ADMIN_CONTACT || "Hubungi admin toko untuk bantuan."); });
@@ -712,7 +724,17 @@ registerAdminPanel(telegramBot);
 
 telegramBot.catch(async (error) => {
   const updateId = error.ctx.update.update_id;
-  await AuditLogModel.create({ actorId: "system", action: "BOT_HANDLER_ERROR", resource: "telegram-update", resourceId: String(updateId), metadata: {} }).catch(() => undefined);
+  console.error("[telegram:handler-error]", error.error);
+  if (error.ctx.callbackQuery) {
+    await error.ctx.answerCallbackQuery({ text: "Terjadi error di bot. Cek log server.", show_alert: true }).catch(() => undefined);
+  }
+  await AuditLogModel.create({
+    actorId: "system",
+    action: "BOT_HANDLER_ERROR",
+    resource: "telegram-update",
+    resourceId: String(updateId),
+    metadata: { error: error.error instanceof Error ? error.error.message : String(error.error) },
+  }).catch(() => undefined);
 });
 
 export { telegramBot, redis, queues, gateway };
