@@ -119,7 +119,7 @@ export class GptApiClient {
         });
         return Promise.reject(error);
       },
-    ); );
+    );
   }
 
   async createJob(accountCount = 1, proxy?: string): Promise<GptJobSubmitResult> {
