@@ -5,6 +5,7 @@ import type { AdminContext } from "../../modules/admin/panel.js";
 import { OrderModel, PaymentModel, FulfillmentModel } from "../../database/models/index.js";
 import { StoreProvider, fulfillPaidOrder } from "../../modules/fulfillments/provider.js";
 import { createWorker, type QueuePayload } from "../queues/index.js";
+import { sendTestimonial } from "../../services/channel-logs.js";
 import { sendTransactionTestimonial } from "../../services/testimonial-channel.js";
 
 export function startFulfillmentWorker(connection: Redis, bot: Bot<AdminContext>): Worker<QueuePayload> {
@@ -17,8 +18,8 @@ export function startFulfillmentWorker(connection: Redis, bot: Bot<AdminContext>
     if (!("orderId" in payload)) return;
     const result = await fulfillPaidOrder(payload.orderId, provider);
     if (!result) return;
-    const order = await OrderModel.findById(payload.orderId).populate("userId", "telegramId").lean();
-    const user = order?.userId as unknown as { telegramId?: string } | undefined;
+    const order = await OrderModel.findById(payload.orderId).populate("userId", "telegramId firstName username").lean();
+    const user = order?.userId as unknown as { telegramId?: string; firstName?: string; username?: string } | undefined;
     if (!order || !user?.telegramId) return;
     await bot.api.sendMessage(Number(user.telegramId), `Pembayaran berhasil dan pesanan #${order.orderNumber} telah dipenuhi. Hasil: ${result.join("\n")}`);
   } });
