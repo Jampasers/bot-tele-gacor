@@ -100,6 +100,30 @@ async function showCatalog(ctx: Context, category?: string, page = 0): Promise<v
   await ctx.reply("📁 <b>" + escapeHtml(normalizedCategory) + "</b>\n━━━━━━━━━━━━━━━━━━━━\n\nPilih produk:", { parse_mode: "HTML", reply_markup: keyboard });
 }
 
+
+
+telegramBot.command("id", async (ctx) => {
+  const chat = ctx.chat;
+  const from = ctx.from;
+  const lines = [
+    "🆔 <b>GET ID</b>",
+    "━━━━━━━━━━━━━━━━━━━━",
+    "",
+    `👤 User ID: <code>${from?.id ?? "—"}</code>`,
+    `💬 Chat ID: <code>${chat.id}</code>`,
+    `📌 Chat Type: <code>${chat.type}</code>`,
+  ];
+
+  if ("title" in chat && chat.title) lines.push(`🏷️ Nama: <b>${escapeHtml(chat.title)}</b>`);
+  if ("username" in chat && chat.username) lines.push(`🔗 Username: @${escapeHtml(chat.username)}`);
+  if (chat.type === "private" && from) {
+    lines.push(`👤 Nama: <b>${escapeHtml([from.first_name, from.last_name].filter(Boolean).join(" ") || "—")}</b>`);
+    if (from.username) lines.push(`🔗 Username: @${escapeHtml(from.username)}`);
+  }
+
+  await ctx.reply(lines.join("\n"), { parse_mode: "HTML" });
+});
+
 telegramBot.command("produk", async (ctx) => { await showCatalog(ctx); });
 telegramBot.command("pesananku", async (ctx) => {
   if (!ctx.from) return;
