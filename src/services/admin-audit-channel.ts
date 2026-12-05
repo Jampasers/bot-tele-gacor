@@ -1,3 +1,4 @@
+import { BotConfigModel } from "../database/models/index.js";
 import { loadConfig } from "../config/env.js";
 
 export async function sendAdminAuditLog(input: {
@@ -7,11 +8,10 @@ export async function sendAdminAuditLog(input: {
   resourceId: string;
   metadata?: Record<string, string | number | boolean>;
 }): Promise<void> {
-  const config = loadConfig();
-  const channel = config.LOG_CHANNEL || config.AUDIT_LOG_CHANNEL;
-  const enabled = config.LOG_CHANNEL_ENABLED || config.AUDIT_LOG_CHANNEL_ENABLED;
-  if (!enabled || !channel) return;
+  const config = await BotConfigModel.findOne().lean();
+  if (!config?.auditLogEnabled || !config.auditLogChannel) return;
 
+  const app = loadConfig();
   const metadata = input.metadata && Object.keys(input.metadata).length
     ? "\n📋 <b>Detail:</b> <code>" + escapeHtml(JSON.stringify(input.metadata)) + "</code>"
     : "";
@@ -27,11 +27,10 @@ export async function sendAdminAuditLog(input: {
     "━━━━━━━━━━━━━━━━━━━━";
 
   try {
-    const token = config.BOT_TOKEN;
-    await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+    await fetch(`https://api.telegram.org/bot${app.BOT_TOKEN}/sendMessage`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ chat_id: channel, text, parse_mode: "HTML" }),
+      body: JSON.stringify({ chat_id: config.auditLogChannel, text, parse_mode: "HTML" }),
     });
   } catch (error) {
     console.error("[audit-channel] failed:", error);
