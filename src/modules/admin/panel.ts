@@ -20,6 +20,7 @@ export type AdminPanelAction =
   | { type: "search_product" }
   | { type: "search_order" }
   | { type: "add_promo" }
+  | { type: "adjust_balance"; telegramId: string; mode: "inc" | "dec" }
   | { type: "vps_add" }
   | { type: "vps_edit"; imageId: string }
   | { type: "vps_url"; imageId: string; firmware: "bios" | "uefi" }
@@ -305,6 +306,10 @@ async function renderUsers(ctx: AdminContext, page = 1, edit = false): Promise<v
   ].join("\n");
 
   const keyboard = new InlineKeyboard();
+  for (const user of users) {
+    const label = compact(user.username ? "@" + user.username : user.firstName, 22);
+    keyboard.text("👤 " + label, "panel:user:" + user.telegramId).row();
+  }
   if (safePage > 1) keyboard.text("‹ Prev", "panel:users:" + (safePage - 1));
   keyboard.text("· " + safePage + "/" + pages + " ·", "panel:users:" + safePage);
   if (safePage < pages) keyboard.text("Next ›", "panel:users:" + (safePage + 1));
@@ -380,6 +385,40 @@ async function handleAction(ctx: AdminContext, input: string): Promise<boolean> 
     await ctx.reply("✅ Promo berhasil dibuat.",{reply_markup:new InlineKeyboard().text("🎟️ Lihat Promo","panel:promo").text("⬅️ Panel","panel:home")});
     return true;
   }
+  if (action.type === "adjust_balance") {
+    const amount = Number(input.trim().replace(/[^0-9-]/g, ""));
+    if (!Number.isSafeInteger(amount) || amount <= 0) {
+      await ctx.reply("Nominal tidak valid. Kirim angka positif, contoh: <code>50000</code>.", { parse_mode: "HTML" });
+      return true;
+    }
+
+    const filter = action.mode === "dec"
+      ? { telegramId: action.telegramId, balance: { $gte: amount } }
+      : { telegramId: action.telegramId };
+    const update = { $inc: { balance: action.mode === "inc" ? amount : -amount } };
+    const user = await UserModel.findOneAndUpdate(filter, update, { new: true }).lean();
+    if (!user) {
+      await ctx.reply(action.mode === "dec" ? "❌ Saldo user tidak cukup atau user tidak ditemukan." : "❌ User tidak ditemukan.");
+      return true;
+    }
+
+    ctx.session.adminAction = undefined;
+    await writeAdminAudit({
+      actorId: String(ctx.from?.id ?? "unknown"),
+      action: action.mode === "inc" ? "USER_BALANCE_CREDIT" : "USER_BALANCE_DEBIT",
+      resource: "user",
+      resourceId: action.telegramId,
+      metadata: { amount, balanceAfter: user.balance },
+    });
+    await ctx.reply(
+      (action.mode === "inc" ? "✅ Saldo ditambah." : "✅ Saldo dikurangi.") +
+        "\n\n👤 <code>" + escapeHtml(user.telegramId) + "</code>" +
+        "\n💰 Saldo sekarang: <b>Rp" + user.balance.toLocaleString("id-ID") + "</b>",
+      { parse_mode: "HTML", reply_markup: new InlineKeyboard().text("👤 User Detail", "panel:user:" + user.telegramId).text("👥 Users", "panel:users:1") },
+    );
+    return true;
+  }
+
   if (action.type === "add_product") {
     const parsed = parseProductInput(input);
     if (!parsed) {
@@ -907,6 +946,49 @@ bot.callbackQuery(/^panel:products:(\d+)$/i, adminOnly, async (ctx) => {
       "Contoh GPT:",
       "<code>15000 | ChatGPT Free Plan Verify Codex | Umum | Create by order | CUSTOM | gpt | DYNAMIC_API</code>",
     ].join("\n"));
+  });
+
+  bot.callbackQuery(/^panel:user:(\\d+)$/i, adminOnly, async (ctx) => {
+    await ctx.answerCallbackQuery();
+    const telegramId = ctx.match[1];
+    const user = await UserModel.findOne({ telegramId }).lean();
+    if (!user) return void await ctx.reply("User tidak ditemukan.");
+
+    const name = [user.firstName, user.lastName].filter(Boolean).join(" ") || "Tanpa Nama";
+    const username = user.username ? "@" + user.username : "—";
+    const text = [
+      "👤 <b>USER DETAIL</b>",
+      "━━━━━━━━━━━━━━━━━━━━",
+      "",
+      "🪪 ID: <code>" + escapeHtml(user.telegramId) + "</code>",
+      "📛 Nama: <b>" + escapeHtml(name) + "</b>",
+      "🔗 Username: " + escapeHtml(username),
+      "💰 Saldo: <b>Rp" + user.balance.toLocaleString("id-ID") + "</b>",
+    ].join("\n");
+
+    const keyboard = new InlineKeyboard()
+      .text("➕ Tambah Saldo", "panel:balance:inc:" + telegramId)
+      .text("➖ Kurangi Saldo", "panel:balance:dec:" + telegramId)
+      .row()
+      .text("⬅️ Users", "panel:users:1")
+      .text("⬅️ Panel", "panel:home");
+    await ctx.reply(text, { parse_mode: "HTML", reply_markup: keyboard });
+  });
+
+  bot.callbackQuery(/^panel:balance:(inc|dec):(\\d+)$/i, adminOnly, async (ctx) => {
+    await ctx.answerCallbackQuery();
+    const mode = ctx.match[1] as "inc" | "dec";
+    const telegramId = ctx.match[2];
+    const user = await UserModel.findOne({ telegramId }).lean();
+    if (!user) return void await ctx.reply("User tidak ditemukan.");
+    await ask(
+      ctx,
+      { type: "adjust_balance", telegramId, mode },
+      (mode === "inc" ? "➕ <b>TAMBAH SALDO</b>" : "➖ <b>KURANGI SALDO</b>") +
+        "\n\n👤 " + escapeHtml(user.firstName || user.username || telegramId) +
+        "\n💰 Saldo saat ini: <b>Rp" + user.balance.toLocaleString("id-ID") + "</b>" +
+        "\n\nKirim nominal, contoh: <code>50000</code>",
+    );
   });
 
   bot.callbackQuery("panel:search", adminOnly, async (ctx) => {
