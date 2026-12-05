@@ -1,6 +1,7 @@
 import type { Context, NextFunction } from "grammy";
 import { loadConfig } from "../../config/env.js";
 import { AuditLogModel } from "../../database/models/index.js";
+import { sendAdminAuditLog } from "../../services/admin-audit-channel.js";
 
 const admins = loadConfig().adminTelegramIds;
 
@@ -23,5 +24,5 @@ export async function writeAdminAudit(input: {
   resourceId: string;
   metadata?: Record<string, string | number | boolean>;
 }): Promise<void> {
-  await AuditLogModel.create({ ...input, metadata: input.metadata ?? {} });
+  const metadata = input.metadata ?? {};\n  await AuditLogModel.create({ ...input, metadata });\n  void sendAdminAuditLog({ ...input, metadata }).catch((error) => {\n    console.error("[audit-channel]", error);\n  });
 }
