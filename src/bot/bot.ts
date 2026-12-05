@@ -497,9 +497,14 @@ async function startCheckout(ctx: Context, requestedItems: {productId:string; qu
   const payment = await PaymentModel.findOne({orderId}).lean();
   if (!payment) return void await ctx.reply("❌ Payment gagal dibuat.");
   if (paidFromBalance) {
-    if (promoCode) await PromoCodeModel.findOneAndUpdate({ code: promoCode.trim().toUpperCase(), isActive: true }, { $inc: { usedCount: 1 }, $addToSet: { usedBy: telegramId } });
-    await queues["order-fulfillment"].add("fulfill-order", { orderId });
-    await clearCart(userId);
+    if (promoCode) await PromoCodeModel.findOneAndUpdate({ code: promoCode.trim().toUpperCase(), isActive: true }, { $inc: { usedCount: 1 }, $addToSet: { usedBy: telegramId } }).catch((error) => console.error("[checkout:promo-update-error]", error));
+    try {
+      await queues["order-fulfillment"].add("fulfill-order", { orderId });
+      console.log("[checkout:queue-added]", { orderNumber, orderId });
+    } catch (error) {
+      console.error("[checkout:queue-error]", { orderNumber, orderId, error });
+    }
+    await clearCart(userId).catch((error) => console.error("[checkout:clear-cart-error]", error));
     return void await ctx.reply(`✅ <b>Pembayaran berhasil dari saldo.</b>\n\n🧾 Order: <code>${orderNumber}</code>\n💵 Total: Rp${payment.amount.toLocaleString("id-ID")}\n\n⏳ Pesanan sedang diproses...`, { parse_mode: "HTML", reply_markup: new InlineKeyboard().text("📜 Pesanan Saya", "orders") });
   }
   try {
