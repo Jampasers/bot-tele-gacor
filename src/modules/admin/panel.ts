@@ -76,6 +76,8 @@ function mainKeyboard(): InlineKeyboard {
     .text("👥 Users", "panel:users:1")
     .row()
     .text("📋 Audit Log", "panel:audit:1")
+    .text("⚙️ Bot Settings", "panel:settings")
+    .row()
     .text("🔎 Search Product", "panel:search")
     .text("🎟️ Promo", "panel:promo")
     .row()
