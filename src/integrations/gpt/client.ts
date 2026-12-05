@@ -64,6 +64,33 @@ export class GptApiClient {
       timeout: 30_000,
       headers: apiKey ? { "X-API-Key": apiKey } : {},
     });
+
+    this.http.interceptors.request.use((config) => {
+      const startedAt = Date.now();
+      (config as typeof config & { __gptStartedAt?: number }).__gptStartedAt = startedAt;
+      console.log(
+        "[GPT API] -> " + (config.method ?? "GET").toUpperCase() + " " + (config.baseURL ?? "") + (config.url ?? ""),
+      );
+      return config;
+    });
+
+    this.http.interceptors.response.use(
+      (response) => {
+        const startedAt = (response.config as typeof response.config & { __gptStartedAt?: number }).__gptStartedAt;
+        console.log(
+          "[GPT API] <- " + response.status + " " + (response.config.method ?? "GET").toUpperCase() + " " + (response.config.baseURL ?? "") + (response.config.url ?? "") + " (" + (startedAt ? Date.now() - startedAt : "?") + "ms)",
+        );
+        return response;
+      },
+      (error) => {
+        const config = error?.config;
+        const startedAt = config?.__gptStartedAt;
+        console.error(
+          "[GPT API] !! " + (error?.response?.status ?? "ERR") + " " + (config?.method ?? "GET").toUpperCase() + " " + (config?.baseURL ?? "") + (config?.url ?? "") + " (" + (startedAt ? Date.now() - startedAt : "?") + "ms): " + (error?.message ?? "Unknown error"),
+        );
+        return Promise.reject(error);
+      },
+    );
   }
 
   async createJob(accountCount = 1, proxy?: string): Promise<GptJobSubmitResult> {
