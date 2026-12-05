@@ -794,6 +794,19 @@ bot.callbackQuery(/^panel:products:(\d+)$/i, adminOnly, async (ctx) => {
   bot.callbackQuery(/^dga_tgl_([a-f\\d]{24})_(\\d+)$/i, adminOnly, async (ctx) => {
     await ctx.answerCallbackQuery(); const id=ctx.match[1]; const p=await ProductModel.findById(id).select("isActive").lean(); if(!p)return; await ProductModel.updateOne({_id:id},{$set:{isActive:!p.isActive}}); await renderProduct(ctx,id);
   });
+  bot.callbackQuery(/^dga_category_([a-f\\d]{24})$/i, adminOnly, async (ctx) => {
+    await ctx.answerCallbackQuery();
+    const id = ctx.match[1];
+    const p = await ProductModel.findById(id).select("name category").lean();
+    if (!p) return;
+    await ask(
+      ctx,
+      { type: "edit_product", productId: id, field: "category" },
+      "📂 <b>Ubah Kategori Produk: " + escapeHtml(p.name) + "</b>\\n\\n" +
+      "📂 Kategori saat ini: <b>" + escapeHtml(p.category || "Umum") + "</b>\\n\\n" +
+      "Kirim kategori baru (maks. 100 karakter):",
+    );
+  });
   bot.callbackQuery(/^dga_price_([a-f\\d]{24})$/i, adminOnly, async (ctx) => {
     await ctx.answerCallbackQuery(); const id=ctx.match[1]; const p=await ProductModel.findById(id).select("name price").lean(); if(!p)return;
     await ask(ctx,{type:"edit_product",productId:id,field:"price"},"✏️ <b>Ubah Harga Produk: "+escapeHtml(p.name)+"</b>\nHarga saat ini: <b>Rp"+p.price.toLocaleString("id-ID")+"</b>\n\nKirimkan nominal harga baru (hanya angka):");
