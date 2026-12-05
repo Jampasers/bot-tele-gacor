@@ -2,7 +2,7 @@ import { createServer, type Server } from "node:http";
 import type { Worker } from "bullmq";
 import mongoose from "mongoose";
 import { loadConfig } from "./config/env.js";
-import { telegramBot, redis, queues, gateway } from "./bot/bot.js";
+import { telegramBot, redis, queueRedis, queues, gateway } from "./bot/bot.js";
 import { logger } from "./shared/logger.js";
 import type { QueuePayload } from "./workers/queues/index.js";
 import { startPaymentVerificationWorker, startRecoveryWorker, schedulePaymentPolling } from "./workers/processors/payments.js";
@@ -127,6 +127,7 @@ async function shutdown(signal: string): Promise<void> {
   await Promise.all(workers.map((worker) => worker.close()));
   await Promise.all(Object.values(queues).map((queue) => queue.close()));
   if (server) await new Promise<void>((resolve, reject) => server?.close((error) => error ? reject(error) : resolve()));
+  await queueRedis.quit();
   await redis.quit();
   await mongoose.disconnect();
 }
