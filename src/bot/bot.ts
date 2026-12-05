@@ -700,11 +700,6 @@ telegramBot.on("message:text", async (ctx, next) => {
   return next();
 });
 
-telegramBot.on("callback_query:data", async (ctx) => {
-  console.error("[telegram:unhandled-callback]", ctx.callbackQuery.data);
-  await ctx.answerCallbackQuery({ text: "Tombol tidak dikenali / versi bot belum ter-update.", show_alert: true }).catch(() => undefined);
-});
-
 telegramBot.callbackQuery("check", async (ctx) => { await ctx.answerCallbackQuery(); if (!ctx.from) return; await ctx.reply("Status pesanan Anda diperbarui otomatis setelah settlement GoBiz terverifikasi."); });
 telegramBot.callbackQuery("help", async (ctx) => { await ctx.answerCallbackQuery(); await ctx.reply("Pilih produk, pastikan detail pesanan, lalu bayar melalui QRIS sebelum masa berlaku habis."); });
 telegramBot.callbackQuery("admin-contact", async (ctx) => { await ctx.answerCallbackQuery(); await ctx.reply(config.ADMIN_CONTACT || "Hubungi admin toko untuk bantuan."); });
@@ -721,6 +716,11 @@ telegramBot.callbackQuery("admin-panel", adminOnly, async (ctx) => {
 });
 registerVpsUser(telegramBot, queues["vps-install"]);
 registerAdminPanel(telegramBot);
+
+telegramBot.on("callback_query:data", async (ctx) => {
+  console.error("[telegram:unhandled-callback]", ctx.callbackQuery.data);
+  await ctx.answerCallbackQuery({ text: "Tombol tidak dikenali / versi bot belum ter-update.", show_alert: true }).catch(() => undefined);
+});
 
 telegramBot.catch(async (error) => {
   const updateId = error.ctx.update.update_id;
