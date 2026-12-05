@@ -802,8 +802,8 @@ bot.callbackQuery(/^panel:products:(\d+)$/i, adminOnly, async (ctx) => {
     await ask(
       ctx,
       { type: "edit_product", productId: id, field: "category" },
-      "📂 <b>Ubah Kategori Produk: " + escapeHtml(p.name) + "</b>\\n\\n" +
-      "📂 Kategori saat ini: <b>" + escapeHtml(p.category || "Umum") + "</b>\\n\\n" +
+      "📂 <b>Ubah Kategori Produk: " + escapeHtml(p.name) + "</b>\n\n" +
+      "📂 Kategori saat ini: <b>" + escapeHtml(p.category || "Umum") + "</b>\n\n" +
       "Kirim kategori baru (maks. 100 karakter):",
     );
   });
