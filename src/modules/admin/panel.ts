@@ -948,7 +948,7 @@ bot.callbackQuery(/^panel:products:(\d+)$/i, adminOnly, async (ctx) => {
     ].join("\n"));
   });
 
-  bot.callbackQuery(/^panel:user:(\\d+)$/i, adminOnly, async (ctx) => {
+  bot.callbackQuery(/^panel:user:(\d+)$/i, adminOnly, async (ctx) => {
     await ctx.answerCallbackQuery();
     const telegramId = ctx.match[1];
     const user = await UserModel.findOne({ telegramId }).lean();
@@ -975,7 +975,7 @@ bot.callbackQuery(/^panel:products:(\d+)$/i, adminOnly, async (ctx) => {
     await ctx.reply(text, { parse_mode: "HTML", reply_markup: keyboard });
   });
 
-  bot.callbackQuery(/^panel:balance:(inc|dec):(\\d+)$/i, adminOnly, async (ctx) => {
+  bot.callbackQuery(/^panel:balance:(inc|dec):(\d+)$/i, adminOnly, async (ctx) => {
     await ctx.answerCallbackQuery();
     const mode = ctx.match[1] as "inc" | "dec";
     const telegramId = ctx.match[2];
