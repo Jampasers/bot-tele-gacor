@@ -31,6 +31,9 @@ const gateway = new GoBizGateway({
 telegramBot.use(session({ initial: (): AdminSession => ({}) }));
 
 telegramBot.use(async (ctx, next) => {
+  if (ctx.callbackQuery) {
+    console.log("[telegram:callback]", ctx.callbackQuery.data);
+  }
   const user = ctx.from;
   if (!user) return;
   const syncUser = UserModel.updateOne(
@@ -726,7 +729,7 @@ telegramBot.catch(async (error) => {
   const updateId = error.ctx.update.update_id;
   console.error("[telegram:handler-error]", error.error);
   if (error.ctx.callbackQuery) {
-    await error.ctx.answerCallbackQuery({ text: "Terjadi error di bot. Cek log server.", show_alert: true }).catch(() => undefined);
+    console.error("[telegram:callback-error]", error.ctx.callbackQuery.data);
   }
   await AuditLogModel.create({
     actorId: "system",
