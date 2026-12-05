@@ -10,6 +10,10 @@ export function createRedisConnection(url = loadConfig().REDIS_URL): Redis {
   return new Redis(url, { maxRetriesPerRequest: null, enableReadyCheck: true });
 }
 
+export function createQueueConnection(url = loadConfig().REDIS_URL): Redis {
+  return new Redis(url, { maxRetriesPerRequest: 1, enableReadyCheck: true, enableOfflineQueue: false });
+}
+
 export function createQueues(connection: Redis): Record<QueueName, Queue<QueuePayload>> {
   const options: JobsOptions = { attempts: 6, backoff: { type: "exponential", delay: 1000 }, removeOnComplete: 1000, removeOnFail: false };
   return Object.fromEntries(queueNames.map((name) => [name, new Queue<QueuePayload>(name, { connection, defaultJobOptions: options })])) as Record<QueueName, Queue<QueuePayload>>;
