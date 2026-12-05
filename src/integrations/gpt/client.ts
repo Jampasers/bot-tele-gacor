@@ -1,4 +1,15 @@
 import axios, { type AxiosInstance } from "axios";
+import { appendFileSync } from "node:fs";
+import { resolve } from "node:path";
+
+const GPT_LOG_FILE = resolve(process.cwd(), "gpt.txt");
+
+function gptLog(label: string, value: unknown): void {
+  const entry = "\n[" + new Date().toISOString() + "] " + label + "\n" +
+    (typeof value === "string" ? value : JSON.stringify(value, null, 2)) + "\n";
+  console.log(entry.trimEnd());
+  appendFileSync(GPT_LOG_FILE, entry, "utf8");
+}
 
 export interface GptJobSubmitResult {
   job_id: string;
@@ -68,29 +79,47 @@ export class GptApiClient {
     this.http.interceptors.request.use((config) => {
       const startedAt = Date.now();
       (config as typeof config & { __gptStartedAt?: number }).__gptStartedAt = startedAt;
-      console.log(
-        "[GPT API] -> " + (config.method ?? "GET").toUpperCase() + " " + (config.baseURL ?? "") + (config.url ?? ""),
-      );
+      gptLog("REQUEST", {
+        method: (config.method ?? "GET").toUpperCase(),
+        url: (config.baseURL ?? "") + (config.url ?? ""),
+        headers: config.headers,
+        body: config.data ?? null,
+      });
       return config;
     });
 
     this.http.interceptors.response.use(
       (response) => {
         const startedAt = (response.config as typeof response.config & { __gptStartedAt?: number }).__gptStartedAt;
-        console.log(
-          "[GPT API] <- " + response.status + " " + (response.config.method ?? "GET").toUpperCase() + " " + (response.config.baseURL ?? "") + (response.config.url ?? "") + " (" + (startedAt ? Date.now() - startedAt : "?") + "ms)",
-        );
+        gptLog("RESPONSE", {
+          status: response.status,
+          statusText: response.statusText,
+          method: (response.config.method ?? "GET").toUpperCase(),
+          url: (response.config.baseURL ?? "") + (response.config.url ?? ""),
+          durationMs: startedAt ? Date.now() - startedAt : null,
+          headers: response.headers,
+          body: response.data,
+        });
         return response;
       },
       (error) => {
         const config = error?.config;
         const startedAt = config?.__gptStartedAt;
-        console.error(
-          "[GPT API] !! " + (error?.response?.status ?? "ERR") + " " + (config?.method ?? "GET").toUpperCase() + " " + (config?.baseURL ?? "") + (config?.url ?? "") + " (" + (startedAt ? Date.now() - startedAt : "?") + "ms): " + (error?.message ?? "Unknown error"),
-        );
+        gptLog("ERROR", {
+          status: error?.response?.status ?? null,
+          statusText: error?.response?.statusText ?? null,
+          method: (config?.method ?? "GET").toUpperCase(),
+          url: (config?.baseURL ?? "") + (config?.url ?? ""),
+          durationMs: startedAt ? Date.now() - startedAt : null,
+          requestHeaders: config?.headers ?? null,
+          requestBody: config?.data ?? null,
+          responseHeaders: error?.response?.headers ?? null,
+          responseBody: error?.response?.data ?? null,
+          message: error?.message ?? "Unknown error",
+        });
         return Promise.reject(error);
       },
-    );
+    ); );
   }
 
   async createJob(accountCount = 1, proxy?: string): Promise<GptJobSubmitResult> {
