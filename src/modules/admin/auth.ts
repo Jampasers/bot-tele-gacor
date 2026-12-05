@@ -24,5 +24,9 @@ export async function writeAdminAudit(input: {
   resourceId: string;
   metadata?: Record<string, string | number | boolean>;
 }): Promise<void> {
-  const metadata = input.metadata ?? {};\n  await AuditLogModel.create({ ...input, metadata });\n  void sendAdminAuditLog({ ...input, metadata }).catch((error) => {\n    console.error("[audit-channel]", error);\n  });
+  const metadata = input.metadata ?? {};
+  await AuditLogModel.create({ ...input, metadata });
+  void sendAdminAuditLog({ ...input, metadata }).catch((error) => {
+    console.error("[audit-channel]", error);
+  });
 }
