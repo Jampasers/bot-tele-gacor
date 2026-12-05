@@ -127,7 +127,7 @@ telegramBot.command("id", async (ctx) => {
 
 telegramBot.on("channel_post", async (ctx) => {
   const post = ctx.channelPost;
-  if (!post.text || !/^\\/id(?:@\\w+)?(?:\\s*)$/i.test(post.text)) return;
+  if (!post.text || !/^\/id(?:@\w+)?\s*$/i.test(post.text)) return;
 
   const chat = ctx.chat;
   const lines = [
