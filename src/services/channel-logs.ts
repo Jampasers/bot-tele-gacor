@@ -70,10 +70,10 @@ export function buildForceSubPrompt(
 
   return {
     text:
-      `📢 <b>Wajib Bergabung ke Channel</b>\\n` +
-      `━━━━━━━━━━━━━━━━━━━━\\n\\n` +
-      `Untuk menggunakan bot, kamu wajib bergabung ke channel resmi terlebih dahulu.\\n\\n` +
-      `👉 <b>${escapeHtml(displayName)}</b>\\n\\n` +
+      `📢 <b>Wajib Bergabung ke Channel</b>\n` +
+      `━━━━━━━━━━━━━━━━━━━━\n\n` +
+      `Untuk menggunakan bot, kamu wajib bergabung ke channel resmi terlebih dahulu.\n\n` +
+      `👉 <b>${escapeHtml(displayName)}</b>\n\n` +
       `Setelah bergabung, klik <b>"Saya Sudah Bergabung"</b>.`,
     keyboard,
   };
@@ -94,15 +94,15 @@ export async function sendTestimonial(
   if (config.TESTIMONIAL_ENABLED === "false" || !channel) return;
 
   const text =
-    `🛍️ <b>TRANSAKSI BERHASIL</b>\\n` +
-    `━━━━━━━━━━━━━━━━━━━━\\n` +
-    `👤 <b>Pembeli:</b> ${formatUser(data.buyer)}\\n` +
-    `📦 <b>Produk:</b> ${escapeHtml(data.productName)}\\n` +
-    `🔢 <b>Jumlah:</b> ${data.quantity} item\\n` +
-    `💰 <b>Total:</b> <b>${formatPrice(data.total)}</b>\\n` +
-    `🧾 <b>Order:</b> <code>${escapeHtml(data.orderId)}</code>\\n` +
-    `⚡ <b>Status:</b> ✅ Berhasil\\n` +
-    `━━━━━━━━━━━━━━━━━━━━\\n` +
+    `🛍️ <b>TRANSAKSI BERHASIL</b>\n` +
+    `━━━━━━━━━━━━━━━━━━━━\n` +
+    `👤 <b>Pembeli:</b> ${formatUser(data.buyer)}\n` +
+    `📦 <b>Produk:</b> ${escapeHtml(data.productName)}\n` +
+    `🔢 <b>Jumlah:</b> ${data.quantity} item\n` +
+    `💰 <b>Total:</b> <b>${formatPrice(data.total)}</b>\n` +
+    `🧾 <b>Order:</b> <code>${escapeHtml(data.orderId)}</code>\n` +
+    `⚡ <b>Status:</b> ✅ Berhasil\n` +
+    `━━━━━━━━━━━━━━━━━━━━\n` +
     `<i>Terima kasih sudah berbelanja! ❤️</i>`;
 
   try {
@@ -131,19 +131,19 @@ export async function sendAuditChannelLog(
 
   const metadata = input.metadata
     ? Object.entries(input.metadata)
-        .map(([key, value]) => `\\n• <b>${escapeHtml(key)}:</b> <code>${escapeHtml(String(value))}</code>`)
+        .map(([key, value]) => `\n• <b>${escapeHtml(key)}:</b> <code>${escapeHtml(String(value))}</code>`)
         .join("")
     : "";
 
   const text =
-    `🛡️ <b>[AUDIT ADMIN]</b>\\n` +
-    `━━━━━━━━━━━━━━━━━━━━\\n` +
-    `👮 <b>Admin ID:</b> <code>${escapeHtml(input.actorId)}</code>\\n` +
-    `⚙️ <b>Action:</b> <code>${escapeHtml(input.action)}</code>\\n` +
-    `📦 <b>Resource:</b> <code>${escapeHtml(input.resource)}</code>\\n` +
+    `🛡️ <b>[AUDIT ADMIN]</b>\n` +
+    `━━━━━━━━━━━━━━━━━━━━\n` +
+    `👮 <b>Admin ID:</b> <code>${escapeHtml(input.actorId)}</code>\n` +
+    `⚙️ <b>Action:</b> <code>${escapeHtml(input.action)}</code>\n` +
+    `📦 <b>Resource:</b> <code>${escapeHtml(input.resource)}</code>\n` +
     `🆔 <b>Resource ID:</b> <code>${escapeHtml(input.resourceId)}</code>` +
     metadata +
-    `\\n━━━━━━━━━━━━━━━━━━━━`;
+    `\n━━━━━━━━━━━━━━━━━━━━`;
 
   try {
     await api.sendMessage(channel, text, {
