@@ -19,7 +19,13 @@ const envSchema = z.object({
   BOT_TOKEN: z.string().min(1),
   MONGODB_URI: z.string().min(1),
   MONGODB_DATABASE_NAME: z.string().min(1),
-  REDIS_URL: z.string().url(),
+  REDIS_URL: z.preprocess(
+    (value) => {
+      if (typeof value === "string" && value.startsWith("//")) return `rediss:${value}`;
+      return value;
+    },
+    z.string().url(),
+  ),
   ADMIN_TELEGRAM_IDS: z.string().default(""),
   PAYMENT_PROVIDER: z.literal("gobiz").default("gobiz"),
   GOPAY_MERCHANT_ID: z.string().min(1),
