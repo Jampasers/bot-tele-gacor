@@ -127,7 +127,11 @@ telegramBot.command("id", async (ctx) => {
 
 telegramBot.on("channel_post", async (ctx) => {
   const post = ctx.channelPost;
-  if (!post.text || !/^\/id(?:@\w+)?\s*$/i.test(post.text)) return;
+  const text = post.text?.trim() ?? "";
+  console.log("[telegram:channel-post]", { chatId: ctx.chat.id, text });
+
+  const command = text.split(/\s+/)[0]?.toLowerCase() ?? "";
+  if (command !== "/id" && !command.startsWith("/id@")) return;
 
   const chat = ctx.chat;
   const lines = [
@@ -139,9 +143,9 @@ telegramBot.on("channel_post", async (ctx) => {
   ];
 
   if ("title" in chat && chat.title) lines.push(`🏷️ Nama: <b>${escapeHtml(chat.title)}</b>`);
-  if ("username" in chat && chat.username) lines.push(`🔗 Username: @${escapeHtml(chat.username)}`);
+  if ("username" in chat && chat.username) lines.push(`🔗 Username: @${escapeHtml(chat.username)}</b>`.replace("</b>", ""));
 
-  await ctx.reply(lines.join("\\n"), { parse_mode: "HTML" });
+  await ctx.api.sendMessage(chat.id, lines.join("\n"), { parse_mode: "HTML" });
 });
 
 telegramBot.command("produk", async (ctx) => { await showCatalog(ctx); });
