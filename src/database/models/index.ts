@@ -344,6 +344,9 @@ export interface FulfillmentRecord {
   error?: string;
 }
 
+import { BotConfigModel as BotConfigModelFromFile } from "../../models/BotConfig.js";
+
+export const BotConfigModel = BotConfigModelFromFile;
 export const UserModel = mongoose.model<UserRecord>("User", userSchema);
 export const ProductModel = mongoose.model<ProductRecord>("Product", productSchema);
 export const DigitalStockModel = mongoose.model("DigitalStock", digitalStockSchema);
