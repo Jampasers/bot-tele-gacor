@@ -124,6 +124,26 @@ telegramBot.command("id", async (ctx) => {
   await ctx.reply(lines.join("\n"), { parse_mode: "HTML" });
 });
 
+
+telegramBot.on("channel_post", async (ctx) => {
+  const post = ctx.channelPost;
+  if (!post.text || !/^\\/id(?:@\\w+)?(?:\\s*)$/i.test(post.text)) return;
+
+  const chat = ctx.chat;
+  const lines = [
+    "🆔 <b>GET ID</b>",
+    "━━━━━━━━━━━━━━━━━━━━",
+    "",
+    `💬 Chat ID: <code>${chat.id}</code>`,
+    `📌 Chat Type: <code>${chat.type}</code>`,
+  ];
+
+  if ("title" in chat && chat.title) lines.push(`🏷️ Nama: <b>${escapeHtml(chat.title)}</b>`);
+  if ("username" in chat && chat.username) lines.push(`🔗 Username: @${escapeHtml(chat.username)}`);
+
+  await ctx.reply(lines.join("\\n"), { parse_mode: "HTML" });
+});
+
 telegramBot.command("produk", async (ctx) => { await showCatalog(ctx); });
 telegramBot.command("pesananku", async (ctx) => {
   if (!ctx.from) return;
