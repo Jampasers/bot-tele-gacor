@@ -5,6 +5,7 @@ import type { AdminContext } from "../../modules/admin/panel.js";
 import { OrderModel, PaymentModel, FulfillmentModel } from "../../database/models/index.js";
 import { StoreProvider, fulfillPaidOrder } from "../../modules/fulfillments/provider.js";
 import { createWorker, type QueuePayload } from "../queues/index.js";
+import { sendTransactionTestimonial } from "../../services/testimonial-channel.js";
 
 export function startFulfillmentWorker(connection: Redis, bot: Bot<AdminContext>): Worker<QueuePayload> {
   const provider = new StoreProvider(async (message) => {
