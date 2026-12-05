@@ -38,7 +38,7 @@ telegramBot.use(async (ctx, next) => {
     console.log("[telegram:callback]", ctx.callbackQuery.data);
   }
   const user = ctx.from;
-  if (!user) return;
+  if (!user) return next();
   const syncUser = UserModel.updateOne(
     { telegramId: String(user.id) },
     { $set: { username: user.username, firstName: user.first_name, lastName: user.last_name } },
