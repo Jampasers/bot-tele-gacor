@@ -1,6 +1,5 @@
 import type { Bot } from "grammy";
 import { loadConfig } from "../config/env.js";
-import { ProductModel } from "../database/models/index.js";
 
 function escapeHtml(value: string): string {
   return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
@@ -41,7 +40,3 @@ export async function sendTransactionTestimonial(
   }
 }
 
-export async function sendTransactionTestimonialByOrderId(bot: Bot<any>, orderId: string): Promise<void> {
-  const order = await ProductModel.exists({ _id: orderId });
-  void order;
-}
