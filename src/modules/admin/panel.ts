@@ -1,5 +1,5 @@
 import { Bot, InlineKeyboard, type Context, type SessionFlavor } from "grammy";
-import { AuditLogModel, OrderModel, ProductModel, UserModel, PromoCodeModel, DigitalStockModel } from "../../database/models/index.js";
+import { AuditLogModel, OrderModel, ProductModel, UserModel, PromoCodeModel, DigitalStockModel, BotConfigModel } from "../../database/models/index.js";
 import { adminOnly, writeAdminAudit } from "./auth.js";
 import { parseProductInput, parseStockInput } from "./input.js";
 import { handleVpsAdminAction, registerVpsAdminPanel } from "../vps/admin-actions.js";
@@ -20,7 +20,7 @@ export type AdminPanelAction =
   | { type: "search_product" }
   | { type: "search_order" }
   | { type: "add_promo" }
-  | { type: "adjust_balance"; telegramId: string; mode: "inc" | "dec" }
+  | { type: "adjust_balance"; telegramId: string; mode: "inc" | "dec" }\n  | { type: "force_sub_add" }\n  | { type: "force_sub_remove"; targetId: string }\n  | { type: "force_sub_toggle" }\n  | { type: "testimonial_set" }\n  | { type: "testimonial_toggle" }\n  | { type: "audit_channel_set" }\n  | { type: "audit_channel_toggle" }
   | { type: "vps_add" }
   | { type: "vps_edit"; imageId: string }
   | { type: "vps_url"; imageId: string; firmware: "bios" | "uefi" }
@@ -114,6 +114,53 @@ function productActions(productId: string, active: boolean, fulfillmentType: "ST
     .text("🗑️ Hapus Produk", "dga_del_" + productId + "_0")
     .row()
     .text("🔙 Kembali ke Daftar Produk", "dga_list_0");
+}
+
+async function renderBotSettings(ctx: AdminContext, edit = false): Promise<void> {
+  const config = await BotConfigModel.findOne().lean() ?? {
+    forceSubEnabled: false, forceSubTargets: [], testimonialEnabled: false, testimonialChannel: "",
+    testimonialLink: "", auditLogEnabled: false, auditLogChannel: "", auditLogLink: "",
+  };
+
+  const targets = config.forceSubTargets?.length
+    ? config.forceSubTargets.map((t, i) =>
+        `<b>${i + 1}. ${escapeHtml(t.name)}</b> — ${t.type === "group" ? "👥 Group" : "📢 Channel"}
+   <code>${escapeHtml(t.chatId)}</code> · ${t.enabled ? "🟢 ON" : "🔴 OFF"}`
+      ).join("\n")
+    : "<i>Belum ada grup/channel.</i>";
+
+  const text =
+    "⚙️ <b>BOT SETTINGS</b>\n━━━━━━━━━━━━━━━━━━━━\n\n" +
+    "🔒 <b>Must Join:</b> " + (config.forceSubEnabled ? "🟢 ON" : "🔴 OFF") + "\n" +
+    targets + "\n\n" +
+    "⭐ <b>Testimoni Channel:</b> " + (config.testimonialEnabled ? "🟢 ON" : "🔴 OFF") + "\n" +
+    (config.testimonialChannel ? "<code>" + escapeHtml(config.testimonialChannel) + "</code>" : "<i>Belum diatur.</i>") + "\n\n" +
+    "🛡️ <b>Audit Log Channel:</b> " + (config.auditLogEnabled ? "🟢 ON" : "🔴 OFF") + "\n" +
+    (config.auditLogChannel ? "<code>" + escapeHtml(config.auditLogChannel) + "</code>" : "<i>Belum diatur.</i>");
+
+  const kb = new InlineKeyboard()
+    .text(config.forceSubEnabled ? "🔴 Matikan Must Join" : "🟢 Aktifkan Must Join", "settings:force:toggle")
+    .row()
+    .text("➕ Tambah Group/Channel", "settings:force:add");
+
+  for (const target of config.forceSubTargets ?? []) {
+    kb.row().text("🗑️ Hapus " + compact(target.name, 25), "settings:force:remove:" + target._id);
+  }
+
+  kb.row()
+    .text(config.testimonialEnabled ? "🔴 Matikan Testimoni" : "🟢 Aktifkan Testimoni", "settings:testimonial:toggle")
+    .text("✏️ Set Testimoni", "settings:testimonial:set")
+    .row()
+    .text(config.auditLogEnabled ? "🔴 Matikan Audit" : "🟢 Aktifkan Audit", "settings:audit:toggle")
+    .text("✏️ Set Audit Channel", "settings:audit:set")
+    .row()
+    .text("⬅️ Panel", "panel:home");
+
+  if (edit && ctx.callbackQuery?.message) {
+    await ctx.editMessageText(text, { parse_mode: "HTML", reply_markup: kb });
+  } else {
+    await ctx.reply(text, { parse_mode: "HTML", reply_markup: kb });
+  }
 }
 
 async function renderPromos(ctx: AdminContext): Promise<void> {
@@ -373,6 +420,67 @@ async function handleAction(ctx: AdminContext, input: string): Promise<boolean> 
   const action = ctx.session.adminAction;
   if (!action) return false;
 
+  if (action.type === "force_sub_toggle") {
+    await BotConfigModel.findOneAndUpdate({}, { $set: { forceSubEnabled: !(await BotConfigModel.findOne().lean())?.forceSubEnabled } }, { upsert: true });
+    ctx.session.adminAction = undefined;
+    await renderBotSettings(ctx);
+    return true;
+  }
+  if (action.type === "force_sub_remove") {
+    await BotConfigModel.updateOne({}, { $pull: { forceSubTargets: { _id: action.targetId } } });
+    ctx.session.adminAction = undefined;
+    await renderBotSettings(ctx);
+    return true;
+  }
+  if (action.type === "force_sub_add") {
+    const parts = input.split("|").map(v => v.trim());
+    if (parts.length < 4 || !["group", "channel"].includes(parts[0]!.toLowerCase())) {
+      await ctx.reply("Format: <code>GROUP/CHANNEL | CHAT_ID | NAMA | LINK</code>", { parse_mode: "HTML" });
+      return true;
+    }
+    const [type, chatId, name, link] = parts;
+    if (!chatId || !name || !link) {
+      await ctx.reply("Semua field wajib diisi: type, chat ID, nama, link.");
+      return true;
+    }
+    await BotConfigModel.findOneAndUpdate({}, {
+      $push: { forceSubTargets: { type: type!.toLowerCase(), chatId, name, link, enabled: true } },
+    }, { upsert: true });
+    ctx.session.adminAction = undefined;
+    await ctx.reply("✅ Group/Channel Must Join berhasil ditambahkan.");
+    await renderBotSettings(ctx);
+    return true;
+  }
+  if (action.type === "testimonial_set") {
+    const parts = input.split("|").map(v => v.trim());
+    if (!parts[0]) { await ctx.reply("Format: <code>CHAT_ID | LINK</code>", { parse_mode: "HTML" }); return true; }
+    await BotConfigModel.findOneAndUpdate({}, { $set: { testimonialChannel: parts[0], testimonialLink: parts[1] ?? "" } }, { upsert: true });
+    ctx.session.adminAction = undefined;
+    await renderBotSettings(ctx);
+    return true;
+  }
+  if (action.type === "testimonial_toggle") {
+    const current = await BotConfigModel.findOne().lean();
+    await BotConfigModel.findOneAndUpdate({}, { $set: { testimonialEnabled: !current?.testimonialEnabled } }, { upsert: true });
+    ctx.session.adminAction = undefined;
+    await renderBotSettings(ctx);
+    return true;
+  }
+  if (action.type === "audit_channel_set") {
+    const parts = input.split("|").map(v => v.trim());
+    if (!parts[0]) { await ctx.reply("Format: <code>CHAT_ID | LINK</code>", { parse_mode: "HTML" }); return true; }
+    await BotConfigModel.findOneAndUpdate({}, { $set: { auditLogChannel: parts[0], auditLogLink: parts[1] ?? "" } }, { upsert: true });
+    ctx.session.adminAction = undefined;
+    await renderBotSettings(ctx);
+    return true;
+  }
+  if (action.type === "audit_channel_toggle") {
+    const current = await BotConfigModel.findOne().lean();
+    await BotConfigModel.findOneAndUpdate({}, { $set: { auditLogEnabled: !current?.auditLogEnabled } }, { upsert: true });
+    ctx.session.adminAction = undefined;
+    await renderBotSettings(ctx);
+    return true;
+  }
   if (action.type === "add_promo") {
     const parts=input.split("|").map(v=>v.trim());
     if(parts.length<6){await ctx.reply("Format: <code>KODE | FIXED/PERCENTAGE | NILAI | MIN SPEND | QUOTA | EXPIRES ISO</code>",{parse_mode:"HTML"});return true;}
@@ -804,6 +912,43 @@ export function registerAdminPanel(bot: Bot<AdminContext>): void {
     await ctx.answerCallbackQuery();
     ctx.session.adminAction = undefined;
     await renderHome(ctx, true);
+  });
+
+  bot.callbackQuery("panel:settings", adminOnly, async (ctx) => { await ctx.answerCallbackQuery(); await renderBotSettings(ctx); });
+  bot.callbackQuery("settings:force:toggle", adminOnly, async (ctx) => {
+    await ctx.answerCallbackQuery();
+    const current = await BotConfigModel.findOne().lean();
+    await BotConfigModel.findOneAndUpdate({}, { $set: { forceSubEnabled: !current?.forceSubEnabled } }, { upsert: true });
+    await renderBotSettings(ctx);
+  });
+  bot.callbackQuery("settings:force:add", adminOnly, async (ctx) => {
+    await ctx.answerCallbackQuery();
+    await ask(ctx, { type: "force_sub_add" }, "🔒 <b>Tambah Must Join</b>\n\nFormat: <code>GROUP/CHANNEL | CHAT_ID | NAMA | LINK</code>\nContoh: <code>GROUP | -100123456 | Komunitas | https://t.me/komunitas</code>");
+  });
+  bot.callbackQuery(/^settings:force:remove:([a-f0-9]{24})$/i, adminOnly, async (ctx) => {
+    await ctx.answerCallbackQuery({ text: "Dihapus." });
+    await BotConfigModel.updateOne({}, { $pull: { forceSubTargets: { _id: ctx.match[1] } } });
+    await renderBotSettings(ctx);
+  });
+  bot.callbackQuery("settings:testimonial:toggle", adminOnly, async (ctx) => {
+    await ctx.answerCallbackQuery();
+    const current = await BotConfigModel.findOne().lean();
+    await BotConfigModel.findOneAndUpdate({}, { $set: { testimonialEnabled: !current?.testimonialEnabled } }, { upsert: true });
+    await renderBotSettings(ctx);
+  });
+  bot.callbackQuery("settings:testimonial:set", adminOnly, async (ctx) => {
+    await ctx.answerCallbackQuery();
+    await ask(ctx, { type: "testimonial_set" }, "⭐ <b>Set Testimoni Channel</b>\n\nFormat: <code>CHAT_ID | LINK</code>");
+  });
+  bot.callbackQuery("settings:audit:toggle", adminOnly, async (ctx) => {
+    await ctx.answerCallbackQuery();
+    const current = await BotConfigModel.findOne().lean();
+    await BotConfigModel.findOneAndUpdate({}, { $set: { auditLogEnabled: !current?.auditLogEnabled } }, { upsert: true });
+    await renderBotSettings(ctx);
+  });
+  bot.callbackQuery("settings:audit:set", adminOnly, async (ctx) => {
+    await ctx.answerCallbackQuery();
+    await ask(ctx, { type: "audit_channel_set" }, "🛡️ <b>Set Audit Log Channel</b>\n\nFormat: <code>CHAT_ID | LINK</code>");
   });
 
   bot.callbackQuery("panel:promo", adminOnly, async (ctx) => { await ctx.answerCallbackQuery(); await renderPromos(ctx); });
