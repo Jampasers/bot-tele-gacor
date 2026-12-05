@@ -1,5 +1,5 @@
 import type { Bot } from "grammy";
-import { loadConfig } from "../config/env.js";
+import { BotConfigModel } from "../database/models/index.js";
 
 function escapeHtml(value: string): string {
   return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
@@ -14,13 +14,12 @@ export async function sendTransactionTestimonial(
     items: Array<{ name: string; quantity: number }>;
   },
 ): Promise<void> {
-  const config = loadConfig();
-  if (!config.TESTIMONIAL_ENABLED || !config.TESTIMONIAL_CHANNEL) return;
+  const config = await BotConfigModel.findOne().lean();
+  if (!config?.testimonialEnabled || !config.testimonialChannel) return;
 
   const user = order.userId as { telegramId?: string };
-  const product = order.items[0];
-  const buyer = user?.telegramId ? `<code>${user.telegramId.slice(0, 4)}****</code>` : "<i>Unknown</i>";
   const items = order.items.map((item) => `• ${escapeHtml(item.name)} × ${item.quantity}`).join("\n");
+  const buyer = user?.telegramId ? `<code>${user.telegramId.slice(0, 4)}****</code>` : "<i>Unknown</i>";
 
   const text =
     `🌟 <b>TRANSAKSI BERHASIL</b> 🌟\n` +
@@ -34,9 +33,8 @@ export async function sendTransactionTestimonial(
     `<i>Terima kasih telah berbelanja 🙏</i>`;
 
   try {
-    await bot.api.sendMessage(config.TESTIMONIAL_CHANNEL, text, { parse_mode: "HTML" });
+    await bot.api.sendMessage(config.testimonialChannel, text, { parse_mode: "HTML" });
   } catch (error) {
     console.error("[testimonial] failed:", error);
   }
 }
-
