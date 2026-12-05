@@ -421,14 +421,18 @@ async function startCheckout(ctx: Context, requestedItems: {productId:string; qu
   if (existing) return void await ctx.reply(`Pesanan ${existing.orderNumber} sudah dibuat.`);
   const orderNumber = `ORD-${crypto.randomUUID().replaceAll("-", "").slice(0, 8).toUpperCase()}`;
   const mongoOrderId = new mongoose.Types.ObjectId();
+  console.log("[checkout:session:start]", { telegramId, orderNumber, userId });
   const sessionDb = await mongoose.startSession();
+  console.log("[checkout:session:ready]", { orderNumber });
   const reservedByProduct: {productId:string; values:string[]}[] = [];
   let baseAmount = 0;
   let orderId = "";
   let paidFromBalance = false;
   const expiresAt = new Date(Date.now() + config.PAYMENT_EXPIRY_MINUTES * 60_000);
   try {
+    console.log("[checkout:transaction:start]", { orderNumber });
     await sessionDb.withTransaction(async () => {
+      console.log("[checkout:transaction:body]", { orderNumber });
       const items: {productId: mongoose.Types.ObjectId; name: string; unitPrice: number; quantity: number}[] = [];
       for (const requested of requestedItems) {
         const product = await ProductModel.findOne({ _id: requested.productId, isActive:true }).session(sessionDb).lean();
@@ -453,19 +457,21 @@ async function startCheckout(ctx: Context, requestedItems: {productId:string; qu
         items.push({productId:product._id, name:product.name, unitPrice:pricing.unitPrice, quantity:requested.quantity});
         baseAmount += pricing.totalPrice;
       }
+      console.log("[checkout:transaction:stock-done]", { orderNumber, baseAmount });
       const order = await OrderModel.create([{
         _id:mongoOrderId, orderNumber, userId: new mongoose.Types.ObjectId(userId), items,
         reservedStock: reservedByProduct.flatMap((x)=>x.values), subtotal:baseAmount, total:Math.max(1, baseAmount - Math.max(0, promoDiscountAmount)), promoCode:promoCode?.trim().toUpperCase(), promoDiscount:Math.max(0, promoDiscountAmount), expiresAt, idempotencyKey,
       }], {session:sessionDb});
       orderId = String(order[0]!._id);
+      console.log("[checkout:transaction:order-created]", { orderNumber, orderId });
       const discountedBaseAmount = Math.max(1, baseAmount - Math.max(0, promoDiscountAmount));
       const balanceDebit = await UserModel.updateOne(
         { _id: new mongoose.Types.ObjectId(userId), balance: { $gte: discountedBaseAmount } },
         { $inc: { balance: -discountedBaseAmount } },
         { session: sessionDb },
       );
-      if (balanceDebit.modifiedCount === 1) {
-        const payment = await PaymentModel.create([{
+      console.log("[checkout:transaction:balance-check]", { orderNumber, modifiedCount: balanceDebit.modifiedCount });
+      if (balanceDebit.modifiedCount === 1) {        const payment = await PaymentModel.create([{
           orderId: order[0]!._id, provider:"balance", providerReference:orderNumber, merchantId:config.GOPAY_MERCHANT_ID,
           amount:discountedBaseAmount, baseAmount:discountedBaseAmount, uniqueCode:0, status:"PAID", paidAt:new Date(), expiresAt, qrisPayload:"", qrisImage:"",
         }], {session:sessionDb});
@@ -482,7 +488,9 @@ async function startCheckout(ctx: Context, requestedItems: {productId:string; qu
         await OrderModel.updateOne({_id:order[0]!._id},{$set:{paymentId:payment[0]!._id}},{session:sessionDb});
       }
     });
+    console.log("[checkout:transaction:done]", { orderNumber, orderId, paidFromBalance });
   } catch (error) {
+    console.error("[checkout:error]", { orderNumber, error: error instanceof Error ? error.message : String(error) });
     const message = error instanceof Error && error.message === "INSUFFICIENT_STOCK" ? "Stok tidak cukup." : "Checkout gagal: " + (error instanceof Error ? error.message : "unknown");
     return void await ctx.reply("❌ " + message);
   } finally { if (sessionDb.inTransaction()) await sessionDb.abortTransaction().catch(()=>{}); await sessionDb.endSession().catch(()=>{}); }
