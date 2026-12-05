@@ -8,7 +8,7 @@ import { allocateUniqueAmount } from "../modules/payments/settlement.js";
 import { applySettlement } from "../modules/payments/apply-settlement.js";
 import { adminOnly, writeAdminAudit } from "../modules/admin/auth.js";
 import { openAdminPanel, registerAdminPanel, type AdminContext, type AdminSession } from "../modules/admin/panel.js";
-import { createQueues, createRedisConnection } from "../workers/queues/index.js";
+import { createQueues, createRedisConnection, createQueueConnection } from "../workers/queues/index.js";
 import { registerVpsUser, showVpsCatalog } from "../modules/vps/user.js";
 import { mainKeyboard } from "./keyboards.js";
 import { getTotpForStock } from "../modules/products/totp.js";
@@ -21,7 +21,8 @@ function escapeHtml(value: string): string {
 const config = loadConfig();
 const telegramBot = new Bot<AdminContext>(config.BOT_TOKEN);
 const redis = createRedisConnection(config.REDIS_URL);
-const queues = createQueues(redis);
+const queueRedis = createQueueConnection(config.REDIS_URL);
+const queues = createQueues(queueRedis);
 const gateway = new GoBizGateway({
   merchantId: config.GOPAY_MERCHANT_ID,
   staticPayload: config.QRIS_STATIC_PAYLOAD ?? "",
@@ -760,4 +761,4 @@ telegramBot.catch(async (error) => {
   }).catch(() => undefined);
 });
 
-export { telegramBot, redis, queues, gateway };
+export { telegramBot, redis, queueRedis, queues, gateway };
