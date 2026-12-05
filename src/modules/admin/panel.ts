@@ -8,7 +8,7 @@ import { WarrantyClaimModel } from "../../database/models/index.js";
 
 export type AdminPanelAction =
   | { type: "add_product" }
-  | { type: "edit_product"; productId: string; field?: "price" | "description" | "deliveryMessage" | "warranty" | "maxClaims" }
+  | { type: "edit_product"; productId: string; field?: "price" | "category" | "description" | "deliveryMessage" | "warranty" | "maxClaims" }
   | { type: "add_stock"; productId: string }
   | { type: "remove_stock"; productId: string }
   | { type: "bulk_add"; productId: string }
@@ -97,6 +97,8 @@ function productActions(productId: string, active: boolean, fulfillmentType: "ST
     .text("📦 📋 Kelola & Ambil Stok", "dga_stk_view_" + productId + "_0")
     .row()
     .text("✏️ 💰 Ubah Harga", "dga_price_" + productId)
+    .text("📂 Ubah Kategori", "dga_category_" + productId)
+    .row()
     .text("🏷️ Atur Diskon Grosir", "dga_bulk_" + productId + "_0")
     .row()
     .text("✏️ 📝 Ubah Deskripsi", "dga_desc_" + productId)
@@ -401,7 +403,7 @@ async function handleAction(ctx: AdminContext, input: string): Promise<boolean> 
   }
 
   if (action.type === "edit_product") {
-    const product = await ProductModel.findById(action.productId).select("name price description deliveryMessage warrantyDuration warrantyUnit maxClaims isActive fulfillmentType").lean();
+    const product = await ProductModel.findById(action.productId).select("name category price description deliveryMessage warrantyDuration warrantyUnit maxClaims isActive fulfillmentType").lean();
     if (!product) {
       ctx.session.adminAction = undefined;
       await ctx.reply("Produk tidak ditemukan.");
@@ -414,6 +416,8 @@ async function handleAction(ctx: AdminContext, input: string): Promise<boolean> 
         parse_mode: "HTML",
         reply_markup: new InlineKeyboard()
           .text("💰 Harga", "panel:edit:" + action.productId + ":price")
+          .text("📂 Kategori", "panel:edit:" + action.productId + ":category")
+          .row()
           .text("📝 Deskripsi", "panel:edit:" + action.productId + ":description")
           .row()
           .text("💬 Delivery Message", "panel:edit:" + action.productId + ":deliveryMessage")
@@ -428,7 +432,15 @@ async function handleAction(ctx: AdminContext, input: string): Promise<boolean> 
 
     let update: Record<string, unknown>;
     let label: string;
-    if (field === "price") {
+    if (field === "category") {
+      const value = input.trim();
+      if (!value || value.length > 100) {
+        await ctx.reply("Kategori tidak valid. Kirim 1–100 karakter.");
+        return true;
+      }
+      update = { category: value };
+      label = "kategori";
+    } else if (field === "price") {
       const value = Number(input.trim());
       if (!Number.isSafeInteger(value) || value < 0) {
         await ctx.reply("Harga tidak valid. Kirim angka, misalnya <code>15000</code>.", { parse_mode: "HTML" });
