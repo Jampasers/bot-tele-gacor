@@ -524,7 +524,12 @@ telegramBot.callbackQuery(/^dg_buy_([a-f\d]{24})_(\d+)_(\d+)$/i, async (ctx) => 
 });
 
 telegramBot.callbackQuery(/^buy:([a-f\d]{24}):(\d{1,3})(?::promo:([A-Z0-9_-]+))?$/i, async (ctx) => {
-  await ctx.answerCallbackQuery();
+  console.log("[telegram:buy:start]", ctx.callbackQuery?.id, ctx.callbackQuery?.data);
+  await Promise.race([
+    ctx.answerCallbackQuery(),
+    new Promise<void>((resolve) => setTimeout(resolve, 1500)),
+  ]).catch((error) => console.error("[telegram:buy:answer-error]", error));
+  console.log("[telegram:buy:after-answer]", ctx.callbackQuery?.id);
   if (!ctx.from) return;
   const quantity = Number(ctx.match[2]);
   if (!Number.isSafeInteger(quantity) || quantity < 1) return void await ctx.reply("Jumlah tidak valid.");
@@ -532,7 +537,9 @@ telegramBot.callbackQuery(/^buy:([a-f\d]{24}):(\d{1,3})(?::promo:([A-Z0-9_-]+))?
   if (!user) return void await ctx.reply("Data user belum tersedia.");
   let discount=0; let promoCode:string|undefined;
   if(ctx.match[3]){ promoCode=decodeURIComponent(ctx.match[3]); const product=await ProductModel.findById(ctx.match[1]).lean(); if(product){const pricing=calculatePricing(product,quantity);const validation=await validatePromo(promoCode,String(ctx.from.id),pricing.totalPrice);if(!validation.valid)return void await ctx.reply(validation.message,{parse_mode:"HTML"});discount=validation.discountAmount;} }
+  console.log("[telegram:buy:checkout]", ctx.match[1], quantity, discount);
   await startCheckout(ctx, [{productId:ctx.match[1], quantity}], String(user._id), discount, promoCode);
+  console.log("[telegram:buy:done]", ctx.callbackQuery?.id);
 });
 
 telegramBot.callbackQuery(/^(?:dg_chk_|dg_chkpay_)(.+)$/i, async (ctx) => {
