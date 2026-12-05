@@ -72,7 +72,7 @@ export class GptApiClient {
   constructor(baseUrl: string, apiKey?: string) {
     this.http = axios.create({
       baseURL: baseUrl.replace(/\/$/, "") + "/api/v1",
-      timeout: 30_000,
+      timeout: 120_000,
       headers: apiKey ? { "X-API-Key": apiKey } : {},
     });
 
