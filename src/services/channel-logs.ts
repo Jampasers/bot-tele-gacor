@@ -39,7 +39,7 @@ export async function checkForceSub(api: Api, userId: number | string): Promise<
     config.FORCE_SUB_LINK?.trim() ||
     (channel.startsWith("@") ? `https://t.me/${channel.slice(1)}` : "");
 
-  if (config.FORCE_SUB_ENABLED === "false" || !channel) {
+  if (!config.FORCE_SUB_ENABLED || !channel) {
     return { isMember: true, channelName, channelLink, channelId: channel };
   }
 
@@ -91,7 +91,7 @@ export async function sendTestimonial(
 ): Promise<void> {
   const config = loadConfig();
   const channel = config.TESTIMONIAL_CHANNEL?.trim();
-  if (config.TESTIMONIAL_ENABLED === "false" || !channel) return;
+  if (!config.TESTIMONIAL_ENABLED || !channel) return;
 
   const text =
     `🛍️ <b>TRANSAKSI BERHASIL</b>\n` +
@@ -126,8 +126,8 @@ export async function sendAuditChannelLog(
   },
 ): Promise<void> {
   const config = loadConfig();
-  const channel = config.LOG_CHANNEL?.trim();
-  if (config.LOG_CHANNEL_ENABLED === "false" || !channel) return;
+  const channel = (config.LOG_CHANNEL?.trim() || config.AUDIT_LOG_CHANNEL?.trim());
+  if ((!config.LOG_CHANNEL_ENABLED && !config.AUDIT_LOG_CHANNEL_ENABLED) || !channel) return;
 
   const metadata = input.metadata
     ? Object.entries(input.metadata)
