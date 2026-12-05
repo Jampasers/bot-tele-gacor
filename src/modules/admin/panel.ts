@@ -20,7 +20,14 @@ export type AdminPanelAction =
   | { type: "search_product" }
   | { type: "search_order" }
   | { type: "add_promo" }
-  | { type: "adjust_balance"; telegramId: string; mode: "inc" | "dec" }\n  | { type: "force_sub_add" }\n  | { type: "force_sub_remove"; targetId: string }\n  | { type: "force_sub_toggle" }\n  | { type: "testimonial_set" }\n  | { type: "testimonial_toggle" }\n  | { type: "audit_channel_set" }\n  | { type: "audit_channel_toggle" }
+  | { type: "adjust_balance"; telegramId: string; mode: "inc" | "dec" }
+  | { type: "force_sub_add" }
+  | { type: "force_sub_remove"; targetId: string }
+  | { type: "force_sub_toggle" }
+  | { type: "testimonial_set" }
+  | { type: "testimonial_toggle" }
+  | { type: "audit_channel_set" }
+  | { type: "audit_channel_toggle" }
   | { type: "vps_add" }
   | { type: "vps_edit"; imageId: string }
   | { type: "vps_url"; imageId: string; firmware: "bios" | "uefi" }
