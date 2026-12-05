@@ -22,7 +22,22 @@ export async function pollUntilDone(
       throw new Error(`GPT poll timeout: job ${jobId} exceeded ${timeoutMs}ms`);
     }
 
-    const job = await client.getJob(jobId);
+    let job: GptJobDetail;
+    try {
+      job = await client.getJob(jobId);
+    } catch (error) {
+      const code = (error as { code?: string })?.code;
+      const message = error instanceof Error ? error.message : String(error);
+      const transient = code === "ECONNABORTED" || code === "ETIMEDOUT" || message.includes("timeout");
+
+      if (transient && Date.now() < deadline) {
+        console.warn("[gpt:poll:retry]", { jobId, message });
+        await new Promise<void>((resolve) => setTimeout(resolve, intervalMs));
+        continue;
+      }
+
+      throw error;
+    }
 
     if (opts.onProgress) {
       opts.onProgress(job);
