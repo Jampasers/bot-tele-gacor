@@ -1,11 +1,23 @@
 import { Worker } from "bullmq";
 import { Redis } from "ioredis";
-import { Bot } from "grammy";
+import { Bot, InlineKeyboard } from "grammy";
 import type { AdminContext } from "../../modules/admin/panel.js";
 import { OrderModel, PaymentModel, FulfillmentModel } from "../../database/models/index.js";
 import { StoreProvider, fulfillPaidOrder } from "../../modules/fulfillments/provider.js";
 import { createWorker, type QueuePayload } from "../queues/index.js";
 import { sendTransactionTestimonial } from "../../services/testimonial-channel.js";
+
+function formatPrice(amount: number): string {
+  return new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", maximumFractionDigits: 0 }).format(amount);
+}
+
+function formatDate(date: Date): string {
+  return new Intl.DateTimeFormat("id-ID", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }).format(date);
+}
+
+function escapeHtml(value: string): string {
+  return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+}
 
 export function startFulfillmentWorker(connection: Redis, bot: Bot<AdminContext>): Worker<QueuePayload> {
   const provider = new StoreProvider(async (message) => {
@@ -20,7 +32,35 @@ export function startFulfillmentWorker(connection: Redis, bot: Bot<AdminContext>
     const order = await OrderModel.findById(payload.orderId).populate("userId", "telegramId firstName username").lean();
     const user = order?.userId as unknown as { telegramId?: string } | undefined;
     if (!order || !user?.telegramId) return;
-    await bot.api.sendMessage(Number(user.telegramId), `Pembayaran berhasil dan pesanan #${order.orderNumber} telah dipenuhi. Hasil: ${result.join("\n")}`);
+    const resultText = result.join("\n\n");
+    const qtyText = order.items.length === 1 && order.items[0]?.quantity > 1
+      ? ` (${order.items[0].quantity} item)`
+      : "";
+    const itemLines = order.items.map((item) =>
+      `📦 <b>Produk:</b> ${escapeHtml(item.name)}${item.quantity > 1 ? ` (${item.quantity} item)` : ""}\n` +
+      `🔢 <b>Jumlah:</b> ${item.quantity} item`
+    ).join("\n\n");
+
+    const successCaption =
+      `🎉 <b>Pembelian Berhasil & Lunas!</b>\n` +
+      `${"─".repeat(30)}\n\n` +
+      itemLines + `\n` +
+      `🆔 <b>Order ID:</b> <code>${escapeHtml(order.orderNumber)}</code>\n` +
+      `💰 <b>Total Harga:</b> ${formatPrice(order.total)}\n` +
+      `📅 <b>Waktu:</b> ${formatDate(order.createdAt)}\n\n` +
+      `🔑 <b>DATA PRODUK / AKUN${qtyText}:</b>\n` +
+      `<code>${escapeHtml(resultText || "—")}</code>\n\n` +
+      `⚠️ <i>Harap simpan data di atas. Kamu juga bisa melihatnya kapan saja di menu Riwayat Pesanan.</i>`;
+
+    const keyboard = new InlineKeyboard()
+      .text("📜 Riwayat Pesanan", "orders")
+      .row()
+      .text("🛍️ Belanja Lagi", "catalog");
+
+    await bot.api.sendMessage(Number(user.telegramId), successCaption, {
+      parse_mode: "HTML",
+      reply_markup: keyboard,
+    });
     void sendTransactionTestimonial(bot, order).catch((error) => console.error("[testimonial] failed:", error));
   } });
 }
