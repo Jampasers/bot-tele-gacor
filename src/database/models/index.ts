@@ -360,4 +360,40 @@ export const VpsInstallOrderModel = mongoose.model<VpsInstallOrderRecord>("VpsIn
 export const AuditLogModel = mongoose.model("AuditLog", auditLogSchema);
 export const WalletLedgerModel = mongoose.model("WalletLedger", walletLedgerSchema);
 export const PromoCodeModel = mongoose.model("PromoCode", promoCodeSchema);
+
 export const RestockAlertModel = mongoose.model("RestockAlert", restockAlertSchema);
+
+export async function ensureWalletLedgerIndexes(): Promise<boolean> {
+  const collection = WalletLedgerModel.collection;
+  const indexes = await collection.indexes();
+  let repaired = false;
+
+  for (const field of ["paymentId", "referenceId"] as const) {
+    const existing = indexes.find((candidate) => {
+      const key = candidate.key as Record<string, unknown>;
+      return Object.keys(key).length === 1 && key[field] === 1;
+    });
+    const isCorrect = existing?.unique === true && existing.sparse === true;
+
+    if (isCorrect) continue;
+
+    if (existing?.name) {
+      await collection.dropIndex(existing.name);
+    }
+
+    // Null has the same unique-index key as a missing value in a non-sparse
+    // index. These fields are optional, so remove legacy explicit nulls.
+    await collection.updateMany(
+      { [field]: { $type: 10 } },
+      { $unset: { [field]: "" } },
+    );
+
+    await collection.createIndex(
+      { [field]: 1 },
+      { unique: true, sparse: true, name: `${field}_1` },
+    );
+    repaired = true;
+  }
+
+  return repaired;
+}
