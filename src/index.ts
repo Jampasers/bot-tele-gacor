@@ -9,7 +9,7 @@ import { startPaymentVerificationWorker, startRecoveryWorker, schedulePaymentPol
 import { startFulfillmentWorker, startNotificationWorker } from "./workers/processors/orders.js";
 import { startVpsWorker } from "./workers/processors/vps.js";
 import { seedVpsImages } from "./modules/vps/catalog.js";
-import { ProductModel } from "./database/models/index.js";
+import { ProductModel, ensureWalletLedgerIndexes } from "./database/models/index.js";
 
 const config = loadConfig();
 const role = process.env.APP_ROLE ?? "all";
@@ -22,6 +22,11 @@ async function start(): Promise<void> {
   logger.info("Connecting to MongoDB");
   await mongoose.connect(config.MONGODB_URI, { dbName: config.MONGODB_DATABASE_NAME });
   logger.info("MongoDB connected");
+
+  const walletLedgerIndexesRepaired = await ensureWalletLedgerIndexes();
+  if (walletLedgerIndexesRepaired) {
+    logger.info("Legacy wallet ledger indexes repaired");
+  }
 
   const legacyProducts = await ProductModel.updateMany(
     {
