@@ -90,6 +90,31 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
   bot.callbackQuery(/^vps:start:([a-f\d]{24})$/i, async (ctx) => {
     await ctx.answerCallbackQuery();
     ctx.session.vpsImageId = ctx.match[1];
+
+    // Saat user mengganti image, reuse koneksi VPS yang sudah diisi sebelumnya.
+    if (ctx.session.vpsHost && ctx.session.vpsUsername && ctx.session.vpsPassword !== undefined) {
+      ctx.session.vpsAction = undefined;
+      await ctx.reply("🔍 Mengecek image baru dengan koneksi VPS yang sama...");
+      try {
+        const result = await preflightCurrent(ctx);
+        if (!result) return;
+        const failures = checkImageCompatibility(result.image, result.preflight);
+        await ctx.reply(formatPreflight(result.image, result.preflight, failures), {
+          parse_mode: "HTML",
+          reply_markup: failures.length
+            ? optionsKeyboard(ctx.session.vpsOrderId)
+            : new InlineKeyboard()
+                .text("💳 Bayar & Install", "vps:pay")
+                .row()
+                .text("🪟 Ganti Image", "vps:change-image")
+                .text("🖥️ Ganti VPS", "vps:change-vps"),
+        });
+      } catch (error: unknown) {
+        await ctx.reply("❌ SSH/preflight gagal: " + (error instanceof Error ? error.message : String(error)));
+      }
+      return;
+    }
+
     ctx.session.vpsAction = "choose_ip";
     await ctx.reply("🔐 <b>VPS CONNECTION</b>\n\nKirim IP/hostname VPS.\nContoh: <code>123.123.123.123</code>", { parse_mode: "HTML" });
   });
