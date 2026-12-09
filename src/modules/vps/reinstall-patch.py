@@ -34,9 +34,10 @@ bootstrap = r'''
         arm64) _danka_arch=arm64 ;;
         *) warn "Unknown Windows architecture '$_danka_arch'; assuming amd64 for OOBE answer file."; _danka_arch=amd64 ;;
     esac
-    _danka_panther=$(get_path_in_correct_case "$os_dir/Windows/Panther")
+    # Keep the embedded answer file separate from Panther's cached/annotated unattend.xml.
+    _danka_panther=$(get_path_in_correct_case "$os_dir/Windows/Panther/Unattend")
     mkdir -p "$_danka_panther"
-    _danka_unattend=$(get_path_in_correct_case "$_danka_panther/unattend.xml")
+    _danka_unattend=$(get_path_in_correct_case "$_danka_panther/Unattend.xml")
     if [ -f "$_danka_unattend" ]; then
         cp -p "$_danka_unattend" "$_danka_unattend.danka-backup"
     fi
