@@ -110,7 +110,7 @@ export async function installVps(orderId: string, report: (progress: number, ste
   await report(12, "installer_prepare", "Preparing pinned reinstall.sh installer");
   const state = "/root/.danka-vps-installer/" + orderId;
   const installerPassword = randomBytes(24).toString("hex");
-  const patchCommit = "ed2a6ba8371d54913b9dec75f37531333b2e7782";
+  const patchCommit = "015f9b494ed7578828eb4584a08b383d80f33b02";
   const script = [
     "set -eu",
     "umask 077",
@@ -125,7 +125,7 @@ export async function installVps(orderId: string, report: (progress: number, ste
     '  if [ -f "$state/prepared" ]; then echo __DANKA_PREPARED__; exit 0; fi',
     '  if [ -f "$state/failed" ]; then rm -f "$state/failed"; else echo __DANKA_RUNNING__; exit 0; fi',
     "fi",
-    "trap 'touch \"$state/failed\"" EXIT",
+    "trap 'touch \"$state/failed\"' EXIT",
     'curl --connect-timeout 20 --max-time 180 -fLo /root/reinstall.sh "https://raw.githubusercontent.com/bin456789/reinstall/$installer_commit/reinstall.sh"',
     'curl --connect-timeout 20 --max-time 60 -fLo /root/reinstall-patch.py "https://raw.githubusercontent.com/Jampasers/bot-tele-gacor/$patch_commit/src/modules/vps/reinstall-patch.py"',
     'sed -i "/^confhome=/s|/main$|/$installer_commit|" /root/reinstall.sh',
