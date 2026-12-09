@@ -99,10 +99,16 @@ export async function installVps(orderId: string, report: (progress: number, ste
   };
 
   await report(5, "ssh_check", "Connecting to VPS via SSH");
-  const preflight = await preflightVps(target);
+  let preflight: VpsPreflight;
+  try {
+    preflight = await preflightVps(target);
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : String(error);
+    throw new Error("VPS_PREFLIGHT_FAILED:" + message);
+  }
   const url = imageForFirmware(image, preflight.firmware);
   const failures = checkImageCompatibility(image, preflight);
-  if (failures.length) throw new Error(failures.join(" "));
+  if (failures.length) throw new Error("VPS_PREFLIGHT_FAILED:" + failures.join(" "));
   if (!/^\/dev\/[A-Za-z0-9._-]+$/.test(preflight.rootDisk)) {
     throw new Error("Root block disk could not be identified safely; installation was not started.");
   }
