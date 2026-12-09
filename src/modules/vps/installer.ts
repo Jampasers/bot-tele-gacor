@@ -158,9 +158,16 @@ export async function installVps(orderId: string, report: (progress: number, ste
     throw new Error("Installer was prepared, but reboot could not be confirmed.");
   }
 
-  await report(88, "waiting_boot", "Waiting for Windows to boot");
-  await waitForTcpPort(order.sshHost, 3389, 10 * 60_000);
-  await report(94, "rdp_port", "RDP port 3389 is reachable");
+  // Match the legacy bot behavior: rebooting into Windows can take a long time.
+  // Do not fail/refund merely because RDP is not open during the first few minutes.
+  // Keep this worker alive while Windows finishes boot/OOBE and enables RDP.
+  await report(88, "waiting_boot", "Waiting for Windows to boot and become RDP-ready");
+  await waitForTcpPort(order.sshHost, 3389, 90 * 60_000);
+  // Require two consecutive successful probes, like the legacy monitoring flow,
+  // so a transient listener does not mark the VPS READY prematurely.
+  await new Promise((resolve) => setTimeout(resolve, 5000));
+  await waitForTcpPort(order.sshHost, 3389, 30_000);
+  await report(94, "rdp_port", "RDP port 3389 is reachable and stable");
 
   if (image.rdpUsername && image.rdpPasswordEncrypted) {
     const rdpPassword = decryptSecret(image.rdpPasswordEncrypted);
