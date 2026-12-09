@@ -44,15 +44,16 @@ export async function preflightVps(target: SshTarget): Promise<VpsPreflight> {
   const raw = await execSsh(target, [
     "set -eu",
     "firmware=\"bios\"; test -d /sys/firmware/efi && firmware=\"uefi\" || true",
-    "root=$(findmnt -no SOURCE / || true)",
-    "pk=$(lsblk -no PKNAME \"$root\" 2>/dev/null || true)",
-    "disk=\"\"; type=\"\"; size=0",
-    "if [ -n \"$pk\" ]; then disk=\"/dev/$pk\"; type=$(lsblk -no TYPE \"$disk\" 2>/dev/null || true); size=$(lsblk -b -dn -o SIZE \"$disk\" 2>/dev/null || echo 0); fi",
+    "root_source=$(findmnt -n -o SOURCE -T / || true)",
+    "root_source=\${root_source%%\\[*}",
+    "disk=$(lsblk -srnpo NAME,TYPE \"$root_source\" 2>/dev/null | while read -r name type; do [ \"$type\" = \"disk\" ] && printf '%s\\n' \"$name\"; done | sort -u)",
+    "set -- $disk; if [ \"$#\" -ne 1 ]; then disk=\"\"; fi",
+    "size=0; if [ -n \"$disk\" ]; then size=$(lsblk -bdrn -o SIZE \"$disk\" 2>/dev/null || echo 0); fi",
     "ram=$(awk '/MemTotal:/ {print $2*1024}' /proc/meminfo)",
     "cpu=$(nproc)",
     "arch=$(uname -m)",
-    "tools=1; command -v curl >/dev/null 2>&1 || tools=0; command -v zstd >/dev/null 2>&1 || tools=0; command -v dd >/dev/null 2>&1 || tools=0",
-    "direct=0; [ \"$type\" = \"disk\" ] && direct=1 || true",
+    "tools=1; command -v curl >/dev/null 2>&1 || tools=0; command -v bash >/dev/null 2>&1 || tools=0",
+    "direct=0; [ -n \"$disk\" ] && [ -b \"$disk\" ] && direct=1 || true",
     "printf '{\"firmware\":\"%s\",\"diskBytes\":%s,\"ramBytes\":%s,\"cpuCores\":%s,\"architecture\":\"%s\",\"rootDisk\":\"%s\",\"directDisk\":\"%s\",\"toolsReady\":\"%s\"}\\n' \"$firmware\" \"$size\" \"$ram\" \"$cpu\" \"$arch\" \"$disk\" \"$direct\" \"$tools\"",
   ].join("\n"));
   return parsePreflight(raw);
