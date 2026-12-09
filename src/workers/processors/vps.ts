@@ -1,6 +1,6 @@
 import { Worker } from "bullmq";
 import { Redis } from "ioredis";
-import { Bot } from "grammy";
+import { Bot, InlineKeyboard } from "grammy";
 import type { AdminContext } from "../../modules/admin/panel.js";
 import { VpsInstallOrderModel } from "../../database/models/index.js";
 import { installVps } from "../../modules/vps/installer.js";
@@ -46,15 +46,42 @@ export function startVpsWorker(connection: Redis, bot: Bot<AdminContext>): Worke
         }
       } catch (error: unknown) {
         const message = error instanceof Error ? error.message : String(error);
-        await VpsInstallOrderModel.updateOne({ _id: orderId }, { $set: { status: "FAILED", currentStep: "failed", failureReason: message }, $push: { logs: message } });
+        const preflightFailed = message.startsWith("VPS_PREFLIGHT_FAILED:");
+        const reason = preflightFailed ? message.slice("VPS_PREFLIGHT_FAILED:".length) : message;
+        await VpsInstallOrderModel.updateOne(
+          { _id: orderId },
+          {
+            $set: {
+              status: preflightFailed ? "PREFLIGHT_FAILED" : "FAILED",
+              currentStep: preflightFailed ? "preflight_failed" : "failed",
+              failureReason: reason,
+            },
+            $push: { logs: reason },
+          },
+        );
         const current = await VpsInstallOrderModel.findById(orderId).select("userId imageName sshHost").populate("userId", "telegramId").lean();
         if (current) {
           const user = current.userId as unknown as { telegramId?: string } | undefined;
           if (user?.telegramId) {
-            await bot.api.sendMessage(Number(user.telegramId), `❌ VPS installation gagal.\\n\\nImage: ${current.imageName}\\nTarget: ${current.sshHost}\\nReason: ${message}`).catch(() => undefined);
+            const keyboard = preflightFailed
+              ? new InlineKeyboard()
+                  .text("🔄 Ganti VPS / Kredensial", "vps:retry-creds:" + orderId)
+                  .row()
+                  .text("🪟 Ganti Image", "vps:change-image")
+                  .text("💰 Refund", "vps:refund:" + orderId)
+                  .row()
+                  .text("❌ Batal", "vps:cancel")
+              : undefined;
+            await bot.api.sendMessage(
+              Number(user.telegramId),
+              preflightFailed
+                ? `⚠️ SSH/PREFLIGHT GAGAL\\n\\nImage: ${current.imageName}\\nTarget: ${current.sshHost}\\nReason: ${reason}\\n\\nPembayaran tetap ditahan. Ganti VPS/IP/username/password lalu lanjutkan order yang sama.`
+                : `❌ VPS installation gagal.\\n\\nImage: ${current.imageName}\\nTarget: ${current.sshHost}\\nReason: ${reason}`,
+              keyboard ? { reply_markup: keyboard } : undefined,
+            ).catch(() => undefined);
           }
         }
-        throw error;
+        if (!preflightFailed) throw error;
       }
     },
   });
