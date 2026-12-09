@@ -4,7 +4,7 @@ import { VpsImageModel, VpsInstallOrderModel, UserModel } from "../../database/m
 import type { VpsImageRecord, VpsInstallOrderRecord } from "../../database/models/index.js";
 import type { AdminContext } from "../admin/panel.js";
 import { encryptSecret } from "./crypto.js";
-import { checkImageCompatibility, imageForFirmware, preflightVps, type VpsPreflight } from "./installer.js";
+import { checkImageCompatibility, imageForFirmware, preflightVps, ramMeetsMinimum, type VpsPreflight } from "./installer.js";
 import { refundVpsBalance, chargeVpsBalance } from "./wallet.js";
 import type { Queue } from "bullmq";
 import type { QueuePayload } from "../../workers/queues/index.js";
@@ -27,7 +27,7 @@ function formatPreflight(image: Pick<VpsImageRecord, "name" | "minStorageGB" | "
     "Image: <b>" + image.name + "</b>",
     "Firmware: <b>" + p.firmware.toUpperCase() + "</b> (otomatis)",
     "Disk: " + (p.diskBytes / 1024 ** 3).toFixed(1) + " GB · min " + image.minStorageGB + " GB " + (p.diskBytes >= image.minStorageGB * 1024 ** 3 ? "✅" : "❌"),
-    "RAM: " + (p.ramBytes / 1024 ** 3).toFixed(1) + " GB · min " + image.minRamGB + " GB " + (p.ramBytes >= image.minRamGB * 1024 ** 3 ? "✅" : "❌"),
+    "RAM: " + (p.ramBytes / 1024 ** 3).toFixed(1) + " GB · min " + image.minRamGB + " GB " + (ramMeetsMinimum(p.ramBytes, image.minRamGB) ? "✅" : "❌"),
     "CPU: " + p.cpuCores + " core · min " + image.minCpuCores + " " + (p.cpuCores >= image.minCpuCores ? "✅" : "❌"),
     "Arch: " + p.architecture + " · " + image.architecture,
     "Direct disk: " + (p.directDisk ? "✅" : "❌"),
