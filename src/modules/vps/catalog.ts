@@ -15,7 +15,7 @@ export async function seedVpsImages(): Promise<void> {
   for (const [category, name, biosUrl, uefiUrl, price, minStorageGB, minRamGB, minCpuCores] of defaults) {
     await VpsImageModel.updateOne(
       { $or: [{ name }, ...(biosUrl ? [{ biosUrl }] : []), ...(uefiUrl ? [{ uefiUrl }] : [])] },
-      { $set: { category, name, biosUrl, uefiUrl, price, minStorageGB, minRamGB, minCpuCores, architecture: "x64", isActive: true } },
+      { $set: { category, name, biosUrl, uefiUrl, minStorageGB, minRamGB, minCpuCores, architecture: "x64", isActive: true }, $setOnInsert: { price } },
       { upsert: true },
     );
   }
