@@ -75,13 +75,14 @@ export function startVpsWorker(connection: Redis, bot: Bot<AdminContext>): Worke
             await bot.api.sendMessage(
               Number(user.telegramId),
               preflightFailed
-                ? `⚠️ SSH/PREFLIGHT GAGAL\\n\\nImage: ${current.imageName}\\nTarget: ${current.sshHost}\\nReason: ${reason}\\n\\nPembayaran tetap ditahan. Ganti VPS/IP/username/password lalu lanjutkan order yang sama.`
+                ? `⛔ SSH/PREFLIGHT GAGAL — INSTALASI DIHENTIKAN\\n\\nImage: ${current.imageName}\\nTarget: ${current.sshHost}\\nReason: ${reason}\\n\\nTidak ada perintah reinstall atau penulisan disk yang dijalankan. Job ini berhenti dan tidak akan retry otomatis. Pembayaran tetap ditahan; lu bisa ganti kredensial secara manual atau refund.`
                 : `❌ VPS installation gagal.\\n\\nImage: ${current.imageName}\\nTarget: ${current.sshHost}\\nReason: ${reason}`,
               keyboard ? { reply_markup: keyboard } : undefined,
             ).catch(() => undefined);
           }
         }
-        if (!preflightFailed) throw error;
+        if (preflightFailed) return;
+        throw error;
       }
     },
   });
