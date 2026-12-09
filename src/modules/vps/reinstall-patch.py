@@ -41,6 +41,8 @@ bootstrap = r'''
     if [ -f "$_danka_unattend" ]; then
         cp -p "$_danka_unattend" "$_danka_unattend.danka-backup"
     fi
+    # trans.sh runs in a fresh Alpine boot environment; install Python here too.
+    apk add python3
     python3 - "$_danka_unattend" "$_danka_arch" <<'EOF_DANKA_UNATTEND'
 import os
 import sys
