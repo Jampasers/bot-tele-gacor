@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { spawn } from "node:child_process";
 import net from "node:net";
 import { VpsImageModel, VpsInstallOrderModel } from "../../database/models/index.js";
@@ -80,11 +80,14 @@ export function checkImageCompatibility(image: { minStorageGB: number; minRamGB:
   return failures;
 }
 
+const REINSTALL_COMMIT = "6a0a2c9b3c678728fe63bc8bbb0ab82c86717830";
+
 export async function installVps(orderId: string, report: (progress: number, step: string, log: string) => Promise<void>): Promise<void> {
   const order = await VpsInstallOrderModel.findById(orderId).select("+sshPasswordEncrypted").lean();
   if (!order) throw new Error("VPS install order not found");
   const image = await VpsImageModel.findById(order.imageId).select("+rdpPasswordEncrypted").lean();
   if (!image) throw new Error("VPS image no longer exists");
+
   const target: SshTarget = {
     host: order.sshHost,
     port: order.sshPort,
@@ -97,38 +100,73 @@ export async function installVps(orderId: string, report: (progress: number, ste
   const url = imageForFirmware(image, preflight.firmware);
   const failures = checkImageCompatibility(image, preflight);
   if (failures.length) throw new Error(failures.join(" "));
-  await report(12, "download", "Downloading selected Windows image");
-  const tmp = "/var/tmp/danka-vps-image.zst";
-  await execSsh(target, "rm -f " + shell(tmp) + " && curl -fL --retry 3 --connect-timeout 15 " + shell(url) + " -o " + shell(tmp), 30 * 60_000);
-  await report(42, "verify", "Verifying compressed image");
-  if (image.checksum && image.checksumType) {
-    const expected = image.checksum.toLowerCase();
-    const actual = image.checksumType === "sha512"
-      ? createHash("sha512")
-      : createHash("sha256");
-    void actual;
-    const command = image.checksumType === "sha512" ? "sha512sum" : "sha256sum";
-    const result = await execSsh(target, command + " " + shell(tmp));
-    if (!result.toLowerCase().startsWith(expected)) throw new Error("Image checksum mismatch");
-  } else {
-    await execSsh(target, "zstd -t " + shell(tmp), 10 * 60_000);
+  if (!/^\/dev\/[A-Za-z0-9._-]+$/.test(preflight.rootDisk)) {
+    throw new Error("Root block disk could not be identified safely; installation was not started.");
   }
-  await report(55, "write_disk", "Writing Windows image to " + preflight.rootDisk);
-  await execSsh(target, "zstd -d -c " + shell(tmp) + " | dd of=" + shell(preflight.rootDisk) + " bs=16M status=progress conv=fsync", 60 * 60_000);
-  await report(78, "sync", "Flushing disk writes");
-  await execSsh(target, "sync && rm -f " + shell(tmp));
-  await report(84, "reboot", "Rebooting VPS into Windows");
-  await execSsh(target, "nohup sh -c 'sleep 2; reboot' >/dev/null 2>&1 &", 10_000).catch(() => undefined);
+
+  await report(12, "installer_prepare", "Preparing pinned reinstall.sh installer");
+  const state = "/root/.danka-vps-installer/" + orderId;
+  const installerPassword = randomBytes(24).toString("hex");
+  const script = [
+    "set -eu",
+    "umask 077",
+    "state=" + shell(state),
+    "disk=" + shell(preflight.rootDisk),
+    "image=" + shell(url),
+    "installer_commit=" + shell(REINSTALL_COMMIT),
+    "installer_password=" + shell(installerPassword),
+    "mkdir -p /root/.danka-vps-installer",
+    'if ! mkdir "$state" 2>/dev/null; then',
+    '  if [ -f "$state/prepared" ]; then echo __DANKA_PREPARED__; exit 0; fi',
+    '  if [ -f "$state/failed" ]; then rm -f "$state/failed"; else echo __DANKA_RUNNING__; exit 0; fi',
+    "fi",
+    "trap 'touch \"$state/failed\"' EXIT",
+    'curl --connect-timeout 20 --max-time 180 -fLo /root/reinstall.sh "https://raw.githubusercontent.com/bin456789/reinstall/$installer_commit/reinstall.sh"',
+    'sed -i "/^confhome=/s|/main$|/$installer_commit|" /root/reinstall.sh',
+    'sed -i "/^confhome_cn=/s|/main$|/$installer_commit|" /root/reinstall.sh',
+    "sed -i 's/command curl --insecure /command curl /' /root/reinstall.sh",
+    "chmod 700 /root/reinstall.sh",
+    'bash /root/reinstall.sh dd \\',
+    '  --target-disk "$disk" \\',
+    '  --img "$image" \\',
+    '  --username administrator \\',
+    '  --rdp-port 3389 \\',
+    '  --password "$installer_password" </dev/null',
+    'touch "$state/prepared"',
+    "trap - EXIT",
+    "echo __DANKA_PREPARED__",
+  ].join("\n");
+
+  const result = await execSsh(target, "bash -lc " + shell(script), 15 * 60_000);
+  if (result.includes("__DANKA_RUNNING__")) throw new Error("Installer preparation is already running for this order.");
+  if (!result.includes("__DANKA_PREPARED__")) throw new Error("reinstall.sh did not confirm that the Windows installer was prepared.");
+
+  await report(78, "reboot", "Scheduling reboot into the Windows installer");
+  const reboot = [
+    "set -eu",
+    "state=" + shell(state),
+    'test -f "$state/prepared"',
+    'if ! mkdir "$state/reboot-requested" 2>/dev/null; then echo __DANKA_REBOOT_ALREADY__; exit 0; fi',
+    '(sleep 2 && reboot) >/dev/null 2>&1 &',
+    "echo __DANKA_REBOOT_SCHEDULED__",
+  ].join("\n");
+  const rebootResult = await execSsh(target, "bash -lc " + shell(reboot), 20_000);
+  if (!rebootResult.includes("__DANKA_REBOOT_SCHEDULED__") && !rebootResult.includes("__DANKA_REBOOT_ALREADY__")) {
+    throw new Error("Installer was prepared, but reboot could not be confirmed.");
+  }
+
   await report(88, "waiting_boot", "Waiting for Windows to boot");
   await waitForTcpPort(order.sshHost, 3389, 10 * 60_000);
   await report(94, "rdp_port", "RDP port 3389 is reachable");
+
   if (image.rdpUsername && image.rdpPasswordEncrypted) {
+    const rdpPassword = decryptSecret(image.rdpPasswordEncrypted);
     await report(96, "rdp_auth", "Checking RDP authentication");
-    await rdpAuth(order.sshHost, image.rdpUsername, decryptSecret(image.rdpPasswordEncrypted));
+    await rdpAuth(order.sshHost, image.rdpUsername, rdpPassword);
     await report(98, "rdp_auth", "RDP authentication succeeded");
     if (image.wallpaperUrl) {
       await report(99, "wallpaper", "Applying configured wallpaper");
-      await applyWallpaper(order.sshHost, image.rdpUsername, decryptSecret(image.rdpPasswordEncrypted), image.wallpaperUrl);
+      await applyWallpaper(order.sshHost, image.rdpUsername, rdpPassword, image.wallpaperUrl);
       await report(100, "ready", "RDP and wallpaper checks completed");
     } else {
       await report(100, "ready", "RDP check completed; no wallpaper configured");
@@ -136,9 +174,7 @@ export async function installVps(orderId: string, report: (progress: number, ste
   } else {
     await report(100, "ready", "RDP port reachable; RDP credentials are not configured for authentication probe");
   }
-
 }
-
 
 async function waitForTcpPort(host: string, port: number, timeoutMs: number): Promise<void> {
   const deadline = Date.now() + timeoutMs;
