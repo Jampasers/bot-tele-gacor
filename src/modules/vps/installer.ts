@@ -110,6 +110,7 @@ export async function installVps(orderId: string, report: (progress: number, ste
   await report(12, "installer_prepare", "Preparing pinned reinstall.sh installer");
   const state = "/root/.danka-vps-installer/" + orderId;
   const installerPassword = randomBytes(24).toString("hex");
+  const patchCommit = "ed2a6ba8371d54913b9dec75f37531333b2e7782";
   const script = [
     "set -eu",
     "umask 077",
@@ -117,18 +118,22 @@ export async function installVps(orderId: string, report: (progress: number, ste
     "disk=" + shell(preflight.rootDisk),
     "image=" + shell(url),
     "installer_commit=" + shell(REINSTALL_COMMIT),
+    "patch_commit=" + shell(patchCommit),
     "installer_password=" + shell(installerPassword),
     "mkdir -p /root/.danka-vps-installer",
     'if ! mkdir "$state" 2>/dev/null; then',
     '  if [ -f "$state/prepared" ]; then echo __DANKA_PREPARED__; exit 0; fi',
     '  if [ -f "$state/failed" ]; then rm -f "$state/failed"; else echo __DANKA_RUNNING__; exit 0; fi',
     "fi",
-    "trap 'touch \"$state/failed\"' EXIT",
+    "trap 'touch \"$state/failed\"" EXIT",
     'curl --connect-timeout 20 --max-time 180 -fLo /root/reinstall.sh "https://raw.githubusercontent.com/bin456789/reinstall/$installer_commit/reinstall.sh"',
+    'curl --connect-timeout 20 --max-time 60 -fLo /root/reinstall-patch.py "https://raw.githubusercontent.com/Jampasers/bot-tele-gacor/$patch_commit/src/modules/vps/reinstall-patch.py"',
     'sed -i "/^confhome=/s|/main$|/$installer_commit|" /root/reinstall.sh',
     'sed -i "/^confhome_cn=/s|/main$|/$installer_commit|" /root/reinstall.sh',
     "sed -i 's/command curl --insecure /command curl /' /root/reinstall.sh",
-    "chmod 700 /root/reinstall.sh",
+    "chmod 700 /root/reinstall.sh /root/reinstall-patch.py",
+    "if ! command -v python3 >/dev/null 2>&1; then echo \"python3 is required for Windows bootstrap patching\" >&2; exit 1; fi",
+    "sed -i '/^    chmod a+x \\$initrd_dir\\/trans.sh \\$initrd_dir\\/initrd-network.sh$/a\\    python3 /root/reinstall-patch.py \"\\$initrd_dir/trans.sh\"' /root/reinstall.sh",
     'bash /root/reinstall.sh dd \\',
     '  --target-disk "$disk" \\',
     '  --img "$image" \\',
