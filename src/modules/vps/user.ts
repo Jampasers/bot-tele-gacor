@@ -225,9 +225,12 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
     }
 
     if (action === "choose_password") {
-      if (input.toLowerCase() === "skip") ctx.session.vpsPassword = "";
-      if (!ctx.session.vpsHost || !ctx.session.vpsUsername || !ctx.session.vpsImageId || ctx.session.vpsPassword === undefined) return;
-      if (input.toLowerCase() !== "skip") ctx.session.vpsPassword = input;
+      if (!ctx.session.vpsHost || !ctx.session.vpsUsername || !ctx.session.vpsImageId) {
+        await ctx.reply("❌ Sesi VPS tidak lengkap. Mulai ulang installer.");
+        clearVpsSession(ctx);
+        return;
+      }
+      ctx.session.vpsPassword = input.toLowerCase() === "skip" ? "" : input;
       ctx.session.vpsAction = undefined;
       await ctx.reply("🔍 Menguji SSH dan melakukan preflight VPS...");
       try {
