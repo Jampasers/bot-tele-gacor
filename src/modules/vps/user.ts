@@ -127,6 +127,27 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
     await ctx.reply("🖥️ Ganti VPS\n\nKirim IP/hostname VPS baru.");
   });
 
+  bot.callbackQuery(/^vps:retry-creds:([a-f\\d]{24})$/i, async (ctx) => {
+    await ctx.answerCallbackQuery();
+    if (!ctx.from) return;
+    const order = await VpsInstallOrderModel.findById(ctx.match[1]).lean();
+    const user = await UserModel.findOne({ telegramId: String(ctx.from.id) }).select("_id").lean();
+    if (!order || !user || String(order.userId) !== String(user._id)) {
+      return void await ctx.reply("Order installer tidak ditemukan atau bukan milik akun Anda.");
+    }
+    if (order.status !== "PREFLIGHT_FAILED") {
+      return void await ctx.reply("Order ini sudah tidak menunggu perubahan kredensial.");
+    }
+    ctx.session.vpsOrderId = String(order._id);
+    ctx.session.vpsImageId = String(order.imageId);
+    ctx.session.vpsHost = undefined;
+    ctx.session.vpsPort = undefined;
+    ctx.session.vpsUsername = undefined;
+    ctx.session.vpsPassword = undefined;
+    ctx.session.vpsAction = "choose_ip";
+    await ctx.reply("🔄 <b>GANTI VPS / KREDENSIAL</b>\n\nKirim IP/hostname VPS baru.", { parse_mode: "HTML" });
+  });
+
   bot.callbackQuery("vps:change-image", async (ctx) => {
     await ctx.answerCallbackQuery();
     const orderId = ctx.session.vpsOrderId;
