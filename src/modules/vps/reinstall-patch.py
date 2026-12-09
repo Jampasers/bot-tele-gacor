@@ -39,9 +39,17 @@ try {
                 $administrator = Get-CimInstance Win32_UserAccount -Filter 'LocalAccount=True' | Where-Object { $_.SID -like '*-500' } | Select-Object -First 1
             }
             if (-not $administrator) { throw 'Administrator account not found' }
-            $secure = ConvertTo-SecureString $password -AsPlainText -Force
-            Set-LocalUser -Name $administrator.Name -Password $secure -PasswordNeverExpires $true
-            Enable-LocalUser -Name $administrator.Name -ErrorAction SilentlyContinue
+            if (Get-Command Set-LocalUser -ErrorAction SilentlyContinue) {
+                $secure = ConvertTo-SecureString $password -AsPlainText -Force
+                Set-LocalUser -Name $administrator.Name -Password $secure -PasswordNeverExpires $true
+                Enable-LocalUser -Name $administrator.Name -ErrorAction SilentlyContinue
+            } else {
+                $account = [ADSI]("WinNT://" + $env:COMPUTERNAME + "/" + $administrator.Name + ",user")
+                $account.SetPassword($password)
+                $flags = [int]$account.Get('UserFlags')
+                $account.Put('UserFlags', (($flags -band (-bnot 2)) -bor 65536))
+                $account.SetInfo()
+            }
             exit 0
         } catch {
             Start-Sleep -Seconds 2
