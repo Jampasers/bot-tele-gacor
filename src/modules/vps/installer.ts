@@ -139,7 +139,7 @@ export async function installVps(orderId: string, report: (progress: number, ste
     "chmod 700 /root/reinstall.sh /root/reinstall-patch.py",
     "if ! command -v python3 >/dev/null 2>&1; then if command -v apt-get >/dev/null 2>&1; then export DEBIAN_FRONTEND=noninteractive; apt-get update -qq && apt-get install -y python3; elif command -v apk >/dev/null 2>&1; then apk add --no-cache python3; else echo \"python3 is required for Windows bootstrap patching\" >&2; exit 1; fi; fi",
     "sed -i '/^    chmod a+x \\$initrd_dir\\/trans.sh \\$initrd_dir\\/initrd-network.sh$/a\\    python3 /root/reinstall-patch.py \"\\$initrd_dir/trans.sh\"' /root/reinstall.sh",
-    "sed -i '/^    save_password \$initrd_dir\/configs$/a\    printf '"'"'%s'"'"' "\$rdp_bootstrap_b64" > "\$initrd_dir/configs/password-windows-administrator-base64"' /root/reinstall.sh",
+    `sed -i '/^    save_password \\$initrd_dir\\/configs$/a\\    printf '\\''%s'\\'' "\\$rdp_bootstrap_b64" > "\\$initrd_dir/configs/password-windows-administrator-base64"' /root/reinstall.sh`,
     'bash /root/reinstall.sh dd \\',
     '  --target-disk "$disk" \\',
     '  --img "$image" \\',
