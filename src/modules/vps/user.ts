@@ -20,6 +20,12 @@ function clearVpsSession(ctx: AdminContext): void {
   ctx.session.vpsOrderId = undefined;
 }
 
+function createVpsJobId(orderId: string): string {
+  // A completed BullMQ job may still exist under its old ID. Each explicit
+  // user retry gets a fresh ID so a corrected credential set is actually queued.
+  return "vps-" + orderId + "-" + randomUUID().slice(0, 8);
+}
+
 function formatPreflight(image: Pick<VpsImageRecord, "name" | "minStorageGB" | "minRamGB" | "minCpuCores" | "architecture">, p: VpsPreflight, failures: string[]): string {
   return [
     "🔍 <b>VPS PREFLIGHT</b>",
@@ -202,7 +208,7 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
         },
       }, { new: true });
       if (!updated) return;
-      await queue.add("vps-install", { vpsInstallOrderId: String(order._id) }, { jobId: "vps-" + order._id, attempts: 1 });
+      await queue.add("vps-install", { vpsInstallOrderId: String(order._id) }, { jobId: createVpsJobId(String(order._id)), attempts: 1, removeOnComplete: true });
       clearVpsSession(ctx);
       await ctx.reply("✅ Image diganti. Pembayaran disesuaikan dengan harga image baru. Instalasi dimulai.");
     } catch (error: unknown) {
@@ -296,7 +302,7 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
             return;
           }
           await VpsInstallOrderModel.updateOne({ _id: order._id }, { $set: { sshHost: ctx.session.vpsHost, sshPort: ctx.session.vpsPort ?? 22, sshUsername: ctx.session.vpsUsername, sshPasswordEncrypted: ctx.session.vpsPassword ? encryptSecret(ctx.session.vpsPassword) : undefined, imageUrl: imageForFirmware(result.image, result.preflight.firmware), firmware: result.preflight.firmware, status: "PAID", currentStep: "queued", progress: 1, failureReason: undefined, logs: [] } });
-          await queue.add("vps-install", { vpsInstallOrderId: String(order._id) }, { jobId: "vps-" + order._id, attempts: 1 });
+          await queue.add("vps-install", { vpsInstallOrderId: String(order._id) }, { jobId: createVpsJobId(String(order._id)), attempts: 1, removeOnComplete: true });
           clearVpsSession(ctx);
           await ctx.reply("✅ VPS diganti. Image tetap. Instalasi dimulai.");
           return;
@@ -374,7 +380,7 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
     }
 
     try {
-      await queue.add("vps-install", { vpsInstallOrderId: String(order._id) }, { jobId: "vps-" + order._id, attempts: 1 });
+      await queue.add("vps-install", { vpsInstallOrderId: String(order._id) }, { jobId: createVpsJobId(String(order._id)), attempts: 1, removeOnComplete: true });
     } catch (error: unknown) {
       logger.error({ err: error, orderId: String(order._id), queue: "vps-install" }, "Failed to enqueue VPS installer job");
       await refundVpsBalance(user.telegramId, order.price, order.orderNumber + ":queue-failed");
