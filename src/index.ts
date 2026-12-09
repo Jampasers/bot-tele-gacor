@@ -108,7 +108,7 @@ async function start(): Promise<void> {
 
   if (role !== "bot") {
     const enqueueFulfillment = async (orderId: string): Promise<void> => {
-      await queues["order-fulfillment"].add("fulfill-order", { orderId }, { jobId: `fulfill:${orderId}` });
+      await queues["order-fulfillment"].add("fulfill-order", { orderId }, { jobId: `fulfill-${orderId}` });
     };
     await schedulePaymentPolling(queues["payment-verification"], config.PAYMENT_INTERVAL_MS);
     await queues["order-recovery"].add("recover-orders", { task: "recover" }, { repeat: { every: 60_000 }, jobId: "recover-orders" });
