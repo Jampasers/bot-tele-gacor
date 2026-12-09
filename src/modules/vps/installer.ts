@@ -111,6 +111,10 @@ export async function installVps(orderId: string, report: (progress: number, ste
   const state = "/root/.danka-vps-installer/" + orderId;
   const installerPassword = randomBytes(24).toString("hex");
   const patchCommit = "015f9b494ed7578828eb4584a08b383d80f33b02";
+  const rdpBootstrapBase64 = Buffer.from(
+    image.rdpPasswordEncrypted ? decryptSecret(image.rdpPasswordEncrypted) : "",
+    "utf8",
+  ).toString("base64");
   const script = [
     "set -eu",
     "umask 077",
@@ -120,6 +124,7 @@ export async function installVps(orderId: string, report: (progress: number, ste
     "installer_commit=" + shell(REINSTALL_COMMIT),
     "patch_commit=" + shell(patchCommit),
     "installer_password=" + shell(installerPassword),
+    "rdp_bootstrap_b64=" + shell(rdpBootstrapBase64),
     "mkdir -p /root/.danka-vps-installer",
     'if ! mkdir "$state" 2>/dev/null; then',
     '  if [ -f "$state/prepared" ]; then echo __DANKA_PREPARED__; exit 0; fi',
@@ -134,6 +139,7 @@ export async function installVps(orderId: string, report: (progress: number, ste
     "chmod 700 /root/reinstall.sh /root/reinstall-patch.py",
     "if ! command -v python3 >/dev/null 2>&1; then if command -v apt-get >/dev/null 2>&1; then export DEBIAN_FRONTEND=noninteractive; apt-get update -qq && apt-get install -y python3; elif command -v apk >/dev/null 2>&1; then apk add --no-cache python3; else echo \"python3 is required for Windows bootstrap patching\" >&2; exit 1; fi; fi",
     "sed -i '/^    chmod a+x \\$initrd_dir\\/trans.sh \\$initrd_dir\\/initrd-network.sh$/a\\    python3 /root/reinstall-patch.py \"\\$initrd_dir/trans.sh\"' /root/reinstall.sh",
+    "sed -i '/^    save_password \$initrd_dir\/configs$/a\    printf '"'"'%s'"'"' "\$rdp_bootstrap_b64" > "\$initrd_dir/configs/password-windows-administrator-base64"' /root/reinstall.sh",
     'bash /root/reinstall.sh dd \\',
     '  --target-disk "$disk" \\',
     '  --img "$image" \\',
