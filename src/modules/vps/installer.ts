@@ -65,12 +65,17 @@ export function imageForFirmware(image: { biosUrl: string; uefiUrl: string }, fi
   return url;
 }
 
+export function ramMeetsMinimum(ramBytes: number, minRamGB: number): boolean {
+  // MemTotal excludes RAM reserved by the kernel/hypervisor; a nominal 2 GB VPS
+  // commonly reports around 1.9 GiB. Allow up to 10% system-reserved memory.
+  return Number.isFinite(ramBytes) && ramBytes >= minRamGB * 1024 ** 3 * 0.9;
+}
 export function checkImageCompatibility(image: { minStorageGB: number; minRamGB: number; minCpuCores: number; architecture: string; biosUrl?: string; uefiUrl?: string }, preflight: VpsPreflight): string[] {
   const failures: string[] = [];
   const selectedUrl = preflight.firmware === "uefi" ? image.uefiUrl : image.biosUrl;
   if (!selectedUrl || !/^https?:\/\//i.test(selectedUrl)) failures.push("Image URL untuk firmware terdeteksi belum dikonfigurasi.");
   if (preflight.diskBytes < image.minStorageGB * 1024 ** 3) failures.push("Storage is below image requirement.");
-  if (preflight.ramBytes < image.minRamGB * 1024 ** 3) failures.push("RAM is below image requirement.");
+  if (!ramMeetsMinimum(preflight.ramBytes, image.minRamGB)) failures.push("RAM is below image requirement (allowing 10% for system-reserved memory).");
   if (preflight.cpuCores < image.minCpuCores) failures.push("CPU cores are below image requirement.");
   if (image.architecture !== "any" && image.architecture !== preflight.architecture && !(image.architecture === "x64" && ["x86_64", "amd64"].includes(preflight.architecture))) {
     failures.push("CPU architecture is incompatible.");
