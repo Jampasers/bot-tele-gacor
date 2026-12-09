@@ -118,7 +118,7 @@ export async function installVps(orderId: string, report: (progress: number, ste
   await report(12, "installer_prepare", "Preparing pinned reinstall.sh installer");
   const state = "/root/.danka-vps-installer/" + orderId;
   const installerPassword = randomBytes(24).toString("hex");
-  const patchCommit = "15e7db0ed6639d6d222a62aeaab1449e5b191a7a";
+  const patchCommit = "83783252e4e6d6e6e2abed58abf10bcb2b29bd1e";
   const rdpBootstrapBase64 = Buffer.from(
     image.rdpPasswordEncrypted ? decryptSecret(image.rdpPasswordEncrypted) : "",
     "utf8",
