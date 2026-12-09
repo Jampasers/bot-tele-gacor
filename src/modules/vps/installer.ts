@@ -69,8 +69,6 @@ export function checkImageCompatibility(image: { minStorageGB: number; minRamGB:
   const failures: string[] = [];
   const selectedUrl = preflight.firmware === "uefi" ? image.uefiUrl : image.biosUrl;
   if (!selectedUrl || !/^https?:\/\//i.test(selectedUrl)) failures.push("Image URL untuk firmware terdeteksi belum dikonfigurasi.");
-  if (!preflight.directDisk) failures.push("Root disk is not a direct block disk; automatic raw-image install is blocked.");
-  if (!preflight.toolsReady) failures.push("VPS requires curl, zstd and dd.");
   if (preflight.diskBytes < image.minStorageGB * 1024 ** 3) failures.push("Storage is below image requirement.");
   if (preflight.ramBytes < image.minRamGB * 1024 ** 3) failures.push("RAM is below image requirement.");
   if (preflight.cpuCores < image.minCpuCores) failures.push("CPU cores are below image requirement.");
