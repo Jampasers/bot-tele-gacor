@@ -25,7 +25,89 @@ if bats_marker not in data:
 if bats_marker not in data:
     raise SystemExit("modify_windows bats marker not found")
 
-bootstrap = r'''    cat << 'EOF_DANKA_PASSWORD_PS1' > "$os_dir/windows-set-admin-password.ps1"
+bootstrap = r'''
+    # Preconfigure OOBE before first Windows boot. Do not use SkipMachineOOBE.
+    _danka_arch=$(get_windows_arch_from_windows_drive "$os_dir" | tr '[:upper:]' '[:lower:]')
+    case "$_danka_arch" in
+        amd64|x86_64) _danka_arch=amd64 ;;
+        x86|i386) _danka_arch=x86 ;;
+        arm64) _danka_arch=arm64 ;;
+        *) warn "Unknown Windows architecture '$_danka_arch'; assuming amd64 for OOBE answer file."; _danka_arch=amd64 ;;
+    esac
+    _danka_panther=$(get_path_in_correct_case "$os_dir/Windows/Panther")
+    mkdir -p "$_danka_panther"
+    _danka_unattend=$(get_path_in_correct_case "$_danka_panther/unattend.xml")
+    if [ -f "$_danka_unattend" ]; then
+        cp -p "$_danka_unattend" "$_danka_unattend.danka-backup"
+    fi
+    python3 - "$_danka_unattend" "$_danka_arch" <<'EOF_DANKA_UNATTEND'
+import os
+import sys
+import xml.etree.ElementTree as ET
+
+path, architecture = sys.argv[1], sys.argv[2]
+namespace = "urn:schemas-microsoft-com:unattend"
+ET.register_namespace("", namespace)
+
+def tag(name):
+    return "{%s}%s" % (namespace, name)
+
+try:
+    root = ET.parse(path).getroot()
+    if root.tag != tag("unattend"):
+        raise ValueError("unexpected unattend root element")
+except (ET.ParseError, OSError, ValueError):
+    root = ET.Element(tag("unattend"))
+
+settings = None
+for node in root.findall(tag("settings")):
+    if node.get("pass") == "oobeSystem":
+        settings = node
+        break
+if settings is None:
+    settings = ET.SubElement(root, tag("settings"), {"pass": "oobeSystem"})
+
+def get_component(name):
+    for node in settings.findall(tag("component")):
+        if node.get("name") == name and node.get("processorArchitecture") == architecture:
+            return node
+    return ET.SubElement(settings, tag("component"), {
+        "name": name,
+        "processorArchitecture": architecture,
+        "publicKeyToken": "31bf3856ad364e35",
+        "language": "neutral",
+        "versionScope": "nonSxS",
+    })
+
+def set_value(parent, name, value):
+    for child in list(parent):
+        if child.tag == tag(name):
+            parent.remove(child)
+    ET.SubElement(parent, tag(name)).text = value
+
+international = get_component("Microsoft-Windows-International-Core")
+set_value(international, "InputLocale", "0409:00000409")
+set_value(international, "SystemLocale", "en-US")
+set_value(international, "UILanguage", "en-US")
+set_value(international, "UserLocale", "id-ID")
+
+shell = get_component("Microsoft-Windows-Shell-Setup")
+oobe = shell.find(tag("OOBE"))
+if oobe is None:
+    oobe = ET.SubElement(shell, tag("OOBE"))
+set_value(oobe, "HideEULAPage", "true")
+set_value(oobe, "HideLocalAccountScreen", "true")
+set_value(oobe, "HideOEMRegistrationScreen", "true")
+set_value(oobe, "HideWirelessSetupInOOBE", "true")
+set_value(oobe, "ProtectYourPC", "3")
+
+os.makedirs(os.path.dirname(path), exist_ok=True)
+ET.ElementTree(root).write(path, encoding="utf-8", xml_declaration=True)
+print("Danka OOBE answer file configured: UI=en-US, keyboard=US, region=id-ID")
+EOF_DANKA_UNATTEND
+    unix2dos "$_danka_unattend" 2>/dev/null || true
+
+    cat << 'EOF_DANKA_PASSWORD_PS1' > "$os_dir/windows-set-admin-password.ps1"
 $ErrorActionPreference = 'Stop'
 $source = Join-Path $env:SystemRoot 'Temp\danka-admin-password.b64'
 if (-not (Test-Path -LiteralPath $source)) { exit 1 }
