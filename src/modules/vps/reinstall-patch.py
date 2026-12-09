@@ -1,0 +1,172 @@
+#!/usr/bin/env python3
+import sys
+
+if len(sys.argv) != 2:
+    raise SystemExit("usage: reinstall-patch.py <trans.sh>")
+
+trans_path = sys.argv[1]
+
+with open(trans_path, "r", encoding="utf-8") as f:
+    data = f.read()
+
+# Generalized/OOBE images: use LocalGPO startup in addition to SetupComplete.
+old_state = '''    if [ "$image_state" = IMAGE_STATE_COMPLETE ]; then
+        use_gpo=true
+    else
+        use_gpo=false
+    fi'''
+if old_state in data:
+    data = data.replace(old_state, '''    # Danka: generalized/OOBE images need a startup bootstrap.
+    use_gpo=true''', 1)
+
+bats_marker = "    # bat 列表\n    bats="
+if bats_marker not in data:
+    bats_marker = "    # bat list\n    bats="
+if bats_marker not in data:
+    raise SystemExit("modify_windows bats marker not found")
+
+bootstrap = r'''    cat << 'EOF_DANKA_PASSWORD_PS1' > "$os_dir/windows-set-admin-password.ps1"
+$ErrorActionPreference = 'Stop'
+$source = Join-Path $env:SystemRoot 'Temp\danka-admin-password.b64'
+if (-not (Test-Path -LiteralPath $source)) { exit 1 }
+$passwordBytes = [Convert]::FromBase64String((Get-Content -LiteralPath $source -Raw).Trim())
+try {
+    $password = [Text.Encoding]::UTF8.GetString($passwordBytes)
+    for ($attempt = 1; $attempt -le 10; $attempt++) {
+        try {
+            $administrator = Get-LocalUser | Where-Object { $_.SID.Value -like '*-500' } | Select-Object -First 1
+            if (-not $administrator) {
+                $administrator = Get-CimInstance Win32_UserAccount -Filter 'LocalAccount=True' | Where-Object { $_.SID -like '*-500' } | Select-Object -First 1
+            }
+            if (-not $administrator) { throw 'Administrator account not found' }
+            $secure = ConvertTo-SecureString $password -AsPlainText -Force
+            Set-LocalUser -Name $administrator.Name -Password $secure -PasswordNeverExpires $true
+            Enable-LocalUser -Name $administrator.Name -ErrorAction SilentlyContinue
+            exit 0
+        } catch {
+            Start-Sleep -Seconds 2
+        }
+    }
+    exit 1
+} finally {
+    if ($passwordBytes) { [Array]::Clear($passwordBytes, 0, $passwordBytes.Length) }
+    $password = $null
+}
+EOF_DANKA_PASSWORD_PS1
+    cat << 'EOF_DANKA_PASSWORD_BAT' > "$os_dir/windows-set-admin-password.bat"
+@echo off
+del "%SystemRoot%\danka-password-ready" >nul 2>&1
+powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%SystemDrive%\windows-set-admin-password.ps1" >> "%SystemDrive%\windows-setup.log" 2>&1
+if errorlevel 1 exit /b 1
+echo ready>"%SystemRoot%\danka-password-ready"
+del "%SystemDrive%\windows-set-admin-password.ps1" >nul 2>&1
+del "%~f0" >nul 2>&1
+exit /b 0
+EOF_DANKA_PASSWORD_BAT
+    unix2dos "$os_dir/windows-set-admin-password.ps1" 2>/dev/null || true
+    unix2dos "$os_dir/windows-set-admin-password.bat" 2>/dev/null || true
+
+    # Reinstall's trans.sh already stores the Windows administrator password
+    # in the initrd config; copy it into the Windows filesystem for the first
+    # startup bootstrap and keep the encoded value out of generated batch text.
+    if [ -f /configs/password-windows-administrator-base64 ]; then
+        _danka_pw=$(get_path_in_correct_case "$os_dir/Windows/Temp/danka-admin-password.b64")
+        mkdir -p "$(dirname "$_danka_pw")"
+        cp -f /configs/password-windows-administrator-base64 "$_danka_pw"
+    fi
+
+    cat << 'EOF_DANKA_RDP_BAT' > "$os_dir/windows-fix-rdp.bat"
+@echo off
+setlocal EnableExtensions
+set "DANKA_LOG=%SystemDrive%\windows-setup.log"
+echo [%date% %time%] danka RDP bootstrap start>>"%DANKA_LOG%"
+
+for %%F in ("%SystemDrive%\windows-set-netconf-*.bat") do (
+    if exist "%%~fF" call "%%~fF" >>"%DANKA_LOG%" 2>&1
+)
+
+if not exist "%SystemRoot%\danka-password-ready" (
+    if exist "%SystemDrive%\windows-set-admin-password.bat" call "%SystemDrive%\windows-set-admin-password.bat"
+)
+
+reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableCAD /t REG_DWORD /d 1 /f >nul 2>&1
+reg add "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon" /v DisableCAD /t REG_DWORD /d 1 /f >nul 2>&1
+reg add "HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server" /v fDenyTSConnections /t REG_DWORD /d 0 /f >nul 2>&1
+reg add "HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp" /v UserAuthentication /t REG_DWORD /d 0 /f >nul 2>&1
+reg add "HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp" /v SecurityLayer /t REG_DWORD /d 0 /f >nul 2>&1
+reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\CredSSP\Parameters" /v AllowEncryptionOracle /t REG_DWORD /d 2 /f >nul 2>&1
+
+netsh advfirewall firewall set rule group="remote desktop" new enable=Yes >nul 2>&1
+netsh advfirewall firewall add rule name="Allow-Danka-RDP-TCP" dir=in action=allow protocol=TCP localport=3389 >nul 2>&1
+netsh advfirewall firewall add rule name="Allow-Danka-RDP-UDP" dir=in action=allow protocol=UDP localport=3389 >nul 2>&1
+sc config TermService start= auto >nul 2>&1
+net start TermService >nul 2>&1
+
+echo ready>"%SystemRoot%\danka-rdp-ready"
+echo [%date% %time%] danka RDP bootstrap complete>>"%DANKA_LOG%"
+del "%~f0" >nul 2>&1
+exit /b 0
+EOF_DANKA_RDP_BAT
+    unix2dos "$os_dir/windows-fix-rdp.bat" 2>/dev/null || true
+    bats="windows-fix-rdp.bat $bats"
+'''
+
+data = data.replace(bats_marker, bats_marker + "\n" + bootstrap, 1)
+
+gpo_marker = '        download $confhome/windows-del-gpo.bat $os_dir/windows-del-gpo.bat'
+if gpo_marker not in data:
+    raise SystemExit("windows-del-gpo marker not found")
+
+gpo = r'''        _danka_software_hive=$(get_path_in_correct_case "$os_dir/Windows/System32/config/SOFTWARE")
+        if [ -f "$_danka_software_hive" ]; then
+            _danka_gpo_reg=/tmp/danka-gpo-rdp.reg
+            cat >"$_danka_gpo_reg" <<'EOF_DANKA_GPO_REG'
+[\Microsoft]
+[\Microsoft\Windows]
+[\Microsoft\Windows\CurrentVersion]
+[\Microsoft\Windows\CurrentVersion\Group Policy]
+[\Microsoft\Windows\CurrentVersion\Group Policy\Scripts]
+[\Microsoft\Windows\CurrentVersion\Group Policy\Scripts\Startup]
+[\Microsoft\Windows\CurrentVersion\Group Policy\Scripts\Startup\0]
+"GPO-ID"="LocalGPO"
+"SOM-ID"="Local"
+"FileSysPath"="C:\\Windows\\System32\\GroupPolicy\\Machine"
+"DisplayName"="Local Group Policy"
+"GPOName"="Local Group Policy"
+"PSScriptOrder"=dword:00000001
+
+[\Microsoft\Windows\CurrentVersion\Group Policy\Scripts\Startup\0\0]
+"Script"="C:\\windows-fix-rdp.bat"
+"Parameters"=""
+"IsPowershell"=dword:00000000
+"ExecTime"=hex(b):00,00,00,00,00,00,00,00
+
+[\Policies\Microsoft\Windows\System]
+"GpNetworkStartTimeoutPolicyValue"=dword:00000001
+
+[\Microsoft\Windows NT\CurrentVersion\Winlogon]
+"GpNetworkStartTimeoutPolicyValue"=dword:00000001
+EOF_DANKA_GPO_REG
+            apk add hivex-perl >/dev/null
+            timeout 60s hivexregedit --merge "$_danka_software_hive" "$_danka_gpo_reg" || error_and_exit "Failed to register Danka RDP startup policy in Windows SOFTWARE hive."
+            apk del hivex-perl >/dev/null 2>&1 || true
+        fi
+'''
+data = data.replace(gpo_marker, gpo_marker + "\n" + gpo, 1)
+
+end_marker = "\n}\n\nget_axx64()"
+if end_marker not in data:
+    raise SystemExit("modify_windows end marker not found")
+fallback = r'''    _danka_setup_complete=$(get_path_in_correct_case "$os_dir/Windows/Setup/Scripts/SetupComplete.cmd")
+    mkdir -p "$(dirname "$_danka_setup_complete")"
+    _danka_setup_mod=$(mktemp)
+    echo 'if exist %SystemDrive%\windows-fix-rdp.bat (call %SystemDrive%\windows-fix-rdp.bat)' >"$_danka_setup_mod"
+    if [ -f "$_danka_setup_complete" ]; then cat "$_danka_setup_complete" >>"$_danka_setup_mod"; fi
+    unix2dos "$_danka_setup_mod" 2>/dev/null || true
+    cat "$_danka_setup_mod" >"$_danka_setup_complete"
+    rm -f "$_danka_setup_mod"
+'''
+data = data.replace(end_marker, "\n" + fallback + end_marker, 1)
+
+with open(trans_path, "w", encoding="utf-8") as f:
+    f.write(data)
