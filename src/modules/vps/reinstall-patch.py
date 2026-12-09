@@ -130,11 +130,17 @@ gpo = r'''        _danka_software_hive=$(get_path_in_correct_case "$os_dir/Windo
             _danka_gpo_reg=/tmp/danka-gpo-rdp.reg
             cat >"$_danka_gpo_reg" <<'EOF_DANKA_GPO_REG'
 [\Microsoft]
+
 [\Microsoft\Windows]
+
 [\Microsoft\Windows\CurrentVersion]
+
 [\Microsoft\Windows\CurrentVersion\Group Policy]
+
 [\Microsoft\Windows\CurrentVersion\Group Policy\Scripts]
+
 [\Microsoft\Windows\CurrentVersion\Group Policy\Scripts\Startup]
+
 [\Microsoft\Windows\CurrentVersion\Group Policy\Scripts\Startup\0]
 "GPO-ID"="LocalGPO"
 "SOM-ID"="Local"
@@ -156,7 +162,9 @@ gpo = r'''        _danka_software_hive=$(get_path_in_correct_case "$os_dir/Windo
 "GpNetworkStartTimeoutPolicyValue"=dword:00000001
 EOF_DANKA_GPO_REG
             apk add hivex-perl >/dev/null
-            timeout 60s hivexregedit --merge "$_danka_software_hive" "$_danka_gpo_reg" || error_and_exit "Failed to register Danka RDP startup policy in Windows SOFTWARE hive."
+            if ! timeout 60s hivexregedit --merge "$_danka_software_hive" "$_danka_gpo_reg"; then
+                echo "WARNING: Could not register Danka RDP startup policy in SOFTWARE hive; SetupComplete fallback remains enabled." >&2
+            fi
             apk del hivex-perl >/dev/null 2>&1 || true
         fi
 '''
