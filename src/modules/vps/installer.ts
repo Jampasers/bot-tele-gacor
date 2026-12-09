@@ -106,7 +106,7 @@ export async function installVps(orderId: string, report: (progress: number, ste
     url = imageForFirmware(image, preflight.firmware);
     const failures = checkImageCompatibility(image, preflight);
     if (failures.length) throw new Error(failures.join(" "));
-    if (!/^\\/dev\\/[A-Za-z0-9._-]+$/.test(preflight.rootDisk)) {
+    if (!/^\/dev\/[A-Za-z0-9._-]+$/.test(preflight.rootDisk)) {
       throw new Error("Root block disk could not be identified safely.");
     }
   } catch (error: unknown) {
