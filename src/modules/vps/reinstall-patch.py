@@ -96,11 +96,8 @@ shell = get_component("Microsoft-Windows-Shell-Setup")
 oobe = shell.find(tag("OOBE"))
 if oobe is None:
     oobe = ET.SubElement(shell, tag("OOBE"))
-set_value(oobe, "HideEULAPage", "true")
 set_value(oobe, "HideLocalAccountScreen", "true")
-set_value(oobe, "HideOEMRegistrationScreen", "true")
 set_value(oobe, "HideWirelessSetupInOOBE", "true")
-set_value(oobe, "ProtectYourPC", "3")
 
 os.makedirs(os.path.dirname(path), exist_ok=True)
 ET.ElementTree(root).write(path, encoding="utf-8", xml_declaration=True)
