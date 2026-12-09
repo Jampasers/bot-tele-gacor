@@ -98,6 +98,7 @@ shell = get_component("Microsoft-Windows-Shell-Setup")
 oobe = shell.find(tag("OOBE"))
 if oobe is None:
     oobe = ET.SubElement(shell, tag("OOBE"))
+set_value(oobe, "HideEULAPage", "true")
 set_value(oobe, "HideLocalAccountScreen", "true")
 set_value(oobe, "HideWirelessSetupInOOBE", "true")
 
