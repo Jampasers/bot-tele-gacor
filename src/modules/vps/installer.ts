@@ -85,7 +85,7 @@ export function checkImageCompatibility(image: { minStorageGB: number; minRamGB:
 
 const REINSTALL_COMMIT = "6a0a2c9b3c678728fe63bc8bbb0ab82c86717830";
 
-export async function installVps(orderId: string, report: (progress: number, step: string, log: string) => Promise<void>): Promise<void> {
+export async function installVps(orderId: string, report: (progress: number, step: string, log: string) => Promise<void>): Promise<{ rdpUsername: string; rdpPassword: string } | null> {
   const order = await VpsInstallOrderModel.findById(orderId).select("+sshPasswordEncrypted").lean();
   if (!order) throw new Error("VPS install order not found");
   const image = await VpsImageModel.findById(order.imageId).select("+rdpPasswordEncrypted").lean();
@@ -202,7 +202,9 @@ export async function installVps(orderId: string, report: (progress: number, ste
     }
   } else {
     await report(100, "ready", "RDP port reachable; RDP credentials are not configured for authentication probe");
+    return null;
   }
+  return { rdpUsername: image.rdpUsername, rdpPassword };
 }
 
 async function waitForTcpPort(host: string, port: number, timeoutMs: number): Promise<void> {
