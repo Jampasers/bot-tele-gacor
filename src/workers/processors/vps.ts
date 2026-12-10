@@ -21,7 +21,7 @@ export function startVpsWorker(connection: Redis, bot: Bot<AdminContext>): Worke
       await VpsInstallOrderModel.updateOne({ _id: orderId, status: "PAID" }, { $set: { status: "INSTALLING", currentStep: "starting", progress: 1 } });
 
       try {
-        await installVps(orderId, async (progress, step, log) => {
+        const credentials = await installVps(orderId, async (progress, step, log) => {
           await VpsInstallOrderModel.updateOne(
             { _id: orderId },
             { $set: { currentStep: step, progress }, $push: { logs: log } },
@@ -42,7 +42,14 @@ export function startVpsWorker(connection: Redis, bot: Bot<AdminContext>): Worke
         if (!current) return;
         const user = current.userId as unknown as { telegramId?: string } | undefined;
         if (user?.telegramId) {
-          await bot.api.sendMessage(Number(user.telegramId), `✅ VPS READY\n\nImage: ${current.imageName}\nTarget: ${current.sshHost}:3389\nRDP port: OPEN\nProgress: 100%`).catch(() => undefined);
+          const credentialsBlock = credentials
+            ? `\n\n👤 Username: <code>${credentials.rdpUsername}</code>\n🔑 Password: <code>${credentials.rdpPassword}</code>`
+            : "\n\n⚠️ Kredensial RDP tidak tersedia untuk ditampilkan.";
+          await bot.api.sendMessage(
+            Number(user.telegramId),
+            `✅ VPS READY\n\nImage: ${current.imageName}\nTarget: ${current.sshHost}:3389\nRDP port: OPEN\nProgress: 100%${credentialsBlock}`,
+            { parse_mode: "HTML" },
+          ).catch(() => undefined);
         }
       } catch (error: unknown) {
         const message = error instanceof Error ? error.message : String(error);
