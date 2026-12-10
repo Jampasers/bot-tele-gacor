@@ -188,22 +188,23 @@ export async function installVps(orderId: string, report: (progress: number, ste
   await waitForTcpPort(order.sshHost, 3389, 30_000);
   await report(94, "rdp_port", "RDP port 3389 is reachable and stable");
 
-  if (image.rdpUsername && image.rdpPasswordEncrypted) {
-    const rdpPassword = decryptSecret(image.rdpPasswordEncrypted);
-    await report(96, "rdp_auth", "Checking RDP authentication");
-    await rdpAuth(order.sshHost, image.rdpUsername, rdpPassword);
-    await report(98, "rdp_auth", "RDP authentication succeeded");
-    if (image.wallpaperUrl) {
-      await report(99, "wallpaper", "Applying configured wallpaper");
-      await applyWallpaper(order.sshHost, image.rdpUsername, rdpPassword, image.wallpaperUrl);
-      await report(100, "ready", "RDP and wallpaper checks completed");
-    } else {
-      await report(100, "ready", "RDP check completed; no wallpaper configured");
-    }
-  } else {
+  if (!image.rdpUsername || !image.rdpPasswordEncrypted) {
     await report(100, "ready", "RDP port reachable; RDP credentials are not configured for authentication probe");
     return null;
   }
+
+  const rdpPassword = decryptSecret(image.rdpPasswordEncrypted);
+  await report(96, "rdp_auth", "Checking RDP authentication");
+  await rdpAuth(order.sshHost, image.rdpUsername, rdpPassword);
+  await report(98, "rdp_auth", "RDP authentication succeeded");
+  if (image.wallpaperUrl) {
+    await report(99, "wallpaper", "Applying configured wallpaper");
+    await applyWallpaper(order.sshHost, image.rdpUsername, rdpPassword, image.wallpaperUrl);
+    await report(100, "ready", "RDP and wallpaper checks completed");
+  } else {
+    await report(100, "ready", "RDP check completed; no wallpaper configured");
+  }
+
   return { rdpUsername: image.rdpUsername, rdpPassword };
 }
 
