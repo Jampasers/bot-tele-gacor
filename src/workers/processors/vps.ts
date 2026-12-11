@@ -6,6 +6,22 @@ import { VpsInstallOrderModel } from "../../database/models/index.js";
 import { installVps } from "../../modules/vps/installer.js";
 import { createWorker, type QueuePayload } from "../queues/index.js";
 
+function formatTimeline(timeline: Array<{ step: string; durationMs: number }>): string {
+  const labels: Record<string, string> = {
+    ssh_check: "SSH / Preflight",
+    installer_prepare: "Prepare installer",
+    reboot: "Reboot ke Windows",
+    waiting_boot: "Boot + LocalGPO + RDP bootstrap",
+    rdp_port: "RDP port stabilization",
+    rdp_auth: "RDP authentication",
+    wallpaper: "Apply wallpaper",
+    ready: "Finalize",
+  };
+  return timeline.length
+    ? timeline.map((item) => "• " + (labels[item.step] ?? item.step) + ": " + formatInstallDuration(item.durationMs)).join("\n")
+    : "• Tidak ada timeline yang tercatat";
+}
+
 function formatInstallDuration(milliseconds: number): string {
   const totalSeconds = Math.max(0, Math.floor(milliseconds / 1000));
   const hours = Math.floor(totalSeconds / 3600);
@@ -61,7 +77,7 @@ export function startVpsWorker(connection: Redis, bot: Bot<AdminContext>): Worke
           const rdpRegion = credentials?.rdpRegion ?? "Unknown (IP geolocation unavailable)";
           await bot.api.sendMessage(
             Number(user.telegramId),
-            `✅ VPS READY\n\nImage: ${current.imageName}\nTarget: ${current.sshHost}:3389\nRDP port: OPEN\nRegion VPS/RDP: ${rdpRegion}\nUI Language: English (US)\nKeyboard: US\nDurasi install: ${duration}\nProgress: 100%${credentialsBlock}`,
+            `✅ VPS READY\n\nImage: ${current.imageName}\nTarget: ${current.sshHost}:3389\nRDP port: OPEN\nRegion VPS/RDP: ${rdpRegion}\nUI Language: English (US)\nKeyboard: US\nDurasi install: ${duration}\nProgress: 100%\n\n🕒 Timeline\n${formatTimeline(credentials?.timeline ?? [])}${credentialsBlock}`,
             { parse_mode: "HTML" },
           ).catch(() => undefined);
         }
