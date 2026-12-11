@@ -85,7 +85,7 @@ export function checkImageCompatibility(image: { minStorageGB: number; minRamGB:
 
 const REINSTALL_COMMIT = "6a0a2c9b3c678728fe63bc8bbb0ab82c86717830";
 
-export async function installVps(orderId: string, report: (progress: number, step: string, log: string) => Promise<void>): Promise<{ rdpUsername: string; rdpPassword: string } | null> {
+export async function installVps(orderId: string, report: (progress: number, step: string, log: string) => Promise<void>): Promise<{ rdpUsername: string; rdpPassword: string; rdpRegion: string } | null> {
   const order = await VpsInstallOrderModel.findById(orderId).select("+sshPasswordEncrypted").lean();
   if (!order) throw new Error("VPS install order not found");
   const image = await VpsImageModel.findById(order.imageId).select("+rdpPasswordEncrypted").lean();
@@ -193,7 +193,7 @@ export async function installVps(orderId: string, report: (progress: number, ste
   const rdpProbeAvailable = await ensureXfreerdp();
   if (!rdpProbeAvailable) {
     await report(100, "ready", "RDP port is open; authentication probe skipped because xfreerdp is unavailable on the worker");
-    return { rdpUsername, rdpPassword };
+    return { rdpUsername, rdpPassword, rdpRegion: "Indonesia (id-ID)" };
   }
 
   await report(96, "rdp_auth", "Checking RDP authentication");
@@ -207,7 +207,7 @@ export async function installVps(orderId: string, report: (progress: number, ste
     await report(100, "ready", "RDP check completed; no wallpaper configured");
   }
 
-  return { rdpUsername, rdpPassword };
+  return { rdpUsername, rdpPassword, rdpRegion: "Indonesia (id-ID)" };
 }
 
 async function waitForTcpPort(host: string, port: number, timeoutMs: number): Promise<void> {
