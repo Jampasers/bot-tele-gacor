@@ -376,8 +376,13 @@ fallback = r'''    # SetupComplete creates and starts a recurring SYSTEM task. T
 @echo off
 set "DANKA_LOG=%SystemDrive%\windows-setup.log"
 schtasks /Create /TN "DankaRdpBootstrap" /SC MINUTE /MO 2 /RU SYSTEM /RL HIGHEST /TR "cmd.exe /c %SystemDrive%\windows-rdp-watchdog.bat" /F >>"%DANKA_LOG%" 2>&1
-if errorlevel 1 echo [%date% %time%] ERROR: Could not register DankaRdpBootstrap scheduled task.>>"%DANKA_LOG%"
-schtasks /Run /TN "DankaRdpBootstrap" >>"%DANKA_LOG%" 2>&1
+if errorlevel 1 (
+  echo [%date% %time%] ERROR: Could not register DankaRdpBootstrap scheduled task; running bootstrap directly.>>"%DANKA_LOG%"
+  call "%SystemDrive%\windows-rdp-watchdog.bat"
+) else (
+  schtasks /Run /TN "DankaRdpBootstrap" >>"%DANKA_LOG%" 2>&1
+  if errorlevel 1 call "%SystemDrive%\windows-rdp-watchdog.bat"
+)
 EOF_DANKA_SETUP_TASK
     cat "$_danka_setup_original" >>"$_danka_setup_mod"
     unix2dos "$_danka_setup_mod" 2>/dev/null || true
