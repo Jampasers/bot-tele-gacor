@@ -8,7 +8,7 @@ import type { QueuePayload } from "./workers/queues/index.js";
 import { startPaymentVerificationWorker, startRecoveryWorker, schedulePaymentPolling } from "./workers/processors/payments.js";
 import { startFulfillmentWorker, startNotificationWorker } from "./workers/processors/orders.js";
 import { startVpsWorker } from "./workers/processors/vps.js";
-import { seedVpsImages } from "./modules/vps/catalog.js";
+import { seedVpsImages } from "./vps/catalog.js";
 import { ProductModel, ensureWalletLedgerIndexes } from "./database/models/index.js";
 
 const config = loadConfig();
