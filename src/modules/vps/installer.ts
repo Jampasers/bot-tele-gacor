@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { lookup } from "node:dns/promises";
 import { spawn } from "node:child_process";
 import net from "node:net";
 import { VpsImageModel, VpsInstallOrderModel } from "../../database/models/index.js";
@@ -190,10 +191,12 @@ export async function installVps(orderId: string, report: (progress: number, ste
   await waitForTcpPort(order.sshHost, 3389, 30_000);
   await report(94, "rdp_port", "RDP port 3389 is reachable and stable");
 
+  const rdpRegion = await detectIpRegion(order.sshHost);
+
   const rdpProbeAvailable = await ensureXfreerdp();
   if (!rdpProbeAvailable) {
     await report(100, "ready", "RDP port is open; authentication probe skipped because xfreerdp is unavailable on the worker");
-    return { rdpUsername, rdpPassword, rdpRegion: "Indonesia (id-ID)" };
+    return { rdpUsername, rdpPassword, rdpRegion };
   }
 
   await report(96, "rdp_auth", "Checking RDP authentication");
@@ -207,7 +210,52 @@ export async function installVps(orderId: string, report: (progress: number, ste
     await report(100, "ready", "RDP check completed; no wallpaper configured");
   }
 
-  return { rdpUsername, rdpPassword, rdpRegion: "Indonesia (id-ID)" };
+  return { rdpUsername, rdpPassword, rdpRegion };
+}
+
+
+async function detectIpRegion(host: string): Promise<string> {
+  let ip = host.trim();
+  if (!net.isIP(ip)) {
+    try {
+      ip = (await lookup(ip, { family: 4 })).address;
+    } catch {
+      return "Unknown (IP geolocation unavailable)";
+    }
+  }
+
+  const providers = [
+    async (): Promise<string | null> => {
+      const response = await fetch(
+        "https://ipwho.is/" + encodeURIComponent(ip) + "?fields=success,country,region,city",
+        { signal: AbortSignal.timeout(6000) },
+      );
+      if (!response.ok) return null;
+      const data = await response.json() as { success?: boolean; country?: string; region?: string; city?: string };
+      if (data.success !== true || !data.country) return null;
+      return [...new Set([data.city, data.region, data.country].filter((part): part is string => Boolean(part?.trim())))].join(", ");
+    },
+    async (): Promise<string | null> => {
+      const response = await fetch(
+        "https://ipapi.co/" + encodeURIComponent(ip) + "/json/",
+        { signal: AbortSignal.timeout(6000) },
+      );
+      if (!response.ok) return null;
+      const data = await response.json() as { error?: boolean; country_name?: string; region?: string; city?: string };
+      if (data.error || !data.country_name) return null;
+      return [...new Set([data.city, data.region, data.country_name].filter((part): part is string => Boolean(part?.trim())))].join(", ");
+    },
+  ];
+
+  for (const provider of providers) {
+    try {
+      const region = await provider();
+      if (region) return region + " (IP geolocation)";
+    } catch {
+      // Try the next GeoIP provider.
+    }
+  }
+  return "Unknown (IP geolocation unavailable)";
 }
 
 async function waitForTcpPort(host: string, port: number, timeoutMs: number): Promise<void> {
