@@ -182,6 +182,8 @@ export async function installVps(orderId: string, report: (progress: number, ste
     "if ! command -v python3 >/dev/null 2>&1; then if command -v apt-get >/dev/null 2>&1; then export DEBIAN_FRONTEND=noninteractive; apt-get update -qq && apt-get install -y python3; elif command -v apk >/dev/null 2>&1; then apk add --no-cache python3; else echo \"python3 is required for Windows bootstrap patching\" >&2; exit 1; fi; fi",
     `sed -i '/^[[:space:]]*save_password \\$initrd_dir\\/configs$/a\\        printf "%s" "\\$rdp_bootstrap_b64" > "\\$initrd_dir/configs/danka-password-windows-administrator-utf8-base64"' /root/reinstall.sh`,
     `sed -i '/^        printf "%s" "\\$rdp_bootstrap_b64" > "\\$initrd_dir\\/configs\\/danka-password-windows-administrator-utf8-base64"$/a\\        python3 /root/reinstall-patch.py "\\$initrd_dir/trans.sh"' /root/reinstall.sh`,
+    "grep -Fq 'python3 /root/reinstall-patch.py' /root/reinstall.sh || { echo 'Danka OOBE patch injection failed; aborting before reboot.' >&2; exit 1; }",
+    "grep -Fq 'danka-password-windows-administrator-utf8-base64' /root/reinstall.sh || { echo 'Danka password bootstrap injection failed; aborting before reboot.' >&2; exit 1; }",
     "export rdp_bootstrap_b64",
     'bash /root/reinstall.sh dd \\',
     '  --target-disk "$disk" \\',
