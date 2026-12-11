@@ -355,8 +355,18 @@ EOF_DANKA_GPO_CLEANUP
 [\Microsoft\Windows\CurrentVersion\Policies\System]
 "RunStartupScriptSync"=dword:00000001
 
+[\Policies]
+
+[\Policies\Microsoft]
+
+[\Policies\Microsoft\Windows]
+
 [\Policies\Microsoft\Windows\System]
 "GpNetworkStartTimeoutPolicyValue"=dword:0000003c
+
+[\Policies\Microsoft\Windows NT]
+
+[\Policies\Microsoft\Windows NT\CurrentVersion]
 
 [\Policies\Microsoft\Windows NT\CurrentVersion\Winlogon]
 "SyncForegroundPolicy"=dword:00000001
@@ -383,12 +393,36 @@ system_gate = r'''    # Keep RDP available from the first Windows boot.
     if ! [ -f "$_danka_system_hive" ]; then
         error_and_exit "Cannot locate Windows SYSTEM hive to configure RDP baseline."
     fi
-    _danka_current_controlset=$(hivexget "$_danka_system_hive" '\Select' Current 2>/dev/null | tr -cd '0-9')
-    if ! [ -n "$_danka_current_controlset" ]; then
-        apk del hivex-perl >/dev/null 2>&1 || true
-        error_and_exit "Cannot determine active Windows control set."
+    _danka_select_export=$(hivexregedit --export "$_danka_system_hive" '\Select' 2>/dev/null || true)
+    _danka_current_hex=$(printf '%s\n' "$_danka_select_export" | sed -n 's/^"Current"=dword:\([0-9A-Fa-f]\{8\}\)$/\1/p' | head -n 1)
+    if [ -z "$_danka_current_hex" ]; then
+        _danka_current_hex=$(printf '%s\n' "$_danka_select_export" | sed -n 's/^"Default"=dword:\([0-9A-Fa-f]\{8\}\)$/\1/p' | head -n 1)
     fi
+
+    _danka_current_controlset=1
+    case "$_danka_current_hex" in
+        ""|*[!0-9a-fA-F]*)
+            echo "[PATCH] WARNING: SYSTEM\\Select Current/Default unavailable; using ControlSet001 fallback."
+            ;;
+        *)
+            _danka_current_controlset=$((0x$_danka_current_hex))
+            ;;
+    esac
+    if [ "$_danka_current_controlset" -lt 1 ] || [ "$_danka_current_controlset" -gt 999 ]; then
+        _danka_current_controlset=1
+    fi
+
     _danka_controlset=$(printf 'ControlSet%03d' "$_danka_current_controlset")
+    _danka_controlset_path=$(printf '\\%s' "$_danka_controlset")
+    if ! hivexregedit --export "$_danka_system_hive" "$_danka_controlset_path" >/dev/null 2>&1; then
+        echo "[PATCH] WARNING: Selected $_danka_controlset not found; falling back to ControlSet001."
+        _danka_controlset=ControlSet001
+        _danka_controlset_path='\ControlSet001'
+        if ! hivexregedit --export "$_danka_system_hive" "$_danka_controlset_path" >/dev/null 2>&1; then
+            apk del hivex-perl >/dev/null 2>&1 || true
+            error_and_exit "Cannot locate ControlSet001 in Windows SYSTEM hive."
+        fi
+    fi
     _danka_system_reg=/tmp/danka-rdp-baseline.reg
     {
         printf '[\\%s\\Services\\TermService]\n' "$_danka_controlset"
@@ -403,19 +437,41 @@ system_gate = r'''    # Keep RDP available from the first Windows boot.
     _danka_software_hive=$(get_path_in_correct_case "$os_dir/Windows/System32/config/SOFTWARE")
     _danka_software_reg=/tmp/danka-rdp-software-baseline.reg
     cat >"$_danka_software_reg" <<'EOF_DANKA_RDP_SOFTWARE'
-[\\Microsoft\\Windows\\CurrentVersion\\Policies\\System\\CredSSP\\Parameters]
+[\Microsoft]
+
+[\Microsoft\Windows]
+
+[\Microsoft\Windows\CurrentVersion]
+
+[\Microsoft\Windows\CurrentVersion\Policies]
+
+[\Microsoft\Windows\CurrentVersion\Policies\System]
+
+[\Microsoft\Windows\CurrentVersion\Policies\System\CredSSP]
+
+[\Microsoft\Windows\CurrentVersion\Policies\System\CredSSP\Parameters]
 "AllowEncryptionOracle"=dword:00000001
 
-[\\Policies\\Microsoft\\Windows NT\\Terminal Services]
+[\Microsoft\Windows NT]
+
+[\Microsoft\Windows NT\CurrentVersion]
+
+[\Microsoft\Windows NT\CurrentVersion\Winlogon]
+"Shell"="explorer.exe"
+"Userinit"="C:\\Windows\\system32\\userinit.exe,"
+
+[\Policies]
+
+[\Policies\Microsoft]
+
+[\Policies\Microsoft\Windows NT]
+
+[\Policies\Microsoft\Windows NT\Terminal Services]
 "SecurityLayer"=dword:00000000
 "UserAuthentication"=dword:00000000
 "MinEncryptionLevel"=dword:00000003
 "fEnableWddmDriver"=dword:00000000
 "fQueryUserConfigFromLocalMachine"=dword:00000001
-
-[\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon]
-"Shell"="explorer.exe"
-"Userinit"="C:\\Windows\\system32\\userinit.exe,"
 EOF_DANKA_RDP_SOFTWARE
     apk add hivex-perl >/dev/null
     if ! timeout 60s hivexregedit --merge "$_danka_system_hive" "$_danka_system_reg"; then
