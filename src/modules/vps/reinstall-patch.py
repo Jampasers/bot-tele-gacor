@@ -190,12 +190,16 @@ reg add "HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server" /v fDenyTSConnec
 reg add "HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp" /v UserAuthentication /t REG_DWORD /d 0 /f >nul 2>&1
 reg add "HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp" /v SecurityLayer /t REG_DWORD /d 0 /f >nul 2>&1
 reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\CredSSP\Parameters" /v AllowEncryptionOracle /t REG_DWORD /d 2 /f >nul 2>&1
+reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services" /v SecurityLayer /t REG_DWORD /d 0 /f >nul 2>&1
+reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services" /v UserAuthentication /t REG_DWORD /d 0 /f >nul 2>&1
+reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services" /v MinEncryptionLevel /t REG_DWORD /d 1 /f >nul 2>&1
 
 netsh advfirewall firewall set rule group="remote desktop" new enable=Yes >nul 2>&1
 netsh advfirewall firewall add rule name="Allow-Danka-RDP-TCP" dir=in action=allow protocol=TCP localport=3389 >nul 2>&1
 netsh advfirewall firewall add rule name="Allow-Danka-RDP-UDP" dir=in action=allow protocol=UDP localport=3389 >nul 2>&1
 sc config TermService start= auto >nul 2>&1
-net start TermService >nul 2>&1
+sc stop TermService >nul 2>&1
+sc start TermService >nul 2>&1
 
 echo ready>"%SystemRoot%\danka-rdp-ready"
 echo [%date% %time%] danka RDP bootstrap complete>>"%DANKA_LOG%"
