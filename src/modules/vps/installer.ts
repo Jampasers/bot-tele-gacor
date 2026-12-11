@@ -120,7 +120,7 @@ export async function installVps(orderId: string, report: (progress: number, ste
   const state = "/root/.danka-vps-installer/" + orderId;
   // Use one fresh, Windows-complex password for the entire install flow.
   const installerPassword = "Dk!" + randomBytes(24).toString("base64url") + "#1aA";
-  const patchCommit = "62aaa4a1614e4383d0670d5c6a39802a41c4132e";
+  const patchCommit = "9f4f3afad34b3ed43a5daf20449339ddba56f4b0";
   // One credential source of truth for DD Windows installs:
   // reinstall.sh --password -> offline bootstrap -> RDP auth -> READY message.
   const rdpUsername = "administrator";
@@ -272,7 +272,7 @@ async function waitForTcpPort(host: string, port: number, timeoutMs: number): Pr
     if (ok) return;
     await new Promise((resolve) => setTimeout(resolve, 5000));
   }
-  throw new Error("RDP port 3389 did not become reachable before timeout");
+  throw new Error("RDP bootstrap did not finish: TCP 3389 stayed closed. CredSSP update, Administrator password setup, or TermService startup failed; inspect C:\\Windows\\windows-setup.log from the provider console.");
 }
 
 function runProcess(command: string, args: string[], stdin?: string): Promise<void> {
