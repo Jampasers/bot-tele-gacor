@@ -48,7 +48,7 @@ export interface VpsInstallTestimonialInput {
 }
 
 function testimonialKeyboard(link: string): InlineKeyboard | undefined {
-  if (!/^https?:\\/\\//i.test(link)) return undefined;
+  if (!/^https?:\/\//i.test(link)) return undefined;
   return new InlineKeyboard().url("🔗 Lihat Toko", link);
 }
 
@@ -64,14 +64,14 @@ export async function sendVpsInstallTestimonial(
     ? `<code>${escapeHtml(input.buyerTelegramId.slice(0, 4))}****</code>`
     : "<i>Customer</i>";
   const text =
-    `🎉 <b>VPS BERHASIL DI-INSTALL</b> 🎉\\n` +
-    `━━━━━━━━━━━━━━━━━━━━\\n` +
-    `🖥️ <b>Image:</b> ${escapeHtml(input.imageName)}\\n` +
-    `🌍 <b>Region:</b> ${escapeHtml(input.region)}\\n` +
-    `🧾 <b>Order:</b> <code>#${escapeHtml(input.orderNumber)}</code>\\n` +
-    `👤 <b>Pelanggan:</b> ${buyer}\\n` +
-    `⚡ <b>Status:</b> ✅ READY · RDP port OPEN\\n` +
-    `━━━━━━━━━━━━━━━━━━━━\\n` +
+    `🎉 <b>VPS BERHASIL DI-INSTALL</b> 🎉\n` +
+    `━━━━━━━━━━━━━━━━━━━━\n` +
+    `🖥️ <b>Image:</b> ${escapeHtml(input.imageName)}\n` +
+    `🌍 <b>Region:</b> ${escapeHtml(input.region)}\n` +
+    `🧾 <b>Order:</b> <code>#${escapeHtml(input.orderNumber)}</code>\n` +
+    `👤 <b>Pelanggan:</b> ${buyer}\n` +
+    `⚡ <b>Status:</b> ✅ READY · RDP port OPEN\n` +
+    `━━━━━━━━━━━━━━━━━━━━\n` +
     `<i>Terima kasih telah mempercayakan instalasi VPS kepada kami 🙏</i>`;
 
   const message = await bot.api.sendMessage(config.testimonialChannel, text, {
@@ -90,15 +90,15 @@ export async function sendVpsInstallTestimonialPreview(
   }
 
   const text =
-    `🧪 <b>TESTIMONI VPS — PESAN SIMULASI</b>\\n` +
-    `━━━━━━━━━━━━━━━━━━━━\\n` +
-    `🎉 <b>VPS BERHASIL DI-INSTALL</b>\\n` +
-    `🖥️ <b>Image:</b> Windows Server (Contoh)\\n` +
-    `🌍 <b>Region:</b> Singapore (Contoh)\\n` +
-    `🧾 <b>Order:</b> <code>#TEST-VPS</code>\\n` +
-    `👤 <b>Pelanggan:</b> <code>TEST****</code>\\n` +
-    `⚡ <b>Status:</b> ✅ READY · RDP port OPEN\\n` +
-    `━━━━━━━━━━━━━━━━━━━━\\n` +
+    `🧪 <b>TESTIMONI VPS — PESAN SIMULASI</b>\n` +
+    `━━━━━━━━━━━━━━━━━━━━\n` +
+    `🎉 <b>VPS BERHASIL DI-INSTALL</b>\n` +
+    `🖥️ <b>Image:</b> Windows Server (Contoh)\n` +
+    `🌍 <b>Region:</b> Singapore (Contoh)\n` +
+    `🧾 <b>Order:</b> <code>#TEST-VPS</code>\n` +
+    `👤 <b>Pelanggan:</b> <code>TEST****</code>\n` +
+    `⚡ <b>Status:</b> ✅ READY · RDP port OPEN\n` +
+    `━━━━━━━━━━━━━━━━━━━━\n` +
     `<i>Ini pesan uji coba dari Admin Panel. Bukan transaksi atau instalasi VPS sungguhan.</i>`;
 
   const keyboard = testimonialKeyboard(config.testimonialLink);
