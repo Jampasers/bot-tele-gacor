@@ -31,6 +31,11 @@ boot_oobe = r'''
     if [ ! -f "$_danka_autounattend" ]; then
         error_and_exit "Danka OOBE patch: /tmp/autounattend.xml was not found."
     fi
+    # trans.sh runs in the minimal Alpine initrd; Python may not be installed yet.
+    if ! command -v python3 >/dev/null 2>&1; then
+        apk add python3
+    fi
+    command -v python3 >/dev/null 2>&1 || error_and_exit "Danka OOBE patch requires python3 in the installer initrd."
     python3 - "$_danka_autounattend" "$arch" <<'EOF_DANKA_BOOT_OOBE'
 import sys
 import xml.etree.ElementTree as ET
