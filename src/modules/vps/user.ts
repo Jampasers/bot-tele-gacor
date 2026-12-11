@@ -117,7 +117,16 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
                 .text("🖥️ Ganti VPS", "vps:change-vps"),
         });
       } catch (error: unknown) {
-        await ctx.reply("❌ SSH/preflight gagal: " + (error instanceof Error ? error.message : String(error)));
+        ctx.session.vpsAction = "choose_ip";
+        await ctx.reply(
+          "⛔ <b>SSH/PREFLIGHT GAGAL</b>\n\n" +
+          (error instanceof Error ? error.message : String(error)) +
+          "\n\nTidak ada instalasi yang dijalankan. Perbaiki koneksi atau ganti VPS secara manual.",
+          {
+            parse_mode: "HTML",
+            reply_markup: new InlineKeyboard().text("🔄 Ganti IP / Port SSH", "vps:change-vps").text("❌ Batal", "vps:cancel"),
+          },
+        );
       }
       return;
     }
@@ -230,7 +239,17 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
       clearVpsSession(ctx);
       await ctx.reply("✅ Image diganti. Pembayaran disesuaikan dengan harga image baru. Instalasi dimulai.");
     } catch (error: unknown) {
-      await ctx.reply("❌ Preflight gagal: " + (error instanceof Error ? error.message : String(error)));
+      await ctx.reply(
+        "⛔ <b>SSH/PREFLIGHT GAGAL</b>\n\n" +
+        (error instanceof Error ? error.message : String(error)) +
+        "\n\nImage tidak diganti dan proses install tidak dimulai.",
+        {
+          parse_mode: "HTML",
+          reply_markup: new InlineKeyboard()
+            .text("🖥️ Ganti VPS", "vps:change-vps:" + String(order._id))
+            .text("💰 Refund", "vps:refund:" + String(order._id)),
+        },
+      );
     }
   });
 
@@ -350,7 +369,22 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
   bot.callbackQuery("vps:pay", async (ctx) => {
     await ctx.answerCallbackQuery({ text: "Memvalidasi VPS..." });
     if (!ctx.from || !ctx.session.vpsImageId || !ctx.session.vpsHost || !ctx.session.vpsUsername || ctx.session.vpsPassword === undefined) return void await ctx.reply("Sesi installer tidak lengkap. Mulai ulang.");
-    const result = await preflightCurrent(ctx);
+    let result: Awaited<ReturnType<typeof preflightCurrent>>;
+    try {
+      result = await preflightCurrent(ctx);
+    } catch (error: unknown) {
+      ctx.session.vpsAction = "choose_ip";
+      await ctx.reply(
+        "⛔ <b>SSH/PREFLIGHT GAGAL</b>\n\n" +
+        (error instanceof Error ? error.message : String(error)) +
+        "\n\nPembayaran belum diproses dan instalasi belum dimulai.",
+        {
+          parse_mode: "HTML",
+          reply_markup: new InlineKeyboard().text("🔄 Ganti IP / Port SSH", "vps:change-vps").text("❌ Batal", "vps:cancel"),
+        },
+      );
+      return;
+    }
     if (!result) return;
     const failures = checkImageCompatibility(result.image, result.preflight);
     if (failures.length) {
@@ -358,21 +392,39 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
     }
 
     const user = await UserModel.findOne({ telegramId: String(ctx.from.id) }).lean();
-    if (!user || user.balance < result.image.price) {
-      return void await ctx.reply("💰 Saldo tidak cukup. Harga install: Rp" + result.image.price.toLocaleString("id-ID") + "\nSaldo: Rp" + (user?.balance ?? 0).toLocaleString("id-ID"));
+    if (!user) return void await ctx.reply("Akun tidak ditemukan.");
+
+    // Re-check SSH and compatibility BEFORE charging. A timeout here must never
+    // leave the buyer charged for an install that has not even started.
+    let final: Awaited<ReturnType<typeof preflightCurrent>>;
+    try {
+      final = await preflightCurrent(ctx);
+    } catch (error: unknown) {
+      ctx.session.vpsAction = "choose_ip";
+      await ctx.reply(
+        "⛔ <b>FINAL SSH/PREFLIGHT GAGAL</b>\n\n" +
+        (error instanceof Error ? error.message : String(error)) +
+        "\n\nSaldo belum dipotong. Perbaiki koneksi atau ganti VPS.",
+        {
+          parse_mode: "HTML",
+          reply_markup: new InlineKeyboard().text("🔄 Ganti IP / Port SSH", "vps:change-vps").text("❌ Batal", "vps:cancel"),
+        },
+      );
+      return;
+    }
+    if (!final) return;
+    const finalFailures = checkImageCompatibility(final.image, final.preflight);
+    if (finalFailures.length) {
+      return void await ctx.reply(formatPreflight(final.image, final.preflight, finalFailures), { parse_mode: "HTML", reply_markup: optionsKeyboard() });
+    }
+    if (user.balance < final.image.price) {
+      return void await ctx.reply("💰 Saldo tidak cukup. Harga install: Rp" + final.image.price.toLocaleString("id-ID") + "\nSaldo: Rp" + user.balance.toLocaleString("id-ID"));
     }
 
     const orderNumber = "VPS-" + randomUUID().replaceAll("-", "").slice(0, 10).toUpperCase();
-    const charged = await chargeVpsBalance(user.telegramId, result.image.price, orderNumber);
+    const charged = await chargeVpsBalance(user.telegramId, final.image.price, orderNumber);
     if (!charged) return void await ctx.reply("Saldo berubah saat proses pembayaran. Silakan coba lagi.");
 
-    const final = await preflightCurrent(ctx);
-    if (!final) {
-      await refundVpsBalance(user.telegramId, result.image.price, orderNumber + ":final-preflight");
-      return void await ctx.reply("❌ Final preflight gagal. Saldo dikembalikan.", { reply_markup: new InlineKeyboard().text("🖥️ VPS Installer", "vps:catalog") });
-    }
-
-    const finalFailures = checkImageCompatibility(final.image, final.preflight);
     let order: VpsInstallOrderRecord;
     try {
       order = (await VpsInstallOrderModel.create({
