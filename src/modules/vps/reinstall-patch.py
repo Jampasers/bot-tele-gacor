@@ -178,6 +178,10 @@ for %%F in ("%SystemDrive%\windows-set-netconf-*.bat") do (
 
 if not exist "%SystemRoot%\danka-password-ready" (
     if exist "%SystemDrive%\windows-set-admin-password.bat" call "%SystemDrive%\windows-set-admin-password.bat"
+    if not exist "%SystemRoot%\danka-password-ready" (
+        echo [%date% %time%] ERROR: Administrator password bootstrap failed>>"%DANKA_LOG%"
+        exit /b 1
+    )
 )
 
 reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableCAD /t REG_DWORD /d 1 /f >nul 2>&1
