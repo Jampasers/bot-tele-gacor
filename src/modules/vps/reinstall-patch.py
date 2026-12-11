@@ -16,9 +16,9 @@ old_state = '''    if [ "$image_state" = IMAGE_STATE_COMPLETE ]; then
         use_gpo=false
     fi'''
 if old_state in data:
-    data = data.replace(old_state, '''    # Danka: use SetupComplete to register a SYSTEM scheduled task.
-    # Avoid LocalGPO startup timing/network dependencies on generalized images.
-    use_gpo=false''', 1)
+    data = data.replace(old_state, '''    # Danka: run a LocalGPO startup launcher for generalized/OOBE images.
+    # SetupComplete is not guaranteed to execute when restoring a generalized disk image.
+    use_gpo=true''', 1)
 
 bats_marker = "    # bat 列表\n    bats="
 if bats_marker not in data:
@@ -251,6 +251,7 @@ exit /b 1
 :DANKA_RDP_LISTENING
 echo ready>"%SystemRoot%\danka-rdp-ready"
 echo [%date% %time%] danka RDP bootstrap complete>>"%DANKA_LOG%"
+if exist "%SystemDrive%\windows-del-gpo.bat" call "%SystemDrive%\windows-del-gpo.bat" >>"%DANKA_LOG%" 2>&1
 schtasks /Delete /TN "DankaRdpBootstrap" /F >nul 2>&1
 del "%~f0" >nul 2>&1
 exit /b 0
@@ -271,7 +272,25 @@ rmdir "%DANKA_LOCK%" >nul 2>&1
 exit /b %DANKA_EXIT%
 EOF_DANKA_WATCHDOG
     unix2dos "$os_dir/windows-rdp-watchdog.bat" 2>/dev/null || true
-    bats="windows-fix-rdp.bat $bats"
+    cat << 'EOF_DANKA_REGISTER_TASK' > "$os_dir/windows-rdp-register-task.bat"
+@echo off
+set "DANKA_LOG=%SystemDrive%\windows-setup.log"
+echo [%date% %time%] Registering SYSTEM RDP bootstrap task.>>"%DANKA_LOG%"
+schtasks /Create /TN "DankaRdpBootstrap" /SC MINUTE /MO 2 /RU SYSTEM /RL HIGHEST /TR "cmd.exe /c %SystemDrive%\windows-rdp-watchdog.bat" /F >>"%DANKA_LOG%" 2>&1
+if errorlevel 1 (
+    echo [%date% %time%] ERROR: Task registration failed; running watchdog directly.>>"%DANKA_LOG%"
+    call "%SystemDrive%\windows-rdp-watchdog.bat"
+    exit /b %ERRORLEVEL%
+)
+schtasks /Run /TN "DankaRdpBootstrap" >>"%DANKA_LOG%" 2>&1
+if errorlevel 1 (
+    echo [%date% %time%] ERROR: Could not start scheduled task; running watchdog directly.>>"%DANKA_LOG%"
+    call "%SystemDrive%\windows-rdp-watchdog.bat"
+)
+exit /b 0
+EOF_DANKA_REGISTER_TASK
+    unix2dos "$os_dir/windows-rdp-register-task.bat" 2>/dev/null || true
+    bats="windows-rdp-register-task.bat $bats"
 '''
 
 data = data.replace(bats_marker, bats_marker + "\n" + bootstrap, 1)
