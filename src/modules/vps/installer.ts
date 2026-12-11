@@ -187,6 +187,12 @@ export async function installVps(orderId: string, report: (progress: number, ste
   await waitForTcpPort(order.sshHost, 3389, 30_000);
   await report(94, "rdp_port", "RDP port 3389 is reachable and stable");
 
+  const rdpProbeAvailable = await ensureXfreerdp();
+  if (!rdpProbeAvailable) {
+    await report(100, "ready", "RDP port is open; authentication probe skipped because xfreerdp is unavailable on the worker");
+    return { rdpUsername, rdpPassword };
+  }
+
   await report(96, "rdp_auth", "Checking RDP authentication");
   await rdpAuth(order.sshHost, rdpUsername, rdpPassword);
   await report(98, "rdp_auth", "RDP authentication succeeded");
@@ -232,6 +238,47 @@ function runProcess(command: string, args: string[], stdin?: string): Promise<vo
       child.stdin.end();
     }
   });
+}
+
+async function ensureXfreerdp(): Promise<boolean> {
+  try {
+    await runProcess("sh", ["-lc", "command -v xfreerdp >/dev/null 2>&1"]);
+    return true;
+  } catch {
+    // Best-effort worker dependency bootstrap. Missing xfreerdp must never
+    // turn an otherwise READY VPS into a failed installation.
+  }
+
+  const installCommands = [
+    'if command -v apt-get >/dev/null 2>&1; then export DEBIAN_FRONTEND=noninteractive; apt-get update -qq && (apt-get install -y freerdp-x11 || apt-get install -y freerdp2-x11 || apt-get install -y freerdp3-x11);',
+    'elif command -v apk >/dev/null 2>&1; then apk add --no-cache freerdp;',
+    'elif command -v dnf >/dev/null 2>&1; then dnf install -y freerdp;',
+    'elif command -v yum >/dev/null 2>&1; then yum install -y freerdp;',
+    'elif command -v pacman >/dev/null 2>&1; then pacman -Sy --noconfirm freerdp;',
+    'else exit 127; fi',
+  ].join(" ");
+  const command = [
+    'if [ "$(id -u)" -eq 0 ]; then',
+    installCommands,
+    'elif command -v sudo >/dev/null 2>&1; then',
+    'sudo -n sh -lc ' + shell(installCommands),
+    'else',
+    'exit 126;',
+    'fi',
+  ].join(" ");
+
+  try {
+    await runProcess("sh", ["-lc", command]);
+  } catch {
+    return false;
+  }
+
+  try {
+    await runProcess("sh", ["-lc", "command -v xfreerdp >/dev/null 2>&1"]);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 async function rdpAuth(host: string, username: string, password: string): Promise<void> {
