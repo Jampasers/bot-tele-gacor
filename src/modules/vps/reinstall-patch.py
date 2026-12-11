@@ -37,11 +37,17 @@ bootstrap = r'''
         *) warn "Unknown Windows architecture '$_danka_arch'; assuming amd64 for OOBE answer file."; _danka_arch=amd64 ;;
     esac
     # Keep the embedded answer file separate from Panther's cached/annotated unattend.xml.
-    _danka_panther=$(get_path_in_correct_case "$os_dir/Windows/Panther/Unattend")
+    _danka_panther=$(get_path_in_correct_case "$os_dir/Windows/Panther")
     mkdir -p "$_danka_panther"
+    # Windows Setup consumes Panther\\Unattend.xml. Keep the old nested copy too
+    # because some generalized images already reference that location.
     _danka_unattend=$(get_path_in_correct_case "$_danka_panther/Unattend.xml")
+    _danka_nested_unattend=$(get_path_in_correct_case "$_danka_panther/Unattend/Unattend.xml")
     if [ -f "$_danka_unattend" ]; then
         cp -p "$_danka_unattend" "$_danka_unattend.danka-backup"
+    fi
+    if [ -f "$_danka_nested_unattend" ]; then
+        cp -p "$_danka_nested_unattend" "$_danka_nested_unattend.danka-backup"
     fi
     # trans.sh runs in a fresh Alpine boot environment; install Python here too.
     apk add python3
@@ -103,9 +109,17 @@ if oobe is None:
 set_value(oobe, "HideEULAPage", "true")
 set_value(oobe, "HideLocalAccountScreen", "true")
 set_value(oobe, "HideWirelessSetupInOOBE", "true")
+set_value(oobe, "HideOEMRegistrationScreen", "true")
+set_value(oobe, "HideOnlineAccountScreens", "true")
 
 os.makedirs(os.path.dirname(path), exist_ok=True)
 ET.ElementTree(root).write(path, encoding="utf-8", xml_declaration=True)
+# Also place the exact same answer file in Panther\\Unattend for generalized images
+# that retain the original reinstall directory layout.
+nested = os.path.join(os.path.dirname(path), "Unattend", "Unattend.xml")
+if os.path.normcase(nested) != os.path.normcase(path):
+    os.makedirs(os.path.dirname(nested), exist_ok=True)
+    ET.ElementTree(root).write(nested, encoding="utf-8", xml_declaration=True)
 print("Danka OOBE answer file configured: UI=en-US, keyboard=US, region=id-ID")
 EOF_DANKA_UNATTEND
     unix2dos "$_danka_unattend" 2>/dev/null || true
