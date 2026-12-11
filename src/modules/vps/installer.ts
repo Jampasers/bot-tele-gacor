@@ -18,6 +18,11 @@ export interface VpsPreflight {
   toolsReady: boolean;
 }
 
+export interface VpsInstallTimelineItem {
+  step: string;
+  durationMs: number;
+}
+
 function shell(value: string): string {
   return "'" + value.replaceAll("'", "'\\''") + "'";
 }
@@ -89,7 +94,7 @@ export function checkImageCompatibility(image: { minStorageGB: number; minRamGB:
 
 const REINSTALL_COMMIT = "6a0a2c9b3c678728fe63bc8bbb0ab82c86717830";
 
-export async function installVps(orderId: string, report: (progress: number, step: string, log: string) => Promise<void>): Promise<{ rdpUsername: string; rdpPassword: string; rdpRegion: string } | null> {
+export async function installVps(orderId: string, report: (progress: number, step: string, log: string) => Promise<void>): Promise<{ rdpUsername: string; rdpPassword: string; rdpRegion: string; timeline: VpsInstallTimelineItem[] } | null> {
   const order = await VpsInstallOrderModel.findById(orderId).select("+sshPasswordEncrypted").lean();
   if (!order) throw new Error("VPS install order not found");
   const image = await VpsImageModel.findById(order.imageId).select("+rdpPasswordEncrypted").lean();
@@ -102,7 +107,22 @@ export async function installVps(orderId: string, report: (progress: number, ste
     ...(order.sshPasswordEncrypted ? { password: decryptSecret(order.sshPasswordEncrypted) } : {}),
   };
 
-  await report(5, "ssh_check", "Connecting to VPS via SSH");
+  const timeline: VpsInstallTimelineItem[] = [];
+  let activeTimelineStep: string | null = null;
+  let activeTimelineStartedAt = Date.now();
+  const reportStep = async (progress: number, step: string, log: string): Promise<void> => {
+    const now = Date.now();
+    if (activeTimelineStep !== null && activeTimelineStep !== step) {
+      timeline.push({ step: activeTimelineStep, durationMs: Math.max(0, now - activeTimelineStartedAt) });
+    }
+    if (activeTimelineStep !== step) {
+      activeTimelineStep = step;
+      activeTimelineStartedAt = now;
+    }
+    await report(progress, step, log);
+  };
+
+  await reportStep(5, "ssh_check", "Connecting to VPS via SSH");
   let preflight: VpsPreflight;
   let url: string;
   try {
@@ -119,7 +139,7 @@ export async function installVps(orderId: string, report: (progress: number, ste
     throw new Error("VPS_PREFLIGHT_FAILED:" + message);
   }
 
-  await report(12, "installer_prepare", "Preparing pinned reinstall.sh installer");
+  await reportStep(12, "installer_prepare", "Preparing pinned reinstall.sh installer");
   const state = "/root/.danka-vps-installer/" + orderId;
   // Use one fresh, Windows-complex password for the entire install flow.
   const installerPassword = "Dk!" + randomBytes(24).toString("base64url") + "#1aA";
@@ -169,7 +189,7 @@ export async function installVps(orderId: string, report: (progress: number, ste
   if (result.includes("__DANKA_RUNNING__")) throw new Error("Installer preparation is already running for this order.");
   if (!result.includes("__DANKA_PREPARED__")) throw new Error("reinstall.sh did not confirm that the Windows installer was prepared.");
 
-  await report(78, "reboot", "Scheduling reboot into the Windows installer");
+  await reportStep(78, "reboot", "Scheduling reboot into the Windows installer");
   const reboot = [
     "set -eu",
     "state=" + shell(state),
@@ -186,10 +206,10 @@ export async function installVps(orderId: string, report: (progress: number, ste
   // Match the legacy bot behavior: rebooting into Windows can take a long time.
   // Do not fail/refund merely because RDP is not open during the first few minutes.
   // Keep this worker alive while Windows finishes boot/OOBE and enables RDP.
-  await report(88, "waiting_boot", "Waiting for LocalGPO SYSTEM startup task to configure RDP; task retries every 2 minutes");
+  await reportStep(88, "waiting_boot", "Waiting for LocalGPO SYSTEM startup task to configure RDP; task retries every 2 minutes");
   await waitForTcpPort(order.sshHost, 3389, 45 * 60_000, async (elapsedMs) => {
     const elapsedMinutes = Math.floor(elapsedMs / 60_000);
-    await report(
+    await reportStep(
       88,
       "waiting_boot",
       "Waiting for LocalGPO SYSTEM bootstrap; retry interval 2 minutes. Elapsed: " + elapsedMinutes + " minutes. TCP 3389 is still closed.",
@@ -199,7 +219,7 @@ export async function installVps(orderId: string, report: (progress: number, ste
   // so a transient listener does not mark the VPS READY prematurely.
   await new Promise((resolve) => setTimeout(resolve, 5000));
   await waitForTcpPort(order.sshHost, 3389, 30_000);
-  await report(94, "rdp_port", "RDP port 3389 is reachable and stable");
+  await reportStep(94, "rdp_port", "RDP port 3389 is reachable and stable");
 
   const rdpRegion = preflight.region
     ? formatDigitalOceanRegion(preflight.region)
@@ -211,15 +231,15 @@ export async function installVps(orderId: string, report: (progress: number, ste
     return { rdpUsername, rdpPassword, rdpRegion };
   }
 
-  await report(96, "rdp_auth", "Checking RDP authentication");
+  await reportStep(96, "rdp_auth", "Checking RDP authentication");
   await rdpAuth(order.sshHost, rdpUsername, rdpPassword);
-  await report(98, "rdp_auth", "RDP authentication succeeded");
+  await reportStep(98, "rdp_auth", "RDP authentication succeeded");
   if (image.wallpaperUrl) {
-    await report(99, "wallpaper", "Applying configured wallpaper");
+    await reportStep(99, "wallpaper", "Applying configured wallpaper");
     await applyWallpaper(order.sshHost, rdpUsername, rdpPassword, image.wallpaperUrl);
-    await report(100, "ready", "RDP and wallpaper checks completed");
+    await reportStep(100, "ready", "RDP and wallpaper checks completed");
   } else {
-    await report(100, "ready", "RDP check completed; no wallpaper configured");
+    await reportStep(100, "ready", "RDP check completed; no wallpaper configured");
   }
 
   return { rdpUsername, rdpPassword, rdpRegion };
