@@ -394,46 +394,54 @@ system_gate = r'''    # Keep RDP available from the first Windows boot.
         error_and_exit "Cannot locate Windows SYSTEM hive to configure RDP baseline."
     fi
     _danka_select_export=$(timeout 15s hivexregedit --export "$_danka_system_hive" '\Select' 2>/dev/null || true)
-    _danka_current_hex=$(printf '%s\n' "$_danka_select_export" | sed -n 's/^"Current"=dword:\([0-9A-Fa-f]\{8\}\)$/\1/p' | head -n 1)
+    _danka_current_hex=$(printf '%s\n' "$_danka_select_export" | grep -i '"Current"=dword:' | head -n 1 | sed 's/.*dword://')
     if [ -z "$_danka_current_hex" ]; then
-        _danka_current_hex=$(printf '%s\n' "$_danka_select_export" | sed -n 's/^"Default"=dword:\([0-9A-Fa-f]\{8\}\)$/\1/p' | head -n 1)
+        _danka_current_hex=$(printf '%s\n' "$_danka_select_export" | grep -i '"Default"=dword:' | head -n 1 | sed 's/.*dword://')
     fi
 
-    _danka_current_controlset=1
+    # Enumerate actual top-level ControlSet keys. Do not assume ControlSet001:
+    # some Windows images use a different active set or only contain another set.
+    _danka_system_root_export=$(timeout 20s hivexregedit --export --max-depth 1 "$_danka_system_hive" '\' 2>/dev/null || true)
+    _danka_controlset_list=$(printf '%s\n' "$_danka_system_root_export" | sed -n 's/^\[\\\(ControlSet[0-9][0-9][0-9]\)\]$/\1/p')
+    _danka_controlset=
+
     case "$_danka_current_hex" in
         ""|*[!0-9a-fA-F]*)
-            echo "[PATCH] WARNING: SYSTEM\\Select Current/Default unavailable; using ControlSet001 fallback."
+            echo "[PATCH] WARNING: SYSTEM\\Select Current/Default unavailable; selecting an existing control set."
             ;;
         *)
-            _danka_current_controlset=$((0x$_danka_current_hex))
+            _danka_current_number=$((0x$_danka_current_hex))
+            if [ "$_danka_current_number" -ge 1 ] && [ "$_danka_current_number" -le 999 ]; then
+                _danka_candidate=$(printf 'ControlSet%03d' "$_danka_current_number")
+                if printf '%s\n' "$_danka_controlset_list" | grep -Fxq "$_danka_candidate"; then
+                    _danka_controlset=$_danka_candidate
+                fi
+            fi
             ;;
     esac
-    if [ "$_danka_current_controlset" -lt 1 ] || [ "$_danka_current_controlset" -gt 999 ]; then
-        _danka_current_controlset=1
+
+    if [ -z "$_danka_controlset" ] && [ -n "$_danka_controlset_list" ]; then
+        _danka_controlset=$(printf '%s\n' "$_danka_controlset_list" | head -n 1)
+        echo "[PATCH] WARNING: Active set could not be resolved; using existing $_danka_controlset."
     fi
 
-    _danka_controlset=$(printf 'ControlSet%03d' "$_danka_current_controlset")
-    _danka_controlset_path=$(printf '\\%s' "$_danka_controlset")
-    if ! timeout 10s hivexregedit --export --max-depth 0 "$_danka_system_hive" "$_danka_controlset_path" >/dev/null 2>&1; then
-        echo "[PATCH] WARNING: Selected $_danka_controlset not found; falling back to ControlSet001."
-        _danka_controlset=ControlSet001
-        _danka_controlset_path='\ControlSet001'
-        if ! timeout 10s hivexregedit --export --max-depth 0 "$_danka_system_hive" "$_danka_controlset_path" >/dev/null 2>&1; then
-            apk del hivex-perl >/dev/null 2>&1 || true
-            error_and_exit "Cannot locate ControlSet001 in Windows SYSTEM hive."
-        fi
+    if [ -n "$_danka_controlset" ]; then
+        echo "[PATCH] Windows SYSTEM control set: $_danka_controlset"
+        _danka_system_reg=/tmp/danka-rdp-baseline.reg
+        {
+            printf '[\\%s\\Services\\TermService]\n' "$_danka_controlset"
+            printf '"Start"=dword:00000002\n\n'
+            printf '[\\%s\\Control\\Terminal Server]\n' "$_danka_controlset"
+            printf '"fDenyTSConnections"=dword:00000000\n\n'
+            printf '[\\%s\\Control\\Terminal Server\\WinStations\\RDP-Tcp]\n' "$_danka_controlset"
+            printf '"UserAuthentication"=dword:00000000\n'
+            printf '"SecurityLayer"=dword:00000000\n'
+            printf '"MinEncryptionLevel"=dword:00000003\n'
+        } >"$_danka_system_reg"
+    else
+        echo "[PATCH] WARNING: No ControlSetNNN keys found in SYSTEM hive; skipping optional offline SYSTEM RDP baseline."
+        _danka_system_reg=
     fi
-    _danka_system_reg=/tmp/danka-rdp-baseline.reg
-    {
-        printf '[\\%s\\Services\\TermService]\n' "$_danka_controlset"
-        printf '"Start"=dword:00000002\n\n'
-        printf '[\\%s\\Control\\Terminal Server]\n' "$_danka_controlset"
-        printf '"fDenyTSConnections"=dword:00000000\n\n'
-        printf '[\\%s\\Control\\Terminal Server\\WinStations\\RDP-Tcp]\n' "$_danka_controlset"
-        printf '"UserAuthentication"=dword:00000000\n'
-        printf '"SecurityLayer"=dword:00000000\n'
-        printf '"MinEncryptionLevel"=dword:00000003\n'
-    } >"$_danka_system_reg"
     _danka_software_hive=$(get_path_in_correct_case "$os_dir/Windows/System32/config/SOFTWARE")
     _danka_software_reg=/tmp/danka-rdp-software-baseline.reg
     cat >"$_danka_software_reg" <<'EOF_DANKA_RDP_SOFTWARE'
@@ -474,9 +482,11 @@ system_gate = r'''    # Keep RDP available from the first Windows boot.
 "fQueryUserConfigFromLocalMachine"=dword:00000001
 EOF_DANKA_RDP_SOFTWARE
     apk add hivex-perl >/dev/null
-    if ! timeout 60s hivexregedit --merge "$_danka_system_hive" "$_danka_system_reg"; then
-        apk del hivex-perl >/dev/null 2>&1 || true
-        error_and_exit "Cannot configure Windows SYSTEM hive for RDP baseline."
+    if [ -n "$_danka_system_reg" ]; then
+        if ! timeout 60s hivexregedit --merge "$_danka_system_hive" "$_danka_system_reg"; then
+            apk del hivex-perl >/dev/null 2>&1 || true
+            error_and_exit "Cannot configure Windows SYSTEM hive for RDP baseline."
+        fi
     fi
     if ! timeout 60s hivexregedit --merge "$_danka_software_hive" "$_danka_software_reg"; then
         apk del hivex-perl >/dev/null 2>&1 || true
