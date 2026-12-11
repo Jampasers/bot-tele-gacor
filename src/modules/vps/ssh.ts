@@ -66,6 +66,10 @@ function describeSshHandshakeFailure(error: unknown, target: SshTarget): Error {
       && (error as { level?: unknown }).level === "client-authentication") {
     return new Error(`Port SSH ${endpoint} aktif, tetapi autentikasi ditolak. Periksa username/password SSH dan izin login akun.`);
   }
+  if (error && typeof error === "object" && "level" in error
+      && (error as { level?: unknown }).level === "client-timeout") {
+    return new Error(`Port SSH ${endpoint} terbuka, tetapi SSH handshake/login timeout. Periksa kondisi sshd, algoritma SSH yang didukung, dan beban VPS.`);
+  }
   if (code === "ECONNRESET" || code === "EPIPE") {
     return new Error(`Port SSH ${endpoint} merespons, tetapi server memutus koneksi saat handshake. Cek sshd dan konfigurasi SSH server.`);
   }
