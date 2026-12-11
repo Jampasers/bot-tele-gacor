@@ -92,7 +92,7 @@ shell = get_component(oobe_system, "Microsoft-Windows-Shell-Setup", architecture
 oobe = shell.find(tag("OOBE"))
 if oobe is None:
     oobe = ET.SubElement(shell, tag("OOBE"))
-for name in ("HideEULAPage", "HideLocalAccountScreen", "HideWirelessSetupInOOBE", "HideOEMRegistrationScreen", "HideOnlineAccountScreens"):
+for name in ("HideEULAPage", "HideLocalAccountScreen", "HideWirelessSetupInOOBE", "HideOEMRegistrationScreen", "HideOnlineAccountScreens", "SkipMachineOOBE", "SkipUserOOBE"):
     set_value(oobe, name, "true")
 
 ET.ElementTree(root).write(path, encoding="utf-8", xml_declaration=True)
@@ -192,6 +192,8 @@ set_value(oobe, "HideLocalAccountScreen", "true")
 set_value(oobe, "HideWirelessSetupInOOBE", "true")
 set_value(oobe, "HideOEMRegistrationScreen", "true")
 set_value(oobe, "HideOnlineAccountScreens", "true")
+set_value(oobe, "SkipMachineOOBE", "true")
+set_value(oobe, "SkipUserOOBE", "true")
 
 os.makedirs(os.path.dirname(path), exist_ok=True)
 ET.ElementTree(root).write(path, encoding="utf-8", xml_declaration=True)
