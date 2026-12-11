@@ -31,7 +31,7 @@ boot_oobe = r'''
     if [ ! -f "$_danka_autounattend" ]; then
         error_and_exit "Danka OOBE patch: /tmp/autounattend.xml was not found."
     fi
-    python3 - "$_danka_autounattend" "$_danka_arch" <<'EOF_DANKA_BOOT_OOBE'
+    python3 - "$_danka_autounattend" "$arch" <<'EOF_DANKA_BOOT_OOBE'
 import sys
 import xml.etree.ElementTree as ET
 
@@ -96,7 +96,13 @@ for name in ("HideEULAPage", "HideLocalAccountScreen", "HideWirelessSetupInOOBE"
     set_value(oobe, name, "true")
 
 ET.ElementTree(root).write(path, encoding="utf-8", xml_declaration=True)
-print("Danka boot Autounattend patched: WinPE UI=en-US keyboard=US; OOBE language/region/keyboard preconfigured")
+print("DANKA_OOBE_PATCH_OK architecture=%s WinPE.SetupUILanguage=en-US WinPE.InputLocale=US OOBE.UILanguage=en-US OOBE.InputLocale=US OOBE.UserLocale=id-ID" % architecture)
+if not architecture or architecture not in ("amd64", "x86", "arm64"):
+    raise SystemExit("Danka OOBE patch: invalid Windows processor architecture")
+for pass_name, component_name in (("windowsPE", "Microsoft-Windows-International-Core-WinPE"), ("oobeSystem", "Microsoft-Windows-International-Core"), ("oobeSystem", "Microsoft-Windows-Shell-Setup")):
+    settings = get_settings(pass_name)
+    if not any(c.get("name") == component_name and c.get("processorArchitecture") == architecture for c in settings.findall(tag("component"))):
+        raise SystemExit("Danka OOBE patch: component verification failed: %s/%s" % (pass_name, component_name))
 EOF_DANKA_BOOT_OOBE
     unix2dos "$_danka_autounattend" 2>/dev/null || true
 '''
