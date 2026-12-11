@@ -240,10 +240,20 @@ reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services" /v MinEn
 netsh advfirewall firewall set rule group="remote desktop" new enable=Yes >nul 2>&1
 netsh advfirewall firewall add rule name="Allow-Danka-RDP-TCP" dir=in action=allow protocol=TCP localport=3389 >nul 2>&1
 netsh advfirewall firewall add rule name="Allow-Danka-RDP-UDP" dir=in action=allow protocol=UDP localport=3389 >nul 2>&1
-sc config TermService start= auto >nul 2>&1
-sc stop TermService >nul 2>&1
-sc start TermService >nul 2>&1
-
+sc config TermService start= auto >>"%DANKA_LOG%" 2>&1
+sc stop TermService >>"%DANKA_LOG%" 2>&1
+sc start TermService >>"%DANKA_LOG%" 2>&1
+if errorlevel 1 (
+    echo [%date% %time%] ERROR: TermService failed to start.>>"%DANKA_LOG%"
+    exit /b 1
+)
+for /l %%i in (1,1,30) do (
+    netstat -ano | findstr /i ":3389" | findstr /i "LISTENING" >nul && goto DANKA_RDP_LISTENING
+    timeout /t 1 /nobreak >nul
+)
+echo [%date% %time%] ERROR: RDP listener did not open on TCP 3389.>>"%DANKA_LOG%"
+exit /b 1
+:DANKA_RDP_LISTENING
 echo ready>"%SystemRoot%\danka-rdp-ready"
 echo [%date% %time%] danka RDP bootstrap complete>>"%DANKA_LOG%"
 del "%~f0" >nul 2>&1
@@ -322,6 +332,38 @@ EOF_DANKA_GPO_REG
         fi
 '''
 data = data.replace(gpo_marker, gpo_marker + "\n" + gpo, 1)
+
+
+system_gate = r'''    # Keep the inherited RDP service disabled until CredSSP/password bootstrap succeeds.
+    _danka_system_hive=$(get_path_in_correct_case "$os_dir/Windows/System32/config/SYSTEM")
+    if ! [ -f "$_danka_system_hive" ]; then
+        error_and_exit "Cannot locate Windows SYSTEM hive to gate RDP startup."
+    fi
+    apk add hivex-perl >/dev/null
+    _danka_current_controlset=$(hivexget "$_danka_system_hive" 'Select' Current 2>/dev/null | tr -cd '0-9')
+    if ! [ -n "$_danka_current_controlset" ]; then
+        apk del hivex-perl >/dev/null 2>&1 || true
+        error_and_exit "Cannot determine active Windows control set."
+    fi
+    _danka_controlset=$(printf 'ControlSet%03d' "$_danka_current_controlset")
+    _danka_system_reg=/tmp/danka-rdp-gate.reg
+    {
+        printf '[\\%s\\Services\\TermService]\n' "$_danka_controlset"
+        printf '"Start"=dword:00000004\n\n'
+        printf '[\\%s\\Control\\Terminal Server]\n' "$_danka_controlset"
+        printf '"fDenyTSConnections"=dword:00000001\n\n'
+        printf '[\\%s\\Control\\Terminal Server\\WinStations\\RDP-Tcp]\n' "$_danka_controlset"
+        printf '"UserAuthentication"=dword:00000001\n'
+        printf '"SecurityLayer"=dword:00000001\n'
+        printf '"MinEncryptionLevel"=dword:00000003\n'
+    } >"$_danka_system_reg"
+    if ! timeout 60s hivexregedit --merge "$_danka_system_hive" "$_danka_system_reg"; then
+        apk del hivex-perl >/dev/null 2>&1 || true
+        error_and_exit "Cannot disable inherited RDP listener in Windows SYSTEM hive."
+    fi
+    apk del hivex-perl >/dev/null 2>&1 || true
+'''
+data = data.replace(end_marker, "\n" + gate + "\ndata = data.replace(end_marker, system_gate + end_marker, 1)\n", 1)
 
 end_marker = "\n}\n\nget_axx64()"
 if end_marker not in data:
