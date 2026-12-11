@@ -963,6 +963,8 @@ export function registerAdminPanel(bot: Bot<AdminContext>): void {
         resource: "testimonial-channel",
         resourceId: result.chatId,
         metadata: { messageId: result.messageId },
+      }).catch((auditError: unknown) => {
+        console.error("[testimonial-preview-audit] failed:", auditError);
       });
       await ctx.reply(
         "✅ Pesan simulasi testimoni VPS berhasil dikirim.\nChannel: <code>" + escapeHtml(result.chatId) +
