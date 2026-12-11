@@ -147,12 +147,14 @@ if bats_marker not in data:
 
 bootstrap = r'''
     # Preconfigure OOBE before first Windows boot. Do not use SkipMachineOOBE.
-    _danka_arch=$(get_windows_arch_from_windows_drive "$os_dir" | tr '[:upper:]' '[:lower:]')
+    # install_windows already detected and validated the WIM architecture before calling modify_windows.
+    # Reuse that value instead of reading a hard-coded ControlSet001 from the SYSTEM hive.
+    _danka_arch=$(printf '%s' "$arch" | tr '[:upper:]' '[:lower:]')
     case "$_danka_arch" in
         amd64|x86_64) _danka_arch=amd64 ;;
         x86|i386) _danka_arch=x86 ;;
-        arm64) _danka_arch=arm64 ;;
-        *) warn "Unknown Windows architecture '$_danka_arch'; assuming amd64 for OOBE answer file."; _danka_arch=amd64 ;;
+        arm64|aarch64) _danka_arch=arm64 ;;
+        *) error_and_exit "Danka OOBE patch: cannot determine Windows architecture from install_windows (arch='$_danka_arch')." ;;
     esac
     # Keep the embedded answer file separate from Panther's cached/annotated unattend.xml.
     _danka_panther=$(get_path_in_correct_case "$os_dir/Windows/Panther")
