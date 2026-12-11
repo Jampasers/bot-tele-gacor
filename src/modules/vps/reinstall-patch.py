@@ -174,6 +174,8 @@ echo [%date% %time%] danka RDP bootstrap start>>"%DANKA_LOG%"
 
 rem Windows Server 2012 R2 CredSSP baseline: TSpkg.dll 6.3.9600.18999 or newer.
 if exist "%SystemRoot%\danka-credssp-ready" goto DANKA_CREDSSP_READY
+ver | find "6.3." >nul
+if errorlevel 1 goto DANKA_CREDSSP_READY
 powershell.exe -NoProfile -NonInteractive -Command "$v=(Get-Item -LiteralPath ($env:SystemRoot+'\System32\TSpkg.dll')).VersionInfo.FileVersion; $v=($v -split ' ')[0]; if ([version]$v -ge [version]'6.3.9600.18999') { exit 0 } else { exit 1 }" >>"%DANKA_LOG%" 2>&1
 if not errorlevel 1 goto DANKA_CREDSSP_READY
 
