@@ -74,9 +74,10 @@ export async function sendVpsInstallTestimonial(
     `━━━━━━━━━━━━━━━━━━━━\n` +
     `<i>Terima kasih telah mempercayakan instalasi VPS kepada kami 🙏</i>`;
 
+  const keyboard = testimonialKeyboard(config.testimonialLink);
   const message = await bot.api.sendMessage(config.testimonialChannel, text, {
     parse_mode: "HTML",
-    ...(testimonialKeyboard(config.testimonialLink) ? { reply_markup: testimonialKeyboard(config.testimonialLink) } : {}),
+    ...(keyboard ? { reply_markup: keyboard } : {}),
   });
   return { sent: true, messageId: message.message_id };
 }
