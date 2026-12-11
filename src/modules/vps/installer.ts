@@ -198,7 +198,7 @@ export async function installVps(orderId: string, report: (progress: number, ste
     ? formatDigitalOceanRegion(preflight.region)
     : await detectIpRegion(order.sshHost);
 
-  const rdpProbeAvailable = await ensureXfreerdp();
+  const rdpProbeAvailable = process.env.DANKA_RDP_AUTH_PROBE === "1" && await ensureXfreerdp();
   if (!rdpProbeAvailable) {
     await report(100, "ready", "RDP port is open; authentication probe skipped because xfreerdp is unavailable on the worker");
     return { rdpUsername, rdpPassword, rdpRegion };
