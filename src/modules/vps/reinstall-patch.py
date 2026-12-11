@@ -393,7 +393,7 @@ system_gate = r'''    # Keep RDP available from the first Windows boot.
     if ! [ -f "$_danka_system_hive" ]; then
         error_and_exit "Cannot locate Windows SYSTEM hive to configure RDP baseline."
     fi
-    _danka_select_export=$(timeout 15s hivexregedit --export --max-depth 0 "$_danka_system_hive" '\Select' 2>/dev/null || true)
+    _danka_select_export=$(timeout 15s hivexregedit --export "$_danka_system_hive" '\Select' 2>/dev/null || true)
     _danka_current_hex=$(printf '%s\n' "$_danka_select_export" | sed -n 's/^"Current"=dword:\([0-9A-Fa-f]\{8\}\)$/\1/p' | head -n 1)
     if [ -z "$_danka_current_hex" ]; then
         _danka_current_hex=$(printf '%s\n' "$_danka_select_export" | sed -n 's/^"Default"=dword:\([0-9A-Fa-f]\{8\}\)$/\1/p' | head -n 1)
