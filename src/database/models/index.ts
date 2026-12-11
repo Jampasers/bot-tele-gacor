@@ -148,6 +148,9 @@ const vpsInstallOrderSchema = new Schema({
   paymentReference: { type: String, unique: true, sparse: true },
   paidAt: Date,
   completedAt: Date,
+  testimonialSentAt: Date,
+  testimonialMessageId: Number,
+  testimonialError: String,
 }, { timestamps: true });
 
 const vpsImageSchema = new Schema({
@@ -330,6 +333,9 @@ export interface VpsInstallOrderRecord {
   paymentReference?: string;
   paidAt?: Date;
   completedAt?: Date;
+  testimonialSentAt?: Date;
+  testimonialMessageId?: number;
+  testimonialError?: string;
   createdAt: Date;
   updatedAt: Date;
 }
