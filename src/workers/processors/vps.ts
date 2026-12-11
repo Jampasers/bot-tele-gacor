@@ -72,9 +72,9 @@ export function startVpsWorker(connection: Redis, bot: Bot<AdminContext>): Worke
           if (user?.telegramId) {
             const keyboard = preflightFailed
               ? new InlineKeyboard()
-                  .text("🔄 Ganti VPS / Kredensial", "vps:retry-creds:" + orderId)
+                  .text("🔄 Coba Lagi / Ganti Kredensial", "vps:retry-creds:" + orderId)
                   .row()
-                  .text("🪟 Ganti Image", "vps:change-image")
+                  .text("🖥️ Ganti VPS", "vps:change-vps:" + orderId)
                   .text("💰 Refund", "vps:refund:" + orderId)
                   .row()
                   .text("❌ Batal", "vps:cancel")
