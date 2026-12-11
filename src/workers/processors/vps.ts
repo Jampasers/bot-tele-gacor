@@ -60,7 +60,7 @@ export function startVpsWorker(connection: Redis, bot: Bot<AdminContext>): Worke
           const rdpRegion = credentials?.rdpRegion ?? "Indonesia (id-ID)";
           await bot.api.sendMessage(
             Number(user.telegramId),
-            `✅ VPS READY\n\nImage: ${current.imageName}\nTarget: ${current.sshHost}:3389\nRDP port: OPEN\nRegion Windows: ${rdpRegion}\nUI Language: English (US)\nKeyboard: US\nDurasi install: ${duration}\nProgress: 100%${credentialsBlock}`,
+            `✅ VPS READY\n\nImage: ${current.imageName}\nTarget: ${current.sshHost}:3389\nRDP port: OPEN\nRegion Windows/RDP: ${rdpRegion}\nUI Language: English (US)\nKeyboard: US\nDurasi install: ${duration}\nProgress: 100%${credentialsBlock}`,
             { parse_mode: "HTML" },
           ).catch(() => undefined);
         }
