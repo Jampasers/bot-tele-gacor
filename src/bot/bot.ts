@@ -9,7 +9,7 @@ import { applySettlement } from "../modules/payments/apply-settlement.js";
 import { adminOnly, writeAdminAudit } from "../modules/admin/auth.js";
 import { openAdminPanel, registerAdminPanel, type AdminContext, type AdminSession } from "../modules/admin/panel.js";
 import { createQueues, createRedisConnection, createQueueConnection } from "../workers/queues/index.js";
-import { registerVpsUser, showVpsCatalog } from "../modules/vps/user.js";
+import { registerVpsUser, showVpsCatalog } from "../plugins/vps/index.js";
 import { mainKeyboard } from "./keyboards.js";
 import { getTotpForStock } from "../modules/products/totp.js";
 import { forceSubMiddleware } from "../middlewares/force-sub.js";
