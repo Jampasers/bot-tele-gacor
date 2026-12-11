@@ -121,7 +121,10 @@ try {
         try {
             $administrator = $null
             if (Get-Command Get-LocalUser -ErrorAction SilentlyContinue) {
+                $administrator = $null
+            if (Get-Command Get-LocalUser -ErrorAction SilentlyContinue) {
                 $administrator = Get-LocalUser | Where-Object { $_.SID.Value -like '*-500' } | Select-Object -First 1
+            }
             }
             if (-not $administrator) {
                 $administrator = Get-CimInstance Win32_UserAccount -Filter 'LocalAccount=True' | Where-Object { $_.SID -like '*-500' } | Select-Object -First 1
