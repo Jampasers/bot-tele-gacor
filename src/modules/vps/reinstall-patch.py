@@ -15,8 +15,9 @@ old_state = '''    if [ "$image_state" = IMAGE_STATE_COMPLETE ]; then
     else
         use_gpo=false
     fi'''
-if old_state in data:
-    data = data.replace(old_state, '''    # Danka: run a LocalGPO startup launcher for generalized/OOBE images.
+if old_state not in data:
+    raise SystemExit("Windows modify_windows image-state marker changed; refusing an unsafe RDP startup patch")
+data = data.replace(old_state, '''    # Danka: run a LocalGPO startup launcher for generalized/OOBE images.
     # SetupComplete is not guaranteed to execute when restoring a generalized disk image.
     use_gpo=true''', 1)
 
@@ -262,14 +263,9 @@ EOF_DANKA_RDP_BAT
 @echo off
 setlocal EnableExtensions
 if exist "%SystemRoot%\danka-rdp-ready" exit /b 0
-set "DANKA_LOCK=%SystemRoot%\danka-rdp-bootstrap.lock"
-if exist "%DANKA_LOCK%" exit /b 0
-2>nul mkdir "%DANKA_LOCK%"
-if errorlevel 1 exit /b 0
+rem Task Scheduler's default IgnoreNew policy prevents overlapping task instances.
 if exist "%SystemDrive%\windows-fix-rdp.bat" call "%SystemDrive%\windows-fix-rdp.bat"
-set "DANKA_EXIT=%ERRORLEVEL%"
-rmdir "%DANKA_LOCK%" >nul 2>&1
-exit /b %DANKA_EXIT%
+exit /b %ERRORLEVEL%
 EOF_DANKA_WATCHDOG
     unix2dos "$os_dir/windows-rdp-watchdog.bat" 2>/dev/null || true
     cat << 'EOF_DANKA_REGISTER_TASK' > "$os_dir/windows-rdp-register-task.bat"
@@ -290,7 +286,7 @@ if errorlevel 1 (
 exit /b 0
 EOF_DANKA_REGISTER_TASK
     unix2dos "$os_dir/windows-rdp-register-task.bat" 2>/dev/null || true
-    bats="windows-rdp-register-task.bat $bats"
+    bats="$bats windows-rdp-register-task.bat"
 '''
 
 data = data.replace(bats_marker, bats_marker + "\n" + bootstrap, 1)
