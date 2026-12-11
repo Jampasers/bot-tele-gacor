@@ -261,7 +261,7 @@ if gpo_marker not in data:
 
 gpo = r'''        cat << 'EOF_DANKA_GPO_CLEANUP' > "$os_dir/windows-del-gpo.bat"
 @echo off
-if not exist "%SystemRoot%\danka-credssp-ready" exit /b 0
+if not exist "%SystemRoot%\danka-rdp-ready" exit /b 0
 mode con cp select=437 >nul
 setlocal enabledelayedexpansion
 set "files[1]=%windir%\System32\GroupPolicy\gpt.ini"
