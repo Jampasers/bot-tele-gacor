@@ -41,7 +41,8 @@ export function startVpsWorker(connection: Redis, bot: Bot<AdminContext>): Worke
           if (!current) return;
           const user = current.userId as unknown as { telegramId?: string } | undefined;
           if (user?.telegramId && (progress === 5 || progress === 42 || progress === 55 || progress === 78 || progress === 84 || progress === 88)) {
-            await bot.api.sendMessage(Number(user.telegramId), `🖥️ VPS INSTALL\n\nImage: ${current.imageName}\nTarget: ${current.sshHost}\nProgress: ${progress}%\nStep: ${step}\n\n${log}`).catch(() => undefined);
+            const targetHost = current.sshHost || order.sshHost || "unknown";
+            await bot.api.sendMessage(Number(user.telegramId), `🖥️ VPS INSTALL\n\nImage: ${current.imageName}\nTarget: ${targetHost}\nProgress: ${progress}%\nStep: ${step}\n\n${log}`).catch(() => undefined);
           }
         });
 
