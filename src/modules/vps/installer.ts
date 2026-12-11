@@ -123,7 +123,7 @@ export async function installVps(orderId: string, report: (progress: number, ste
   const state = "/root/.danka-vps-installer/" + orderId;
   // Use one fresh, Windows-complex password for the entire install flow.
   const installerPassword = "Dk!" + randomBytes(24).toString("base64url") + "#1aA";
-  const patchCommit = "4d51a72d70c005453a3c0ff491ac8a353bae6fbc";
+  const patchCommit = "aa256f58d4c53376853754c23f59f0a52a20b7a1";
   // One credential source of truth for DD Windows installs:
   // reinstall.sh --password -> offline bootstrap -> RDP auth -> READY message.
   const rdpUsername = "administrator";
@@ -187,7 +187,14 @@ export async function installVps(orderId: string, report: (progress: number, ste
   // Do not fail/refund merely because RDP is not open during the first few minutes.
   // Keep this worker alive while Windows finishes boot/OOBE and enables RDP.
   await report(88, "waiting_boot", "Waiting for Windows to boot and become RDP-ready");
-  await waitForTcpPort(order.sshHost, 3389, 90 * 60_000);
+  await waitForTcpPort(order.sshHost, 3389, 90 * 60_000, async (elapsedMs) => {
+    const elapsedMinutes = Math.floor(elapsedMs / 60_000);
+    await report(
+      88,
+      "waiting_boot",
+      "Windows bootstrap is still running; RDP setup retries every 2 minutes. Elapsed: " + elapsedMinutes + " minutes. Waiting for TCP 3389.",
+    );
+  });
   // Require two consecutive successful probes, like the legacy monitoring flow,
   // so a transient listener does not mark the VPS READY prematurely.
   await new Promise((resolve) => setTimeout(resolve, 5000));
@@ -288,9 +295,16 @@ async function detectIpRegion(host: string): Promise<string> {
   return "Unknown (IP geolocation unavailable)";
 }
 
-async function waitForTcpPort(host: string, port: number, timeoutMs: number): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
+async function waitForTcpPort(host: string, port: number, timeoutMs: number, onWait?: (elapsedMs: number) => Promise<void>): Promise<void> {
+  const startedAt = Date.now();
+  const deadline = startedAt + timeoutMs;
+  let lastNoticeAt = startedAt;
   while (Date.now() < deadline) {
+    const now = Date.now();
+    if (onWait && now - lastNoticeAt >= 5 * 60_000) {
+      lastNoticeAt = now;
+      await onWait(now - startedAt);
+    }
     const remaining = Math.max(1000, deadline - Date.now());
     const ok = await new Promise<boolean>((resolve) => {
       const socket = net.createConnection({ host, port, timeout: Math.min(5000, remaining) });
