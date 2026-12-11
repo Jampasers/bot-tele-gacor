@@ -100,7 +100,7 @@ set_value(setup_ui, "UILanguage", "en-US")
 set_value(international_winpe, "InputLocale", "0409:00000409")
 set_value(international_winpe, "SystemLocale", "en-US")
 set_value(international_winpe, "UILanguage", "en-US")
-set_value(international_winpe, "UserLocale", "en-US")
+set_value(international_winpe, "UserLocale", "id-ID")
 
 oobe_system = get_settings("oobeSystem")
 international = get_component(oobe_system, "Microsoft-Windows-International-Core", architecture)
@@ -129,7 +129,7 @@ for element, name, expected in (
     (international_winpe, "InputLocale", "0409:00000409"),
     (international_winpe, "SystemLocale", "en-US"),
     (international_winpe, "UILanguage", "en-US"),
-    (international_winpe, "UserLocale", "en-US"),
+    (international_winpe, "UserLocale", "id-ID"),
     (international, "InputLocale", "0409:00000409"),
     (international, "SystemLocale", "en-US"),
     (international, "UILanguage", "en-US"),
@@ -138,7 +138,7 @@ for element, name, expected in (
     assert_value(element, name, expected)
 
 ET.ElementTree(root).write(path, encoding="utf-8", xml_declaration=True)
-print("DANKA_OOBE_PATCH_OK architecture=%s WinPE=en-US/US OOBE=en-US/US/id-ID" % architecture)
+print("DANKA_OOBE_PATCH_OK architecture=%s WinPE=en-US/US/id-ID OOBE=en-US/US/id-ID" % architecture)
 EOF_DANKA_BOOT_OOBE
     unix2dos "$_danka_autounattend" 2>/dev/null || true
 '''
