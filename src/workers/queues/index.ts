@@ -15,8 +15,19 @@ export function createQueueConnection(url = loadConfig().REDIS_URL): Redis {
 }
 
 export function createQueues(connection: Redis): Record<QueueName, Queue<QueuePayload>> {
-  const options: JobsOptions = { attempts: 6, backoff: { type: "exponential", delay: 1000 }, removeOnComplete: 1000, removeOnFail: false };
-  return Object.fromEntries(queueNames.map((name) => [name, new Queue<QueuePayload>(name, { connection, defaultJobOptions: options })])) as Record<QueueName, Queue<QueuePayload>>;
+  const baseOptions: JobsOptions = {
+    backoff: { type: "exponential", delay: 1000 },
+    removeOnComplete: 1000,
+    removeOnFail: false,
+  };
+  return Object.fromEntries(
+    queueNames.map((name) => {
+      const options: JobsOptions = name === "vps-install"
+        ? { ...baseOptions, attempts: 1 }
+        : { ...baseOptions, attempts: 6 };
+      return [name, new Queue<QueuePayload>(name, { connection, defaultJobOptions: options })];
+    }),
+  ) as Record<QueueName, Queue<QueuePayload>>;
 }
 
 export function createWorker<T extends QueuePayload>(input: {
