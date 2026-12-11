@@ -5,6 +5,7 @@ import { parseProductInput, parseStockInput } from "./input.js";
 import { handleVpsAdminAction, registerVpsAdminPanel } from "../vps/admin-actions.js";
 import { addStock, addBulkDiscount, addOrUpdateBulkDiscount, deleteBulkDiscount, clearBulkDiscounts, clearStock, removeStock, resolveWarrantyClaim, getProductWithStock, getUnsoldStockPaginated, getSingleStockItem, takeStockItem, deleteStockItem, takeStockBulk, getAllProducts, getPlatformStats, getRestockSubscribers, clearRestockSubscribers } from "../products/service.js";
 import { WarrantyClaimModel } from "../../database/models/index.js";
+import { sendVpsInstallTestimonialPreview } from "../../services/testimonial-channel.js";
 
 export type AdminPanelAction =
   | { type: "add_product" }
@@ -143,7 +144,8 @@ async function renderBotSettings(ctx: AdminContext, edit = false): Promise<void>
     "🔒 <b>Must Join:</b> " + (config.forceSubEnabled ? "🟢 ON" : "🔴 OFF") + "\n" +
     targets + "\n\n" +
     "⭐ <b>Testimoni Channel:</b> " + (config.testimonialEnabled ? "🟢 ON" : "🔴 OFF") + "\n" +
-    (config.testimonialChannel ? "<code>" + escapeHtml(config.testimonialChannel) + "</code>" : "<i>Belum diatur.</i>") + "\n\n" +
+    (config.testimonialChannel ? "<code>" + escapeHtml(config.testimonialChannel) + "</code>" : "<i>Belum diatur.</i>") + "\n" +
+    "<i>Auto-post VPS setelah status READY. Tombol test mengirim contoh SIMULASI.</i>\n\n" +
     "🛡️ <b>Audit Log Channel:</b> " + (config.auditLogEnabled ? "🟢 ON" : "🔴 OFF") + "\n" +
     (config.auditLogChannel ? "<code>" + escapeHtml(config.auditLogChannel) + "</code>" : "<i>Belum diatur.</i>");
 
@@ -159,6 +161,8 @@ async function renderBotSettings(ctx: AdminContext, edit = false): Promise<void>
   kb.row()
     .text(config.testimonialEnabled ? "🔴 Matikan Testimoni" : "🟢 Aktifkan Testimoni", "settings:testimonial:toggle")
     .text("✏️ Set Testimoni", "settings:testimonial:set")
+    .row()
+    .text("🧪 Test Kirim Testimoni VPS", "settings:testimonial:test")
     .row()
     .text(config.auditLogEnabled ? "🔴 Matikan Audit" : "🟢 Aktifkan Audit", "settings:audit:toggle")
     .text("✏️ Set Audit Channel", "settings:audit:set")
@@ -948,6 +952,30 @@ export function registerAdminPanel(bot: Bot<AdminContext>): void {
   bot.callbackQuery("settings:testimonial:set", adminOnly, async (ctx) => {
     await ctx.answerCallbackQuery();
     await ask(ctx, { type: "testimonial_set" }, "⭐ <b>Set Testimoni Channel</b>\n\nFormat: <code>CHAT_ID | LINK</code>");
+  });
+  bot.callbackQuery("settings:testimonial:test", adminOnly, async (ctx) => {
+    await ctx.answerCallbackQuery();
+    try {
+      const result = await sendVpsInstallTestimonialPreview(bot);
+      await writeAdminAudit({
+        actorId: String(ctx.from?.id ?? "unknown"),
+        action: "TESTIMONIAL_VPS_PREVIEW_SENT",
+        resource: "testimonial-channel",
+        resourceId: result.chatId,
+        metadata: { messageId: result.messageId },
+      });
+      await ctx.reply(
+        "✅ Pesan simulasi testimoni VPS berhasil dikirim.\nChannel: <code>" + escapeHtml(result.chatId) +
+        "</code>\nMessage ID: <code>" + result.messageId + "</code>\n\nPesan ditandai SIMULASI dan tidak membuat order palsu.",
+        { parse_mode: "HTML", reply_markup: new InlineKeyboard().text("⚙️ Kembali ke Settings", "panel:settings") },
+      );
+    } catch (error: unknown) {
+      const reason = error instanceof Error ? error.message : String(error);
+      await ctx.reply("❌ Gagal mengirim testimoni: " + escapeHtml(reason), {
+        parse_mode: "HTML",
+        reply_markup: new InlineKeyboard().text("⚙️ Kembali ke Settings", "panel:settings"),
+      });
+    }
   });
   bot.callbackQuery("settings:audit:toggle", adminOnly, async (ctx) => {
     await ctx.answerCallbackQuery();
