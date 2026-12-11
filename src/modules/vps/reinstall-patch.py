@@ -253,7 +253,11 @@ EOF_DANKA_RDP_BAT
 
 data = data.replace(bats_marker, bats_marker + "\n" + bootstrap, 1)
 
-gpo_marker = '        cat << 'EOF_DANKA_GPO_CLEANUP' > "$os_dir/windows-del-gpo.bat"
+gpo_marker = '        download $confhome/windows-del-gpo.bat $os_dir/windows-del-gpo.bat'
+if gpo_marker not in data:
+    raise SystemExit("windows-del-gpo marker not found")
+
+gpo = r'''        cat << 'EOF_DANKA_GPO_CLEANUP' > "$os_dir/windows-del-gpo.bat"
 @echo off
 if not exist "%SystemRoot%\danka-credssp-ready" exit /b 0
 mode con cp select=437 >nul
@@ -270,11 +274,9 @@ for %%i in (1 2) do (
 )
 del "%~f0"
 EOF_DANKA_GPO_CLEANUP
-        unix2dos "$os_dir/windows-del-gpo.bat" 2>/dev/null || true'
-if gpo_marker not in data:
-    raise SystemExit("windows-del-gpo marker not found")
+        unix2dos "$os_dir/windows-del-gpo.bat" 2>/dev/null || true
 
-gpo = r'''        _danka_software_hive=$(get_path_in_correct_case "$os_dir/Windows/System32/config/SOFTWARE")
+        _danka_software_hive=$(get_path_in_correct_case "$os_dir/Windows/System32/config/SOFTWARE")
         if [ -f "$_danka_software_hive" ]; then
             _danka_gpo_reg=/tmp/danka-gpo-rdp.reg
             cat >"$_danka_gpo_reg" <<'EOF_DANKA_GPO_REG'
