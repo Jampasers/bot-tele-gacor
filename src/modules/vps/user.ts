@@ -126,6 +126,24 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
     await ctx.reply("🔐 <b>VPS CONNECTION</b>\n\nKirim IP/hostname VPS.\nContoh: <code>123.123.123.123</code>", { parse_mode: "HTML" });
   });
 
+  bot.callbackQuery(/^vps:change-vps:([a-f\d]{24})$/i, async (ctx) => {
+    await ctx.answerCallbackQuery();
+    if (!ctx.from) return;
+    const order = await VpsInstallOrderModel.findById(ctx.match[1]).lean();
+    const user = await UserModel.findOne({ telegramId: String(ctx.from.id) }).select("_id").lean();
+    if (!order || !user || String(order.userId) !== String(user._id) || order.status !== "PREFLIGHT_FAILED") {
+      return void await ctx.reply("Order installer tidak tersedia untuk diganti.");
+    }
+    ctx.session.vpsOrderId = String(order._id);
+    ctx.session.vpsImageId = String(order.imageId);
+    ctx.session.vpsHost = undefined;
+    ctx.session.vpsPort = undefined;
+    ctx.session.vpsUsername = undefined;
+    ctx.session.vpsPassword = undefined;
+    ctx.session.vpsAction = "choose_ip";
+    await ctx.reply("🖥️ <b>GANTI VPS</b>\n\nKirim IP/hostname VPS baru.", { parse_mode: "HTML" });
+  });
+
   bot.callbackQuery("vps:change-vps", async (ctx) => {
     await ctx.answerCallbackQuery();
     if (!ctx.session.vpsImageId) return void await ctx.reply("Sesi installer tidak ditemukan.");
