@@ -21,6 +21,87 @@ data = data.replace(old_state, '''    # Danka: run a LocalGPO startup launcher f
     # SetupComplete is not guaranteed to execute when restoring a generalized disk image.
     use_gpo=true''', 1)
 
+boot_wim_marker = "    # 挂载 boot.wim\n"
+if boot_wim_marker not in data:
+    raise SystemExit("boot.wim marker not found")
+
+# Danka: patch the actual Autounattend.xml consumed by Windows Setup.
+boot_oobe = r'''
+    _danka_autounattend=/tmp/autounattend.xml
+    if [ ! -f "$_danka_autounattend" ]; then
+        error_and_exit "Danka OOBE patch: /tmp/autounattend.xml was not found."
+    fi
+    python3 - "$_danka_autounattend" "$_danka_arch" <<'EOF_DANKA_BOOT_OOBE'
+import sys
+import xml.etree.ElementTree as ET
+
+path, architecture = sys.argv[1], sys.argv[2]
+namespace = "urn:schemas-microsoft-com:unattend"
+ET.register_namespace("", namespace)
+
+def tag(name):
+    return "{%s}%s" % (namespace, name)
+
+root = ET.parse(path).getroot()
+if root.tag != tag("unattend"):
+    raise SystemExit("Danka OOBE patch: unexpected Autounattend.xml root")
+
+def get_settings(pass_name):
+    for node in root.findall(tag("settings")):
+        if node.get("pass") == pass_name:
+            return node
+    return ET.SubElement(root, tag("settings"), {"pass": pass_name})
+
+def get_component(settings, name, arch):
+    for node in settings.findall(tag("component")):
+        if node.get("name") == name and node.get("processorArchitecture") == arch:
+            return node
+    return ET.SubElement(settings, tag("component"), {
+        "name": name,
+        "processorArchitecture": arch,
+        "publicKeyToken": "31bf3856ad364e35",
+        "language": "neutral",
+        "versionScope": "nonSxS",
+    })
+
+def set_value(parent, name, value):
+    for child in list(parent):
+        if child.tag == tag(name):
+            parent.remove(child)
+    ET.SubElement(parent, tag(name)).text = value
+
+winpe = get_settings("windowsPE")
+international_winpe = get_component(winpe, "Microsoft-Windows-International-Core-WinPE", architecture)
+set_value(international_winpe, "InputLocale", "0409:00000409")
+set_value(international_winpe, "SystemLocale", "en-US")
+set_value(international_winpe, "UILanguage", "en-US")
+set_value(international_winpe, "UserLocale", "en-US")
+setup_ui = international_winpe.find(tag("SetupUILanguage"))
+if setup_ui is None:
+    setup_ui = ET.SubElement(international_winpe, tag("SetupUILanguage"))
+set_value(setup_ui, "UILanguage", "en-US")
+
+oobe_system = get_settings("oobeSystem")
+international = get_component(oobe_system, "Microsoft-Windows-International-Core", architecture)
+set_value(international, "InputLocale", "0409:00000409")
+set_value(international, "SystemLocale", "en-US")
+set_value(international, "UILanguage", "en-US")
+set_value(international, "UserLocale", "id-ID")
+
+shell = get_component(oobe_system, "Microsoft-Windows-Shell-Setup", architecture)
+oobe = shell.find(tag("OOBE"))
+if oobe is None:
+    oobe = ET.SubElement(shell, tag("OOBE"))
+for name in ("HideEULAPage", "HideLocalAccountScreen", "HideWirelessSetupInOOBE", "HideOEMRegistrationScreen", "HideOnlineAccountScreens"):
+    set_value(oobe, name, "true")
+
+ET.ElementTree(root).write(path, encoding="utf-8", xml_declaration=True)
+print("Danka boot Autounattend patched: WinPE UI=en-US keyboard=US; OOBE language/region/keyboard preconfigured")
+EOF_DANKA_BOOT_OOBE
+    unix2dos "$_danka_autounattend" 2>/dev/null || true
+'''
+data = data.replace(boot_wim_marker, boot_oobe + "\n" + boot_wim_marker, 1)
+
 bats_marker = "    # bat 列表\n    bats="
 if bats_marker not in data:
     bats_marker = "    # bat list\n    bats="
