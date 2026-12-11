@@ -3,7 +3,7 @@ import { Redis } from "ioredis";
 import { Bot, InlineKeyboard } from "grammy";
 import type { AdminContext } from "../../modules/admin/panel.js";
 import { VpsInstallOrderModel } from "../../database/models/index.js";
-import { installVps } from "../../modules/vps/installer.js";
+import { installVps } from "../../vps/installer.js";
 import { sendVpsInstallTestimonial } from "../../services/testimonial-channel.js";
 import { createWorker, type QueuePayload } from "../queues/index.js";
 
