@@ -2,7 +2,8 @@ import { Bot, InlineKeyboard, type Context, type SessionFlavor } from "grammy";
 import { AuditLogModel, OrderModel, ProductModel, UserModel, PromoCodeModel, DigitalStockModel, BotConfigModel } from "../../database/models/index.js";
 import { adminOnly, writeAdminAudit } from "./auth.js";
 import { parseProductInput, parseStockInput } from "./input.js";
-import { handleVpsAdminAction, registerVpsAdminPanel } from "../vps/admin-actions.js";
+import { handleVpsAdminAction, registerVpsAdminPanel } from "../../plugins/vpsadmin/index.js";
+import type { VpsUserAction } from "../../plugins/vps/contracts.js";
 import { addStock, addBulkDiscount, addOrUpdateBulkDiscount, deleteBulkDiscount, clearBulkDiscounts, clearStock, removeStock, resolveWarrantyClaim, getProductWithStock, getUnsoldStockPaginated, getSingleStockItem, takeStockItem, deleteStockItem, takeStockBulk, getAllProducts, getPlatformStats, getRestockSubscribers, clearRestockSubscribers } from "../products/service.js";
 import { WarrantyClaimModel } from "../../database/models/index.js";
 import { sendVpsInstallTestimonialPreview } from "../../services/testimonial-channel.js";
@@ -36,12 +37,6 @@ export type AdminPanelAction =
   | { type: "vps_req"; imageId: string }
   | { type: "vps_postinstall"; imageId: string }
   | { type: "vps_advanced"; imageId: string };
-
-export type VpsUserAction =
-  | "choose_ip"
-  | "choose_port"
-  | "choose_username"
-  | "choose_password";
 
 export interface AdminSession {
   userAction?:
