@@ -94,7 +94,7 @@ export function checkImageCompatibility(image: { minStorageGB: number; minRamGB:
 
 const REINSTALL_COMMIT = "6a0a2c9b3c678728fe63bc8bbb0ab82c86717830";
 
-export async function installVps(orderId: string, report: (progress: number, step: string, log: string) => Promise<void>): Promise<{ rdpUsername: string; rdpPassword: string; rdpRegion: string } | null> {
+export async function installVps(orderId: string, report: (progress: number, step: string, log: string) => Promise<void>): Promise<{ rdpUsername: string; rdpPassword: string; rdpRegion: string; timeline: VpsInstallTimelineItem[] } | null> {
   const order = await VpsInstallOrderModel.findById(orderId).select("+sshPasswordEncrypted").lean();
   if (!order) throw new Error("VPS install order not found");
   const image = await VpsImageModel.findById(order.imageId).select("+rdpPasswordEncrypted").lean();
@@ -121,6 +121,14 @@ export async function installVps(orderId: string, report: (progress: number, ste
     }
     await report(progress, step, log);
   };
+  const finishTimeline = (): VpsInstallTimelineItem[] => {
+    if (activeTimelineStep !== null) {
+      timeline.push({ step: activeTimelineStep, durationMs: Math.max(0, Date.now() - activeTimelineStartedAt) });
+      activeTimelineStep = null;
+    }
+    return timeline;
+  };
+
 
   await reportStep(5, "ssh_check", "Connecting to VPS via SSH");
   let preflight: VpsPreflight;
@@ -227,8 +235,8 @@ export async function installVps(orderId: string, report: (progress: number, ste
 
   const rdpProbeAvailable = process.env.DANKA_RDP_AUTH_PROBE === "1" && await ensureXfreerdp();
   if (!rdpProbeAvailable) {
-    await report(100, "ready", "RDP port is open; authentication probe skipped because xfreerdp is unavailable on the worker");
-    return { rdpUsername, rdpPassword, rdpRegion };
+    await reportStep(100, "ready", "RDP port is open; authentication probe skipped because xfreerdp is unavailable on the worker");
+    return { rdpUsername, rdpPassword, rdpRegion, timeline: finishTimeline() };
   }
 
   await reportStep(96, "rdp_auth", "Checking RDP authentication");
@@ -242,7 +250,7 @@ export async function installVps(orderId: string, report: (progress: number, ste
     await reportStep(100, "ready", "RDP check completed; no wallpaper configured");
   }
 
-  return { rdpUsername, rdpPassword, rdpRegion };
+  return { rdpUsername, rdpPassword, rdpRegion, timeline: finishTimeline() };
 }
 
 
