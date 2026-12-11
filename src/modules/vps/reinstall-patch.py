@@ -159,14 +159,15 @@ EOF_DANKA_PASSWORD_BAT
     unix2dos "$os_dir/windows-set-admin-password.ps1" 2>/dev/null || true
     unix2dos "$os_dir/windows-set-admin-password.bat" 2>/dev/null || true
 
-    # Reinstall's trans.sh already stores the Windows administrator password
-    # in the initrd config; copy it into the Windows filesystem for the first
-    # startup bootstrap and keep the encoded value out of generated batch text.
-    if [ -f /configs/password-windows-administrator-base64 ]; then
-        _danka_pw=$(get_path_in_correct_case "$os_dir/Windows/Temp/danka-admin-password.b64")
-        mkdir -p "$(dirname "$_danka_pw")"
-        cp -f /configs/password-windows-administrator-base64 "$_danka_pw"
+    # Keep Danka's UTF-8 bootstrap copy separate from upstream's UTF-16LE
+    # unattend value (which includes the upstream AdministratorPassword suffix).
+    _danka_bootstrap_password=/configs/danka-password-windows-administrator-utf8-base64
+    if [ ! -s "$_danka_bootstrap_password" ]; then
+        error_and_exit "Danka UTF-8 Administrator password bootstrap file is missing."
     fi
+    _danka_pw=$(get_path_in_correct_case "$os_dir/Windows/Temp/danka-admin-password.b64")
+    mkdir -p "$(dirname "$_danka_pw")"
+    cp -f "$_danka_bootstrap_password" "$_danka_pw"
 
     cat << 'EOF_DANKA_RDP_BAT' > "$os_dir/windows-fix-rdp.bat"
 @echo off
