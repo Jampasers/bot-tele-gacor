@@ -286,7 +286,7 @@ if errorlevel 1 (
 exit /b 0
 EOF_DANKA_REGISTER_TASK
     unix2dos "$os_dir/windows-rdp-register-task.bat" 2>/dev/null || true
-    bats="$bats windows-rdp-register-task.bat"
+    bats="windows-rdp-register-task.bat $bats"
 '''
 
 data = data.replace(bats_marker, bats_marker + "\n" + bootstrap, 1)
@@ -344,11 +344,14 @@ EOF_DANKA_GPO_CLEANUP
 "IsPowershell"=dword:00000000
 "ExecTime"=hex(b):00,00,00,00,00,00,00,00
 
-[\Policies\Microsoft\Windows\System]
-"GpNetworkStartTimeoutPolicyValue"=dword:00000001
+[\Microsoft\Windows\CurrentVersion\Policies\System]
+"RunStartupScriptSync"=dword:00000001
 
-[\Microsoft\Windows NT\CurrentVersion\Winlogon]
-"GpNetworkStartTimeoutPolicyValue"=dword:00000001
+[\Policies\Microsoft\Windows\System]
+"GpNetworkStartTimeoutPolicyValue"=dword:0000003c
+
+[\Policies\Microsoft\Windows NT\CurrentVersion\Winlogon]
+"SyncForegroundPolicy"=dword:00000001
 EOF_DANKA_GPO_REG
             apk add hivex-perl >/dev/null
             if ! timeout 60s hivexregedit --merge "$_danka_software_hive" "$_danka_gpo_reg"; then
