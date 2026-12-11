@@ -39,6 +39,9 @@ path, architecture = sys.argv[1], sys.argv[2]
 namespace = "urn:schemas-microsoft-com:unattend"
 ET.register_namespace("", namespace)
 
+if architecture not in ("amd64", "x86", "arm64"):
+    raise SystemExit("Danka OOBE patch: invalid Windows processor architecture: %r" % architecture)
+
 def tag(name):
     return "{%s}%s" % (namespace, name)
 
@@ -70,20 +73,29 @@ def set_value(parent, name, value):
             parent.remove(child)
     ET.SubElement(parent, tag(name)).text = value
 
+def remove_value(parent, name):
+    for child in list(parent):
+        if child.tag == tag(name):
+            parent.remove(child)
+
+def assert_value(parent, name, expected):
+    child = parent.find(tag(name))
+    if child is None or (child.text or "").strip() != expected:
+        raise SystemExit("Danka OOBE patch: verification failed for %s; expected %s" % (name, expected))
+
 winpe = get_settings("windowsPE")
 international_winpe = get_component(winpe, "Microsoft-Windows-International-Core-WinPE", architecture)
+setup_ui = international_winpe.find(tag("SetupUILanguage"))
+if setup_ui is None:
+    setup_ui = ET.Element(tag("SetupUILanguage"))
+else:
+    international_winpe.remove(setup_ui)
+international_winpe.insert(0, setup_ui)
+set_value(setup_ui, "UILanguage", "en-US")
 set_value(international_winpe, "InputLocale", "0409:00000409")
 set_value(international_winpe, "SystemLocale", "en-US")
 set_value(international_winpe, "UILanguage", "en-US")
 set_value(international_winpe, "UserLocale", "en-US")
-setup_ui = international_winpe.find(tag("SetupUILanguage"))
-if setup_ui is None:
-    setup_ui = ET.Element(tag("SetupUILanguage"))
-    international_winpe.insert(0, setup_ui)
-else:
-    international_winpe.remove(setup_ui)
-    international_winpe.insert(0, setup_ui)
-set_value(setup_ui, "UILanguage", "en-US")
 
 oobe_system = get_settings("oobeSystem")
 international = get_component(oobe_system, "Microsoft-Windows-International-Core", architecture)
@@ -96,17 +108,32 @@ shell = get_component(oobe_system, "Microsoft-Windows-Shell-Setup", architecture
 oobe = shell.find(tag("OOBE"))
 if oobe is None:
     oobe = ET.SubElement(shell, tag("OOBE"))
-for name in ("HideEULAPage", "HideLocalAccountScreen", "HideWirelessSetupInOOBE", "HideOEMRegistrationScreen", "HideOnlineAccountScreens", "SkipMachineOOBE", "SkipUserOOBE"):
+for name in ("HideEULAPage", "HideLocalAccountScreen", "HideWirelessSetupInOOBE", "HideOEMRegistrationScreen", "HideOnlineAccountScreens"):
     set_value(oobe, name, "true")
+# The individual International-Core settings configure the language/region/keyboard pages.
+# Remove legacy SkipMachineOOBE flags; Microsoft recommends configuring each OOBE page directly.
+remove_value(oobe, "SkipMachineOOBE")
+remove_value(oobe, "SkipUserOOBE")
+
+# Keep International-Core before Shell-Setup within the oobeSystem pass.
+oobe_system.remove(international)
+oobe_system.insert(list(oobe_system).index(shell), international)
+
+for element, name, expected in (
+    (setup_ui, "UILanguage", "en-US"),
+    (international_winpe, "InputLocale", "0409:00000409"),
+    (international_winpe, "SystemLocale", "en-US"),
+    (international_winpe, "UILanguage", "en-US"),
+    (international_winpe, "UserLocale", "en-US"),
+    (international, "InputLocale", "0409:00000409"),
+    (international, "SystemLocale", "en-US"),
+    (international, "UILanguage", "en-US"),
+    (international, "UserLocale", "id-ID"),
+):
+    assert_value(element, name, expected)
 
 ET.ElementTree(root).write(path, encoding="utf-8", xml_declaration=True)
-print("DANKA_OOBE_PATCH_OK architecture=%s WinPE.SetupUILanguage=en-US WinPE.InputLocale=US OOBE.UILanguage=en-US OOBE.InputLocale=US OOBE.UserLocale=id-ID" % architecture)
-if not architecture or architecture not in ("amd64", "x86", "arm64"):
-    raise SystemExit("Danka OOBE patch: invalid Windows processor architecture")
-for pass_name, component_name in (("windowsPE", "Microsoft-Windows-International-Core-WinPE"), ("oobeSystem", "Microsoft-Windows-International-Core"), ("oobeSystem", "Microsoft-Windows-Shell-Setup")):
-    settings = get_settings(pass_name)
-    if not any(c.get("name") == component_name and c.get("processorArchitecture") == architecture for c in settings.findall(tag("component"))):
-        raise SystemExit("Danka OOBE patch: component verification failed: %s/%s" % (pass_name, component_name))
+print("DANKA_OOBE_PATCH_OK architecture=%s WinPE=en-US/US OOBE=en-US/US/id-ID" % architecture)
 EOF_DANKA_BOOT_OOBE
     unix2dos "$_danka_autounattend" 2>/dev/null || true
 '''
@@ -202,8 +229,10 @@ set_value(oobe, "HideLocalAccountScreen", "true")
 set_value(oobe, "HideWirelessSetupInOOBE", "true")
 set_value(oobe, "HideOEMRegistrationScreen", "true")
 set_value(oobe, "HideOnlineAccountScreens", "true")
-set_value(oobe, "SkipMachineOOBE", "true")
-set_value(oobe, "SkipUserOOBE", "true")
+for legacy_flag in ("SkipMachineOOBE", "SkipUserOOBE"):
+    for child in list(oobe):
+        if child.tag == tag(legacy_flag):
+            oobe.remove(child)
 
 os.makedirs(os.path.dirname(path), exist_ok=True)
 ET.ElementTree(root).write(path, encoding="utf-8", xml_declaration=True)
