@@ -119,9 +119,11 @@ export async function installVps(orderId: string, report: (progress: number, ste
   const state = "/root/.danka-vps-installer/" + orderId;
   const installerPassword = randomBytes(24).toString("hex");
   const patchCommit = "44d46807d088b29aa35d3fbe9063e41f85af5527";
-  const rdpUsername = image.rdpUsername?.trim() || "administrator";
-  const rdpPassword = image.rdpPasswordEncrypted ? decryptSecret(image.rdpPasswordEncrypted) : installerPassword;
-  const rdpBootstrapBase64 = Buffer.from(rdpPassword, "utf8").toString("base64");
+  // One credential source of truth for DD Windows installs:
+  // reinstall.sh --password -> offline bootstrap -> RDP auth -> READY message.
+  const rdpUsername = "administrator";
+  const rdpPassword = installerPassword;
+  const rdpBootstrapBase64 = Buffer.from(installerPassword, "utf8").toString("base64");
   const script = [
     "set -eu",
     "umask 077",
