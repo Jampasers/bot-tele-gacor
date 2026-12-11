@@ -48,7 +48,16 @@ export function startVpsWorker(connection: Redis, bot: Bot<AdminContext>): Worke
       const installStartedAt = Date.now();
 
       try {
+        const timeline: Array<{ step: string; durationMs: number }> = [];
+        let activeTimelineStep = "starting";
+        let activeTimelineStartedAt = installStartedAt;
         const credentials = await installVps(orderId, async (progress, step, log) => {
+          const now = Date.now();
+          if (activeTimelineStep !== step) {
+            timeline.push({ step: activeTimelineStep, durationMs: Math.max(0, now - activeTimelineStartedAt) });
+            activeTimelineStep = step;
+            activeTimelineStartedAt = now;
+          }
           await VpsInstallOrderModel.updateOne(
             { _id: orderId },
             { $set: { currentStep: step, progress }, $push: { logs: log } },
@@ -73,11 +82,12 @@ export function startVpsWorker(connection: Redis, bot: Bot<AdminContext>): Worke
           const credentialsBlock = credentials
             ? `\n\n👤 Username: <code>${credentials.rdpUsername}</code>\n🔑 Password: <code>${credentials.rdpPassword}</code>`
             : "\n\n⚠️ Kredensial RDP tidak tersedia untuk ditampilkan.";
+          timeline.push({ step: activeTimelineStep, durationMs: Math.max(0, Date.now() - activeTimelineStartedAt) });
           const duration = formatInstallDuration(Date.now() - installStartedAt);
           const rdpRegion = credentials?.rdpRegion ?? "Unknown (IP geolocation unavailable)";
           await bot.api.sendMessage(
             Number(user.telegramId),
-            `✅ VPS READY\n\nImage: ${current.imageName}\nTarget: ${current.sshHost}:3389\nRDP port: OPEN\nRegion VPS/RDP: ${rdpRegion}\nUI Language: English (US)\nKeyboard: US\nDurasi install: ${duration}\nProgress: 100%\n\n🕒 Timeline\n${formatTimeline(credentials?.timeline ?? [])}${credentialsBlock}`,
+            `✅ VPS READY\n\nImage: ${current.imageName}\nTarget: ${current.sshHost}:3389\nRDP port: OPEN\nRegion VPS/RDP: ${rdpRegion}\nUI Language: English (US)\nKeyboard: US\nDurasi install: ${duration}\nProgress: 100%\n\n🕒 Timeline\n${formatTimeline(timeline)}${credentialsBlock}`,
             { parse_mode: "HTML" },
           ).catch(() => undefined);
         }
