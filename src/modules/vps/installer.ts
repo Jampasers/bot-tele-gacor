@@ -12,6 +12,7 @@ export interface VpsPreflight {
   ramBytes: number;
   cpuCores: number;
   architecture: string;
+  region: string;
   rootDisk: string;
   directDisk: boolean;
   toolsReady: boolean;
@@ -35,6 +36,7 @@ function parsePreflight(raw: string): VpsPreflight {
     ramBytes,
     cpuCores,
     architecture: data.architecture ?? "unknown",
+    region: data.region ?? "",
     rootDisk: data.rootDisk ?? "",
     directDisk: data.directDisk === "1",
     toolsReady: data.toolsReady === "1",
@@ -53,9 +55,10 @@ export async function preflightVps(target: SshTarget): Promise<VpsPreflight> {
     "ram=$(awk '/MemTotal:/ {print $2*1024}' /proc/meminfo)",
     "cpu=$(nproc)",
     "arch=$(uname -m)",
+    "region=$(curl -fsS --max-time 2 http://169.254.169.254/metadata/v1/region 2>/dev/null | tr -cd '[:alnum:]_-')",
     "tools=1; command -v curl >/dev/null 2>&1 || tools=0; command -v bash >/dev/null 2>&1 || tools=0",
     "direct=0; [ -n \"$disk\" ] && [ -b \"$disk\" ] && direct=1 || true",
-    "printf '{\"firmware\":\"%s\",\"diskBytes\":%s,\"ramBytes\":%s,\"cpuCores\":%s,\"architecture\":\"%s\",\"rootDisk\":\"%s\",\"directDisk\":\"%s\",\"toolsReady\":\"%s\"}\\n' \"$firmware\" \"$size\" \"$ram\" \"$cpu\" \"$arch\" \"$disk\" \"$direct\" \"$tools\"",
+    "printf '{\"firmware\":\"%s\",\"diskBytes\":%s,\"ramBytes\":%s,\"cpuCores\":%s,\"architecture\":\"%s\",\"region\":\"%s\",\"rootDisk\":\"%s\",\"directDisk\":\"%s\",\"toolsReady\":\"%s\"}\\n' \"$firmware\" \"$size\" \"$ram\" \"$cpu\" \"$arch\" \"$region\" \"$disk\" \"$direct\" \"$tools\"",
   ].join("\n"));
   return parsePreflight(raw);
 }
@@ -191,7 +194,9 @@ export async function installVps(orderId: string, report: (progress: number, ste
   await waitForTcpPort(order.sshHost, 3389, 30_000);
   await report(94, "rdp_port", "RDP port 3389 is reachable and stable");
 
-  const rdpRegion = await detectIpRegion(order.sshHost);
+  const rdpRegion = preflight.region
+    ? formatDigitalOceanRegion(preflight.region)
+    : await detectIpRegion(order.sshHost);
 
   const rdpProbeAvailable = await ensureXfreerdp();
   if (!rdpProbeAvailable) {
@@ -213,6 +218,31 @@ export async function installVps(orderId: string, report: (progress: number, ste
   return { rdpUsername, rdpPassword, rdpRegion };
 }
 
+
+const DIGITALOCEAN_REGION_NAMES: Record<string, string> = {
+  ams1: "Amsterdam",
+  ams2: "Amsterdam",
+  ams3: "Amsterdam",
+  atl1: "Atlanta",
+  blr1: "Bangalore",
+  fra1: "Frankfurt",
+  lon1: "London",
+  nyc1: "New York",
+  nyc2: "New York",
+  nyc3: "New York",
+  sfo1: "San Francisco",
+  sfo2: "San Francisco",
+  sfo3: "San Francisco",
+  sgp1: "Singapore",
+  syd1: "Sydney",
+  tor1: "Toronto",
+};
+
+function formatDigitalOceanRegion(code: string): string {
+  const normalized = code.trim().toLowerCase();
+  const city = DIGITALOCEAN_REGION_NAMES[normalized];
+  return city ? `${city} (${normalized}, DigitalOcean)` : `${normalized} (DigitalOcean metadata)`;
+}
 
 async function detectIpRegion(host: string): Promise<string> {
   let ip = host.trim();
