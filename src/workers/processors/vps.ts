@@ -57,7 +57,7 @@ export function startVpsWorker(connection: Redis, bot: Bot<AdminContext>): Worke
             ? `\n\n👤 Username: <code>${credentials.rdpUsername}</code>\n🔑 Password: <code>${credentials.rdpPassword}</code>`
             : "\n\n⚠️ Kredensial RDP tidak tersedia untuk ditampilkan.";
           const duration = formatInstallDuration(Date.now() - installStartedAt);
-          const rdpRegion = credentials?.rdpRegion ?? "Indonesia (id-ID)";
+          const rdpRegion = credentials?.rdpRegion ?? "Unknown (IP geolocation unavailable)";
           await bot.api.sendMessage(
             Number(user.telegramId),
             `✅ VPS READY\n\nImage: ${current.imageName}\nTarget: ${current.sshHost}:3389\nRDP port: OPEN\nRegion VPS/RDP: ${rdpRegion}\nUI Language: English (US)\nKeyboard: US\nDurasi install: ${duration}\nProgress: 100%${credentialsBlock}`,
