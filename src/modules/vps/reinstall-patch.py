@@ -78,7 +78,11 @@ set_value(international_winpe, "UILanguage", "en-US")
 set_value(international_winpe, "UserLocale", "en-US")
 setup_ui = international_winpe.find(tag("SetupUILanguage"))
 if setup_ui is None:
-    setup_ui = ET.SubElement(international_winpe, tag("SetupUILanguage"))
+    setup_ui = ET.Element(tag("SetupUILanguage"))
+    international_winpe.insert(0, setup_ui)
+else:
+    international_winpe.remove(setup_ui)
+    international_winpe.insert(0, setup_ui)
 set_value(setup_ui, "UILanguage", "en-US")
 
 oobe_system = get_settings("oobeSystem")
