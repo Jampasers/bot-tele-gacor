@@ -344,7 +344,7 @@ system_gate = r'''    # Keep the inherited RDP service disabled until CredSSP/pa
         error_and_exit "Cannot locate Windows SYSTEM hive to gate RDP startup."
     fi
     apk add hivex-perl >/dev/null
-    _danka_current_controlset=$(hivexget "$_danka_system_hive" 'Select' Current 2>/dev/null | tr -cd '0-9')
+    _danka_current_controlset=$(hivexget "$_danka_system_hive" '\Select' Current 2>/dev/null | tr -cd '0-9')
     if ! [ -n "$_danka_current_controlset" ]; then
         apk del hivex-perl >/dev/null 2>&1 || true
         error_and_exit "Cannot determine active Windows control set."
