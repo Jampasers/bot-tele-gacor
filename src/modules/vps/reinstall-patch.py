@@ -401,8 +401,9 @@ system_gate = r'''    # Keep RDP available from the first Windows boot.
 
     # Enumerate actual top-level ControlSet keys. Do not assume ControlSet001:
     # some Windows images use a different active set or only contain another set.
-    _danka_system_root_export=$(timeout 20s hivexregedit --export --max-depth 1 "$_danka_system_hive" '\' 2>/dev/null || true)
-    _danka_controlset_list=$(printf '%s\n' "$_danka_system_root_export" | sed -n 's/^\[\\\(ControlSet[0-9][0-9][0-9]\)\]$/\1/p')
+    # hivexsh ls lists immediate hive subkeys without exporting the full SYSTEM hive.
+    _danka_system_root_listing=$(printf 'ls\nquit\n' | timeout 15s hivexsh "$_danka_system_hive" 2>/dev/null || true)
+    _danka_controlset_list=$(printf '%s\n' "$_danka_system_root_listing" | grep -oE 'ControlSet[0-9]{3}' | sort -u || true)
     _danka_controlset=
 
     case "$_danka_current_hex" in
