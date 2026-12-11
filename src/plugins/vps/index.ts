@@ -5,20 +5,12 @@ import { VpsImageModel, VpsInstallOrderModel, UserModel } from "../../database/m
 import type { VpsImageRecord, VpsInstallOrderRecord } from "../../database/models/index.js";
 import type { AdminContext } from "../../modules/admin/panel.js";
 import { encryptSecret } from "../../vps/crypto.js";
-import { checkImageCompatibility, imageForFirmware, preflightVps, ramMeetsMinimum, type VpsPreflight } from "../../vps/installer.js";
+import { checkImageCompatibility, imageForFirmware, preflightVps, type VpsPreflight } from "../../vps/installer.js";
 import { refundVpsBalance, chargeVpsBalance } from "../../vps/wallet.js";
 import type { Queue } from "bullmq";
 import type { QueuePayload } from "../../workers/queues/index.js";
-
-function clearVpsSession(ctx: AdminContext): void {
-  ctx.session.vpsAction = undefined;
-  ctx.session.vpsImageId = undefined;
-  ctx.session.vpsHost = undefined;
-  ctx.session.vpsPort = undefined;
-  ctx.session.vpsUsername = undefined;
-  ctx.session.vpsPassword = undefined;
-  ctx.session.vpsOrderId = undefined;
-}
+import { clearVpsSession } from "./input.js";
+import { formatVpsPreflight } from "./ui.js";
 
 function createVpsJobId(orderId: string): string {
   // A completed BullMQ job may still exist under its old ID. Each explicit
@@ -26,23 +18,6 @@ function createVpsJobId(orderId: string): string {
   return "vps-" + orderId + "-" + randomUUID().slice(0, 8);
 }
 
-function formatPreflight(image: Pick<VpsImageRecord, "name" | "minStorageGB" | "minRamGB" | "minCpuCores" | "architecture">, p: VpsPreflight, failures: string[]): string {
-  return [
-    "🔍 <b>VPS PREFLIGHT</b>",
-    "━━━━━━━━━━━━━━━━━━━━",
-    "",
-    "Image: <b>" + image.name + "</b>",
-    "Firmware: <b>" + p.firmware.toUpperCase() + "</b> (otomatis)",
-    "Disk: " + (p.diskBytes / 1024 ** 3).toFixed(1) + " GB · min " + image.minStorageGB + " GB " + (p.diskBytes >= image.minStorageGB * 1024 ** 3 ? "✅" : "❌"),
-    "RAM: " + (p.ramBytes / 1024 ** 3).toFixed(1) + " GB · min " + image.minRamGB + " GB " + (ramMeetsMinimum(p.ramBytes, image.minRamGB) ? "✅" : "❌"),
-    "CPU: " + p.cpuCores + " core · min " + image.minCpuCores + " " + (p.cpuCores >= image.minCpuCores ? "✅" : "❌"),
-    "Arch: " + p.architecture + " · " + image.architecture,
-    "Direct disk: " + (p.directDisk ? "✅" : "❌"),
-    "Tools: " + (p.toolsReady ? "✅" : "❌"),
-    "",
-    failures.length ? "❌ <b>INSTALLASI DIBLOKIR</b>\n" + failures.map((x) => "• " + x).join("\n") : "✅ <b>VPS KOMPATIBEL</b>",
-  ].join("\n");
-}
 
 async function preflightCurrent(ctx: AdminContext): Promise<{ image: VpsImageRecord; preflight: VpsPreflight } | null> {
   const imageId = ctx.session.vpsImageId;
@@ -106,7 +81,7 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
         const result = await preflightCurrent(ctx);
         if (!result) return;
         const failures = checkImageCompatibility(result.image, result.preflight);
-        await ctx.reply(formatPreflight(result.image, result.preflight, failures), {
+        await ctx.reply(formatVpsPreflight(result.image, result.preflight, failures), {
           parse_mode: "HTML",
           reply_markup: failures.length
             ? optionsKeyboard(ctx.session.vpsOrderId)
@@ -208,7 +183,7 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
       if (!result) return;
       const failures = checkImageCompatibility(image, result.preflight);
       if (failures.length) {
-        await ctx.reply(formatPreflight(image, result.preflight, failures), { parse_mode: "HTML", reply_markup: optionsKeyboard(String(order._id)) });
+        await ctx.reply(formatVpsPreflight(image, result.preflight, failures), { parse_mode: "HTML", reply_markup: optionsKeyboard(String(order._id)) });
         return;
       }
       const diff = image.price - order.price;
@@ -329,7 +304,7 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
         const failures = checkImageCompatibility(result.image, result.preflight);
         if (ctx.session.vpsOrderId) {
           if (failures.length) {
-            await ctx.reply(formatPreflight(result.image, result.preflight, failures), { parse_mode: "HTML", reply_markup: optionsKeyboard(ctx.session.vpsOrderId) });
+            await ctx.reply(formatVpsPreflight(result.image, result.preflight, failures), { parse_mode: "HTML", reply_markup: optionsKeyboard(ctx.session.vpsOrderId) });
             return;
           }
           const order = await VpsInstallOrderModel.findById(ctx.session.vpsOrderId).lean();
@@ -344,7 +319,7 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
           await ctx.reply("✅ VPS diganti. Image tetap. Instalasi dimulai.");
           return;
         }
-        await ctx.reply(formatPreflight(result.image, result.preflight, failures), {
+        await ctx.reply(formatVpsPreflight(result.image, result.preflight, failures), {
           parse_mode: "HTML",
           reply_markup: failures.length ? optionsKeyboard() : new InlineKeyboard().text("💳 Bayar & Install", "vps:pay").row().text("🪟 Ganti Image", "vps:change-image").text("🖥️ Ganti VPS", "vps:change-vps"),
         });
@@ -388,7 +363,7 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
     if (!result) return;
     const failures = checkImageCompatibility(result.image, result.preflight);
     if (failures.length) {
-      return void await ctx.reply(formatPreflight(result.image, result.preflight, failures), { parse_mode: "HTML", reply_markup: optionsKeyboard() });
+      return void await ctx.reply(formatVpsPreflight(result.image, result.preflight, failures), { parse_mode: "HTML", reply_markup: optionsKeyboard() });
     }
 
     const user = await UserModel.findOne({ telegramId: String(ctx.from.id) }).lean();
@@ -415,7 +390,7 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
     if (!final) return;
     const finalFailures = checkImageCompatibility(final.image, final.preflight);
     if (finalFailures.length) {
-      return void await ctx.reply(formatPreflight(final.image, final.preflight, finalFailures), { parse_mode: "HTML", reply_markup: optionsKeyboard() });
+      return void await ctx.reply(formatVpsPreflight(final.image, final.preflight, finalFailures), { parse_mode: "HTML", reply_markup: optionsKeyboard() });
     }
     if (user.balance < final.image.price) {
       return void await ctx.reply("💰 Saldo tidak cukup. Harga install: Rp" + final.image.price.toLocaleString("id-ID") + "\nSaldo: Rp" + user.balance.toLocaleString("id-ID"));
@@ -453,7 +428,7 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
 
     if (finalFailures.length) {
       ctx.session.vpsOrderId = String(order._id);
-      await ctx.reply(formatPreflight(final.image, final.preflight, finalFailures) + "\n\nPembayaran sudah ditahan. Pilih tindakan:", { parse_mode: "HTML", reply_markup: optionsKeyboard(String(order._id)) });
+      await ctx.reply(formatVpsPreflight(final.image, final.preflight, finalFailures) + "\n\nPembayaran sudah ditahan. Pilih tindakan:", { parse_mode: "HTML", reply_markup: optionsKeyboard(String(order._id)) });
       return;
     }
 
