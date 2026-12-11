@@ -212,6 +212,26 @@ reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services" /v Secur
 reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services" /v UserAuthentication /t REG_DWORD /d 0 /f >nul 2>&1
 reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services" /v MinEncryptionLevel /t REG_DWORD /d 3 /f >nul 2>&1
 
+rem Danka safe resource tuning: disable non-essential background services only.
+rem Keep TermService, UmRdpService, SessionEnv, RPC, network, firewall, Defender,
+rem Windows Update, AudioSrv and Spooler available for RDP and redirected devices.
+for %%S in (WSearch SysMain RemoteRegistry Fax bthserv TabletInputService MapsBroker RetailDemo WMPNetworkSvc CscService TrkWks) do (
+    sc query "%%S" >nul 2>&1
+    if not errorlevel 1 (
+        sc stop "%%S" >>"%DANKA_LOG%" 2>&1
+        sc config "%%S" start= disabled >>"%DANKA_LOG%" 2>&1
+    )
+)
+
+rem Avoid hibernation and prefer the High Performance power scheme on a VPS.
+powercfg /hibernate off >>"%DANKA_LOG%" 2>&1
+powercfg /setactive SCHEME_MIN >>"%DANKA_LOG%" 2>&1
+powercfg /change monitor-timeout-ac 0 >>"%DANKA_LOG%" 2>&1
+powercfg /change standby-timeout-ac 0 >>"%DANKA_LOG%" 2>&1
+
+rem Do not launch Server Manager automatically at each interactive logon.
+reg add "HKLM\SOFTWARE\Microsoft\ServerManager" /v DoNotOpenServerManagerAtLogon /t REG_DWORD /d 1 /f >>"%DANKA_LOG%" 2>&1
+
 netsh advfirewall firewall set rule group="remote desktop" new enable=Yes >nul 2>&1
 netsh advfirewall firewall add rule name="Allow-Danka-RDP-TCP" dir=in action=allow protocol=TCP localport=3389 >nul 2>&1
 netsh advfirewall firewall add rule name="Allow-Danka-RDP-UDP" dir=in action=allow protocol=UDP localport=3389 >nul 2>&1
