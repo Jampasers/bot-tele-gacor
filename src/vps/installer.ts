@@ -174,7 +174,7 @@ export async function installVps(orderId: string, report: (progress: number, ste
     "fi",
     "trap 'touch \"$state/failed\"' EXIT",
     'curl --connect-timeout 20 --max-time 180 -fLo /root/reinstall.sh "https://raw.githubusercontent.com/bin456789/reinstall/$installer_commit/reinstall.sh"',
-    'curl --connect-timeout 20 --max-time 60 -fLo /root/reinstall-patch.py "https://raw.githubusercontent.com/Jampasers/bot-tele-gacor/$patch_commit/src/modules/vps/reinstall-patch.py"',
+    'curl --connect-timeout 20 --max-time 60 -fLo /root/reinstall-patch.py "https://raw.githubusercontent.com/Jampasers/bot-tele-gacor/$patch_commit/src/vps/reinstall-patch.py"',
     'sed -i "/^confhome=/s|/main$|/$installer_commit|" /root/reinstall.sh',
     'sed -i "/^confhome_cn=/s|/main$|/$installer_commit|" /root/reinstall.sh',
     "sed -i 's/command curl --insecure /command curl /' /root/reinstall.sh",
