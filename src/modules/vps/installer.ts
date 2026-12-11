@@ -119,7 +119,7 @@ export async function installVps(orderId: string, report: (progress: number, ste
   const state = "/root/.danka-vps-installer/" + orderId;
   // Use one fresh, Windows-complex password for the entire install flow.
   const installerPassword = "Dk!" + randomBytes(24).toString("base64url") + "#1aA";
-  const patchCommit = "e02b61aa22885060a1e7924da350b34a82add8ad";
+  const patchCommit = "7e8ebb6a09f88fc8e2672c99440fdf53422eb3d7";
   // One credential source of truth for DD Windows installs:
   // reinstall.sh --password -> offline bootstrap -> RDP auth -> READY message.
   const rdpUsername = "administrator";
