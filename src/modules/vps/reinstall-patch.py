@@ -172,6 +172,44 @@ setlocal EnableExtensions
 set "DANKA_LOG=%SystemDrive%\windows-setup.log"
 echo [%date% %time%] danka RDP bootstrap start>>"%DANKA_LOG%"
 
+rem Windows Server 2012 R2 CredSSP baseline: TSpkg.dll 6.3.9600.18999 or newer.
+if exist "%SystemRoot%\danka-credssp-ready" goto DANKA_CREDSSP_READY
+powershell.exe -NoProfile -NonInteractive -Command "$v=(Get-Item -LiteralPath ($env:SystemRoot+'\System32\TSpkg.dll')).VersionInfo.FileVersion; $v=($v -split ' ')[0]; if ([version]$v -ge [version]'6.3.9600.18999') { exit 0 } else { exit 1 }" >>"%DANKA_LOG%" 2>&1
+if not errorlevel 1 goto DANKA_CREDSSP_READY
+
+echo [%date% %time%] CredSSP update KB4103725 is missing; downloading package.>>"%DANKA_LOG%"
+powershell.exe -NoProfile -NonInteractive -Command "$ErrorActionPreference='Stop';$u='http://download.windowsupdate.com/d/msdownload/update/software/secu/2018/05/windows8.1-kb4103725-x64_cdf9b5a3be2fd4fc69bc23a617402e69004737d9.msu';$d=Join-Path $env:SystemRoot 'Temp\danka-kb4103725.msu';New-Item -ItemType Directory -Force -Path (Split-Path $d) | Out-Null;(New-Object Net.WebClient).DownloadFile($u,$d)" >>"%DANKA_LOG%" 2>&1
+if errorlevel 1 goto DANKA_CREDSSP_FAIL
+
+if not exist "%SystemRoot%\Temp\danka-kb4103725" mkdir "%SystemRoot%\Temp\danka-kb4103725"
+expand.exe -F:* "%SystemRoot%\Temp\danka-kb4103725.msu" "%SystemRoot%\Temp\danka-kb4103725" >>"%DANKA_LOG%" 2>&1
+if errorlevel 1 goto DANKA_CREDSSP_FAIL
+
+dism.exe /online /quiet /norestart /add-package /packagepath:"%SystemRoot%\Temp\danka-kb4103725\Windows8.1-KB4103725-x64.cab" >>"%DANKA_LOG%" 2>&1
+set "DANKA_DISM_EXIT=%ERRORLEVEL%"
+if "%DANKA_DISM_EXIT%"=="0" goto DANKA_CREDSSP_REBOOT
+if "%DANKA_DISM_EXIT%"=="3010" goto DANKA_CREDSSP_REBOOT
+
+rem DISM may report the package as not applicable when a superseding rollup is already installed.
+powershell.exe -NoProfile -NonInteractive -Command "$v=(Get-Item -LiteralPath ($env:SystemRoot+'\System32\TSpkg.dll')).VersionInfo.FileVersion; $v=($v -split ' ')[0]; if ([version]$v -ge [version]'6.3.9600.18999') { exit 0 } else { exit 1 }" >>"%DANKA_LOG%" 2>&1
+if not errorlevel 1 goto DANKA_CREDSSP_READY
+goto DANKA_CREDSSP_FAIL
+
+:DANKA_CREDSSP_REBOOT
+echo [%date% %time%] CredSSP package staged; rebooting before enabling RDP.>>"%DANKA_LOG%"
+shutdown.exe /r /t 10 /f
+exit /b 0
+
+:DANKA_CREDSSP_FAIL
+echo [%date% %time%] ERROR: CredSSP update failed (DISM exit %DANKA_DISM_EXIT%). RDP will not be marked ready.>>"%DANKA_LOG%"
+exit /b 1
+
+:DANKA_CREDSSP_READY
+if not exist "%SystemRoot%\danka-credssp-ready" echo ready>"%SystemRoot%\danka-credssp-ready"
+del "%SystemRoot%\Temp\danka-kb4103725.msu" >nul 2>&1
+rmdir /s /q "%SystemRoot%\Temp\danka-kb4103725" >nul 2>&1
+echo [%date% %time%] CredSSP baseline verified. Continuing RDP bootstrap.>>"%DANKA_LOG%"
+
 for %%F in ("%SystemDrive%\windows-set-netconf-*.bat") do (
     if exist "%%~fF" call "%%~fF" >>"%DANKA_LOG%" 2>&1
 )
@@ -189,7 +227,7 @@ reg add "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon" /v DisableC
 reg add "HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server" /v fDenyTSConnections /t REG_DWORD /d 0 /f >nul 2>&1
 reg add "HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp" /v UserAuthentication /t REG_DWORD /d 0 /f >nul 2>&1
 reg add "HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp" /v SecurityLayer /t REG_DWORD /d 0 /f >nul 2>&1
-reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\CredSSP\Parameters" /v AllowEncryptionOracle /t REG_DWORD /d 2 /f >nul 2>&1
+reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\CredSSP\Parameters" /v AllowEncryptionOracle /t REG_DWORD /d 1 /f >nul 2>&1
 reg add "HKLM\SYSTEM\CurrentControlSet\Control\Lsa" /v LmCompatibilityLevel /t REG_DWORD /d 2 /f >nul 2>&1
 reg add "HKLM\SYSTEM\CurrentControlSet\Control\Lsa\MSV1_0" /v RestrictReceivingNTLMTraffic /t REG_DWORD /d 0 /f >nul 2>&1
 reg add "HKLM\SYSTEM\CurrentControlSet\Control\Lsa\MSV1_0" /v RestrictSendingNTLMTraffic /t REG_DWORD /d 0 /f >nul 2>&1
@@ -215,7 +253,24 @@ EOF_DANKA_RDP_BAT
 
 data = data.replace(bats_marker, bats_marker + "\n" + bootstrap, 1)
 
-gpo_marker = '        download $confhome/windows-del-gpo.bat $os_dir/windows-del-gpo.bat'
+gpo_marker = '        cat << 'EOF_DANKA_GPO_CLEANUP' > "$os_dir/windows-del-gpo.bat"
+@echo off
+if not exist "%SystemRoot%\danka-credssp-ready" exit /b 0
+mode con cp select=437 >nul
+setlocal enabledelayedexpansion
+set "files[1]=%windir%\System32\GroupPolicy\gpt.ini"
+set "files[2]=%windir%\System32\GroupPolicy\Machine\Scripts\scripts.ini"
+for %%i in (1 2) do (
+    set "ini=!files[%%i]!"
+    if exist "!ini!.orig" (
+        move /y "!ini!.orig" "!ini!"
+    ) else (
+        del "!ini!"
+    )
+)
+del "%~f0"
+EOF_DANKA_GPO_CLEANUP
+        unix2dos "$os_dir/windows-del-gpo.bat" 2>/dev/null || true'
 if gpo_marker not in data:
     raise SystemExit("windows-del-gpo marker not found")
 
