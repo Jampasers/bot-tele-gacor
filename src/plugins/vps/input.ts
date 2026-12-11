@@ -1,6 +1,6 @@
 import type { AdminContext } from "../../modules/admin/panel.js";
 
-function clearVpsSession(ctx: AdminContext): void {
+export function clearVpsSession(ctx: AdminContext): void {
   ctx.session.vpsAction = undefined;
   ctx.session.vpsImageId = undefined;
   ctx.session.vpsHost = undefined;
