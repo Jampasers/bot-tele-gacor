@@ -6,6 +6,16 @@ import { VpsInstallOrderModel } from "../../database/models/index.js";
 import { installVps } from "../../modules/vps/installer.js";
 import { createWorker, type QueuePayload } from "../queues/index.js";
 
+function formatInstallDuration(milliseconds: number): string {
+  const totalSeconds = Math.max(0, Math.floor(milliseconds / 1000));
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  if (hours > 0) return hours + " jam " + minutes + " menit " + seconds + " detik";
+  if (minutes > 0) return minutes + " menit " + seconds + " detik";
+  return seconds + " detik";
+}
+
 export function startVpsWorker(connection: Redis, bot: Bot<AdminContext>): Worker<QueuePayload> {
   return createWorker({
     name: "vps-install",
@@ -19,6 +29,7 @@ export function startVpsWorker(connection: Redis, bot: Bot<AdminContext>): Worke
       if (!order || order.status !== "PAID") return;
 
       await VpsInstallOrderModel.updateOne({ _id: orderId, status: "PAID" }, { $set: { status: "INSTALLING", currentStep: "starting", progress: 1 } });
+      const installStartedAt = Date.now();
 
       try {
         const credentials = await installVps(orderId, async (progress, step, log) => {
@@ -45,9 +56,11 @@ export function startVpsWorker(connection: Redis, bot: Bot<AdminContext>): Worke
           const credentialsBlock = credentials
             ? `\n\n👤 Username: <code>${credentials.rdpUsername}</code>\n🔑 Password: <code>${credentials.rdpPassword}</code>`
             : "\n\n⚠️ Kredensial RDP tidak tersedia untuk ditampilkan.";
+          const duration = formatInstallDuration(Date.now() - installStartedAt);
+          const rdpRegion = credentials?.rdpRegion ?? "Indonesia (id-ID)";
           await bot.api.sendMessage(
             Number(user.telegramId),
-            `✅ VPS READY\n\nImage: ${current.imageName}\nTarget: ${current.sshHost}:3389\nRDP port: OPEN\nProgress: 100%${credentialsBlock}`,
+            `✅ VPS READY\n\nImage: ${current.imageName}\nTarget: ${current.sshHost}:3389\nRDP port: OPEN\nRegion RDP: ${rdpRegion}\nDurasi install: ${duration}\nProgress: 100%${credentialsBlock}`,
             { parse_mode: "HTML" },
           ).catch(() => undefined);
         }
