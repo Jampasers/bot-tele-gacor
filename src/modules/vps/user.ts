@@ -446,7 +446,7 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
       logs: finalFailures,
       })) as unknown as VpsInstallOrderRecord;
     } catch (error: unknown) {
-      await refundVpsBalance(user.telegramId, result.image.price, orderNumber + ":create-failed");
+      await refundVpsBalance(user.telegramId, final.image.price, orderNumber + ":create-failed");
       await ctx.reply("❌ Order gagal dibuat. Pembayaran dikembalikan ke saldo.");
       return;
     }
