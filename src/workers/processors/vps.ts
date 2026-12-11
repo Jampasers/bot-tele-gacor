@@ -4,6 +4,7 @@ import { Bot, InlineKeyboard } from "grammy";
 import type { AdminContext } from "../../modules/admin/panel.js";
 import { VpsInstallOrderModel } from "../../database/models/index.js";
 import { installVps } from "../../modules/vps/installer.js";
+import { sendVpsInstallTestimonial } from "../../services/testimonial-channel.js";
 import { createWorker, type QueuePayload } from "../queues/index.js";
 
 function formatTimeline(timeline: Array<{ step: string; durationMs: number }>): string {
@@ -75,7 +76,7 @@ export function startVpsWorker(connection: Redis, bot: Bot<AdminContext>): Worke
           { _id: orderId },
           { $set: { status: "READY", currentStep: "ready", progress: 100, completedAt: new Date() } },
         );
-        const current = await VpsInstallOrderModel.findById(orderId).select("userId imageName sshHost").populate("userId", "telegramId").lean();
+        const current = await VpsInstallOrderModel.findById(orderId).select("orderNumber userId imageName sshHost").populate("userId", "telegramId").lean();
         if (!current) return;
         const user = current.userId as unknown as { telegramId?: string } | undefined;
         if (user?.telegramId) {
@@ -90,6 +91,36 @@ export function startVpsWorker(connection: Redis, bot: Bot<AdminContext>): Worke
             `✅ VPS READY\n\nImage: ${current.imageName}\nTarget: ${current.sshHost}:3389\nRDP port: OPEN\nRegion VPS/RDP: ${rdpRegion}\nUI Language: English (US)\nKeyboard: US\nDurasi install: ${duration}\nProgress: 100%\n\n🕒 Timeline\n${formatTimeline(timeline)}${credentialsBlock}`,
             { parse_mode: "HTML" },
           ).catch(() => undefined);
+        }
+
+        // Public testimonial is sent only after the install has reached READY.
+        // The post intentionally excludes the VPS IP, SSH credentials and RDP password.
+        try {
+          const testimonial = await sendVpsInstallTestimonial(bot, {
+            orderNumber: current.orderNumber,
+            imageName: current.imageName,
+            region: credentials?.rdpRegion ?? "Unknown",
+            buyerTelegramId: user?.telegramId,
+          });
+          if (testimonial.sent) {
+            await VpsInstallOrderModel.updateOne(
+              { _id: orderId, status: "READY", testimonialSentAt: { $exists: false } },
+              {
+                $set: { testimonialSentAt: new Date(), testimonialMessageId: testimonial.messageId },
+                $unset: { testimonialError: "" },
+              },
+            );
+          }
+        } catch (testimonialError: unknown) {
+          const reason = testimonialError instanceof Error ? testimonialError.message : String(testimonialError);
+          console.error("[vps-testimonial] failed:", reason);
+          await VpsInstallOrderModel.updateOne(
+            { _id: orderId, status: "READY" },
+            {
+              $set: { testimonialError: reason.slice(0, 1000) },
+              $push: { logs: "Testimoni channel gagal dikirim: " + reason.slice(0, 500) },
+            },
+          );
         }
       } catch (error: unknown) {
         const message = error instanceof Error ? error.message : String(error);
