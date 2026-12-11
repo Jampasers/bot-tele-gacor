@@ -334,6 +334,10 @@ EOF_DANKA_GPO_REG
 data = data.replace(gpo_marker, gpo_marker + "\n" + gpo, 1)
 
 
+end_marker = "\n}\n\nget_axx64()"
+if end_marker not in data:
+    raise SystemExit("modify_windows end marker not found")
+
 system_gate = r'''    # Keep the inherited RDP service disabled until CredSSP/password bootstrap succeeds.
     _danka_system_hive=$(get_path_in_correct_case "$os_dir/Windows/System32/config/SYSTEM")
     if ! [ -f "$_danka_system_hive" ]; then
@@ -363,9 +367,8 @@ system_gate = r'''    # Keep the inherited RDP service disabled until CredSSP/pa
     fi
     apk del hivex-perl >/dev/null 2>&1 || true
 '''
-data = data.replace(end_marker, "\n" + gate + "\ndata = data.replace(end_marker, system_gate + end_marker, 1)\n", 1)
+data = data.replace(end_marker, "\n" + system_gate + end_marker, 1)
 
-end_marker = "\n}\n\nget_axx64()"
 if end_marker not in data:
     raise SystemExit("modify_windows end marker not found")
 fallback = r'''    _danka_setup_complete=$(get_path_in_correct_case "$os_dir/Windows/Setup/Scripts/SetupComplete.cmd")
