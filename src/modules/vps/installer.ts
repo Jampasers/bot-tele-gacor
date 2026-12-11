@@ -123,7 +123,7 @@ export async function installVps(orderId: string, report: (progress: number, ste
   const state = "/root/.danka-vps-installer/" + orderId;
   // Use one fresh, Windows-complex password for the entire install flow.
   const installerPassword = "Dk!" + randomBytes(24).toString("base64url") + "#1aA";
-  const patchCommit = "631da76b28e50c3eff3a3023546c75c71406e872";
+  const patchCommit = "1f87e853b56fbe3ea6e67d73430ba57ee77825bb";
   // One credential source of truth for DD Windows installs:
   // reinstall.sh --password -> offline bootstrap -> RDP auth -> READY message.
   const rdpUsername = "administrator";
@@ -186,13 +186,13 @@ export async function installVps(orderId: string, report: (progress: number, ste
   // Match the legacy bot behavior: rebooting into Windows can take a long time.
   // Do not fail/refund merely because RDP is not open during the first few minutes.
   // Keep this worker alive while Windows finishes boot/OOBE and enables RDP.
-  await report(88, "waiting_boot", "Waiting for Windows to boot and become RDP-ready");
-  await waitForTcpPort(order.sshHost, 3389, 90 * 60_000, async (elapsedMs) => {
+  await report(88, "waiting_boot", "Waiting for LocalGPO SYSTEM startup task to configure RDP; task retries every 2 minutes");
+  await waitForTcpPort(order.sshHost, 3389, 45 * 60_000, async (elapsedMs) => {
     const elapsedMinutes = Math.floor(elapsedMs / 60_000);
     await report(
       88,
       "waiting_boot",
-      "Windows bootstrap is still running; RDP setup retries every 2 minutes. Elapsed: " + elapsedMinutes + " minutes. Waiting for TCP 3389.",
+      "Waiting for LocalGPO SYSTEM bootstrap; retry interval 2 minutes. Elapsed: " + elapsedMinutes + " minutes. TCP 3389 is still closed.",
     );
   });
   // Require two consecutive successful probes, like the legacy monitoring flow,
@@ -316,7 +316,7 @@ async function waitForTcpPort(host: string, port: number, timeoutMs: number, onW
     if (ok) return;
     await new Promise((resolve) => setTimeout(resolve, 5000));
   }
-  throw new Error("RDP bootstrap did not finish: TCP 3389 stayed closed. CredSSP update, Administrator password setup, or TermService startup failed; inspect C:\\Windows\\windows-setup.log from the provider console.");
+  throw new Error("RDP bootstrap did not expose TCP 3389 within 45 minutes. LocalGPO startup may not have run, the SYSTEM task may have failed, or TermService did not start. Inspect C:\\Windows\\windows-setup.log and Task Scheduler from the provider recovery console.");
 }
 
 function runProcess(command: string, args: string[], stdin?: string): Promise<void> {
