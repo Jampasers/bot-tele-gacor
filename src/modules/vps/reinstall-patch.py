@@ -16,8 +16,9 @@ old_state = '''    if [ "$image_state" = IMAGE_STATE_COMPLETE ]; then
         use_gpo=false
     fi'''
 if old_state in data:
-    data = data.replace(old_state, '''    # Danka: generalized/OOBE images need a startup bootstrap.
-    use_gpo=true''', 1)
+    data = data.replace(old_state, '''    # Danka: use SetupComplete to register a SYSTEM scheduled task.
+    # Avoid LocalGPO startup timing/network dependencies on generalized images.
+    use_gpo=false''', 1)
 
 bats_marker = "    # bat 列表\n    bats="
 if bats_marker not in data:
@@ -230,10 +231,26 @@ exit /b 1
 :DANKA_RDP_LISTENING
 echo ready>"%SystemRoot%\danka-rdp-ready"
 echo [%date% %time%] danka RDP bootstrap complete>>"%DANKA_LOG%"
+schtasks /Delete /TN "DankaRdpBootstrap" /F >nul 2>&1
 del "%~f0" >nul 2>&1
 exit /b 0
 EOF_DANKA_RDP_BAT
     unix2dos "$os_dir/windows-fix-rdp.bat" 2>/dev/null || true
+
+    cat << 'EOF_DANKA_WATCHDOG' > "$os_dir/windows-rdp-watchdog.bat"
+@echo off
+setlocal EnableExtensions
+if exist "%SystemRoot%\danka-rdp-ready" exit /b 0
+set "DANKA_LOCK=%SystemRoot%\danka-rdp-bootstrap.lock"
+if exist "%DANKA_LOCK%" exit /b 0
+2>nul mkdir "%DANKA_LOCK%"
+if errorlevel 1 exit /b 0
+if exist "%SystemDrive%\windows-fix-rdp.bat" call "%SystemDrive%\windows-fix-rdp.bat"
+set "DANKA_EXIT=%ERRORLEVEL%"
+rmdir "%DANKA_LOCK%" >nul 2>&1
+exit /b %DANKA_EXIT%
+EOF_DANKA_WATCHDOG
+    unix2dos "$os_dir/windows-rdp-watchdog.bat" 2>/dev/null || true
     bats="windows-fix-rdp.bat $bats"
 '''
 
@@ -345,14 +362,27 @@ data = data.replace(end_marker, "\n" + system_gate + end_marker, 1)
 
 if end_marker not in data:
     raise SystemExit("modify_windows end marker not found")
-fallback = r'''    _danka_setup_complete=$(get_path_in_correct_case "$os_dir/Windows/Setup/Scripts/SetupComplete.cmd")
+fallback = r'''    # SetupComplete creates and starts a recurring SYSTEM task. The task retries
+    # the bootstrap every two minutes until RDP is fully configured, even across
+    # reboots and without an interactive logon.
+    _danka_setup_complete=$(get_path_in_correct_case "$os_dir/Windows/Setup/Scripts/SetupComplete.cmd")
     mkdir -p "$(dirname "$_danka_setup_complete")"
+    _danka_setup_original=$(mktemp)
+    if [ -f "$_danka_setup_complete" ]; then
+        grep -Fiv 'windows-fix-rdp.bat' "$_danka_setup_complete" >"$_danka_setup_original" || true
+    fi
     _danka_setup_mod=$(mktemp)
-    echo 'if exist %SystemDrive%\windows-fix-rdp.bat (call %SystemDrive%\windows-fix-rdp.bat)' >"$_danka_setup_mod"
-    if [ -f "$_danka_setup_complete" ]; then cat "$_danka_setup_complete" >>"$_danka_setup_mod"; fi
+    cat >"$_danka_setup_mod" <<'EOF_DANKA_SETUP_TASK'
+@echo off
+set "DANKA_LOG=%SystemDrive%\windows-setup.log"
+schtasks /Create /TN "DankaRdpBootstrap" /SC MINUTE /MO 2 /RU SYSTEM /RL HIGHEST /TR "cmd.exe /c %SystemDrive%\windows-rdp-watchdog.bat" /F >>"%DANKA_LOG%" 2>&1
+if errorlevel 1 echo [%date% %time%] ERROR: Could not register DankaRdpBootstrap scheduled task.>>"%DANKA_LOG%"
+schtasks /Run /TN "DankaRdpBootstrap" >>"%DANKA_LOG%" 2>&1
+EOF_DANKA_SETUP_TASK
+    cat "$_danka_setup_original" >>"$_danka_setup_mod"
     unix2dos "$_danka_setup_mod" 2>/dev/null || true
     cat "$_danka_setup_mod" >"$_danka_setup_complete"
-    rm -f "$_danka_setup_mod"
+    rm -f "$_danka_setup_mod" "$_danka_setup_original"
 '''
 data = data.replace(end_marker, "\n" + fallback + end_marker, 1)
 
