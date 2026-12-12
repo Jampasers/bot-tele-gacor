@@ -134,7 +134,7 @@ function connect(target: SshTarget): Promise<Client> {
 }
 
 export function getRemoteCommandExitCode(message: string): number | undefined {
-  const match = message.match(/^Remote command failed with exit code (\\d+)\\./m);
+  const match = message.match(/^Remote command failed with exit code ([0-9]+)[.]/m);
   if (!match) return undefined;
   const code = Number(match[1]);
   return Number.isSafeInteger(code) ? code : undefined;
@@ -143,7 +143,7 @@ export function getRemoteCommandExitCode(message: string): number | undefined {
 export function formatRemoteCommandFailure(code: number | null, output: string): string {
   const status = code === null ? "unknown" : String(code);
   const details = output.trim().slice(-6000);
-  return "Remote command failed with exit code " + status + "." + (details ? "\\n" + details : "");
+  return "Remote command failed with exit code " + status + "." + (details ? String.fromCharCode(10) + details : "");
 }
 
 export async function execSsh(
