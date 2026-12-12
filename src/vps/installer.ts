@@ -196,7 +196,7 @@ export async function preflightVps(
     'printf "__DANKA_VIRTUALIZATION__:%s\\n" "$virtualization"',
     'printf "__DANKA_HARDWARE__:%s:%s:%s:%s:%s\\n" "$ram" "$cpu" "$arch" "$region" "$tools"',
   ].join("\n");
-  const hardwareOutput = await execSsh(target, remoteShell, 20_000, onSshStage, undefined, hardwareScript);
+  const hardwareOutput = await execSsh(target, remoteShell, 20_000, undefined, undefined, hardwareScript);
   const hardware = parseHardwareProbe(hardwareOutput);
   await onProbeStage?.("hardware_verified");
 
