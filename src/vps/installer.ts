@@ -96,8 +96,8 @@ export async function preflightVps(
     "echo __DANKA_PREFLIGHT__:firmware_detected",
     "root_source=$(timeout 5 findmnt -n -o SOURCE -T / || true)",
     "echo __DANKA_PREFLIGHT__:findmnt_done",
-    "root_source=${root_source%%\\\\[*}",
-    "disk=$(timeout 5 lsblk -srnpo NAME,TYPE \"$root_source\" 2>/dev/null | while read -r name type; do [ \"$type\" = disk ] && printf \"%s\\\\n\" \"$name\"; done | sort -u)",
+    "root_source=${root_source%%\\[*}",
+    "disk=$(timeout 5 lsblk -srnpo NAME,TYPE \"$root_source\" 2>/dev/null | while read -r name type; do [ \"$type\" = disk ] && printf \"%s\\n\" \"$name\"; done | sort -u)",
     "echo __DANKA_PREFLIGHT__:lsblk_parent_done",
     "set -- $disk; if [ \"$#\" -ne 1 ]; then disk=\"\"; fi",
     "size=0; if [ -n \"$disk\" ]; then size=$(timeout 5 lsblk -bdrn -o SIZE \"$disk\" 2>/dev/null || echo 0); fi",
@@ -111,8 +111,8 @@ export async function preflightVps(
     "tools=1; command -v curl >/dev/null 2>&1 || tools=0; command -v bash >/dev/null 2>&1 || tools=0",
     "direct=0; [ -n \"$disk\" ] && [ -b \"$disk\" ] && direct=1 || true",
     "echo __DANKA_PREFLIGHT__:complete",
-    "printf '{\\\"firmware\\\":\\\"%s\\\",\\\"diskBytes\\\":%s,\\\"ramBytes\\\":%s,\\\"cpuCores\\\":%s,\\\"architecture\\\":\\\"%s\\\",\\\"region\\\":\\\"%s\\\",\\\"rootDisk\\\":\\\"%s\\\",\\\"directDisk\\\":\\\"%s\\\",\\\"toolsReady\\\":\\\"%s\\\"}\\\\n' \"$firmware\" \"$size\" \"$ram\" \"$cpu\" \"$arch\" \"$region\" \"$disk\" \"$direct\" \"$tools\"",
-  ].join("\\n"), 30_000, onSshStage, onOutput);
+    "printf '{\"firmware\":\"%s\",\"diskBytes\":%s,\"ramBytes\":%s,\"cpuCores\":%s,\"architecture\":\"%s\",\"region\":\"%s\",\"rootDisk\":\"%s\",\"directDisk\":\"%s\",\"toolsReady\":\"%s\"}\\n' \"$firmware\" \"$size\" \"$ram\" \"$cpu\" \"$arch\" \"$region\" \"$disk\" \"$direct\" \"$tools\"",
+  ].join("\n"), 30_000, onSshStage, onOutput);
   return parsePreflight(raw);
 }
 
