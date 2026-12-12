@@ -54,8 +54,27 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string)
   });
 }
 
-function parsePreflight(raw: string): VpsPreflight {
-  const data = JSON.parse(raw) as Record<string, string>;
+export function parsePreflight(raw: string): VpsPreflight {
+  // SSH progress markers share the command output stream with the final JSON.
+  // Ignore those marker lines and parse only the one-line JSON payload.
+  const lines = raw
+    .split(/\\r?\\n/)
+    .map((line) => line.trim())
+    .filter((line) => line && !/^__DANKA_PREFLIGHT__:[a-z_]+$/.test(line));
+  let jsonLine: string | undefined;
+  for (const line of lines) {
+    if (line.startsWith("{") && line.endsWith("}")) jsonLine = line;
+  }
+  if (!jsonLine) {
+    throw new Error("VPS hardware preflight did not return a JSON result.");
+  }
+
+  let data: Record<string, string>;
+  try {
+    data = JSON.parse(jsonLine) as Record<string, string>;
+  } catch {
+    throw new Error("VPS hardware preflight returned malformed JSON after excluding progress markers.");
+  }
   const diskBytes = Number(data.diskBytes);
   const ramBytes = Number(data.ramBytes);
   const cpuCores = Number(data.cpuCores);
