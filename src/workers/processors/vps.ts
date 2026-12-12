@@ -43,9 +43,27 @@ export function startVpsWorker(connection: Redis, bot: Bot<AdminContext>): Worke
       if (!("vpsInstallOrderId" in payload)) return;
       const orderId = payload.vpsInstallOrderId;
       const order = await VpsInstallOrderModel.findById(orderId).lean();
-      if (!order || order.status !== "PAID") return;
+      if (!order) return;
 
-      await VpsInstallOrderModel.updateOne({ _id: orderId, status: "PAID" }, { $set: { status: "INSTALLING", currentStep: "starting", progress: 1 } });
+      // A worker restart can return a stalled BullMQ job to the queue. Resume only
+      // while the install is still in SSH preflight, before any disk-changing command.
+      const resumablePreflightSteps = new Set([
+        "starting",
+        "ssh_check",
+        "ssh_tcp",
+        "ssh_handshake",
+        "ssh_preflight",
+      ]);
+      const isSafePreflightResume =
+        order.status === "INSTALLING" && resumablePreflightSteps.has(order.currentStep);
+      if (order.status !== "PAID" && !isSafePreflightResume) return;
+
+      if (order.status === "PAID") {
+        await VpsInstallOrderModel.updateOne(
+          { _id: orderId, status: "PAID" },
+          { $set: { status: "INSTALLING", currentStep: "starting", progress: 1 } },
+        );
+      }
       const installStartedAt = Date.now();
 
       try {
