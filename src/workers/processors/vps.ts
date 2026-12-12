@@ -96,7 +96,14 @@ export function startVpsWorker(connection: Redis, bot: Bot<AdminContext>): Worke
             lastProgressNoticeAt = now;
             lastProgressNoticeKey = progressNoticeKey;
             const targetHost = current.sshHost || order.sshHost || "unknown";
-            await bot.api.sendMessage(Number(user.telegramId), \`🖥️ VPS INSTALL\n\nImage: \${current.imageName}\nTarget: \${targetHost}\nProgress: \${progress}%\nStep: \${step}\n\n\${log}\`).catch(() => undefined);
+            await bot.api.sendMessage(
+              Number(user.telegramId),
+              "🖥️ VPS INSTALL\n\nImage: " + current.imageName +
+              "\nTarget: " + targetHost +
+              "\nProgress: " + progress + "%" +
+              "\nStep: " + step +
+              "\n\n" + log,
+            ).catch(() => undefined);
           }
         });
 
