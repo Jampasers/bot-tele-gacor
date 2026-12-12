@@ -13,6 +13,7 @@ export interface SshTarget {
 
 export type SshProgressStage = "tcp_connect" | "ssh_handshake" | "remote_command";
 export type SshProgressCallback = (stage: SshProgressStage) => void | Promise<void>;
+export type SshOutputCallback = (chunk: string) => void;
 
 function errorCode(error: unknown): string {
   if (!error || typeof error !== "object" || !("code" in error)) return "";
@@ -137,6 +138,7 @@ export async function execSsh(
   command: string,
   timeoutMs = 120_000,
   onStage?: SshProgressCallback,
+  onOutput?: SshOutputCallback,
 ): Promise<string> {
   // One bounded TCP probe, then one SSH attempt. Never retry the same VPS here.
   await onStage?.("tcp_connect");
@@ -164,8 +166,17 @@ export async function execSsh(
           finish(error);
           return;
         }
-        stream.on("data", (chunk: Buffer) => { output += chunk.toString("utf8"); });
-        stream.stderr.on("data", (chunk: Buffer) => { output += chunk.toString("utf8"); });
+        const collectOutput = (chunk: Buffer): void => {
+          const value = chunk.toString("utf8");
+          output += value;
+          try {
+            onOutput?.(value);
+          } catch {
+            // Diagnostics must never interrupt or abort the remote command.
+          }
+        };
+        stream.on("data", collectOutput);
+        stream.stderr.on("data", collectOutput);
         stream.once("error", (streamError: Error) => finish(streamError));
         stream.once("close", (code: number) => {
           if (code !== 0) finish(new Error(output.trim() || `Remote command failed with exit code ${code}.`));
