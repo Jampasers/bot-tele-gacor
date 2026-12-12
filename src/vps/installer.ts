@@ -264,6 +264,10 @@ const script = [
     "echo __DANKA_PREPARED__",
   ].join("\n");
 
+  if (!script.includes("bash /root/reinstall.sh dd") || !script.includes("echo __DANKA_PREPARED__")) {
+    throw new Error("Internal VPS installer command is incomplete; refusing to start preparation.");
+  }
+
   const result = await execSsh(target, "bash -lc " + shell(script), 15 * 60_000);
   if (result.includes("__DANKA_RUNNING__")) throw new Error("Installer preparation is already running for this order.");
   if (!result.includes("__DANKA_PREPARED__")) {
