@@ -157,31 +157,51 @@ export async function installVps(orderId: string, report: (progress: number, ste
   const rdpUsername = "administrator";
   const rdpPassword = installerPassword;
   const rdpBootstrapBase64 = Buffer.from(installerPassword, "utf8").toString("base64");
-  const script = [
-    "set -eu",
-    "umask 077",
-    "state=" + shell(state),
-    "disk=" + shell(preflight.rootDisk),
-    "image=" + shell(url),
-    "installer_commit=" + shell(REINSTALL_COMMIT),
-    "patch_commit=" + shell(patchCommit),
-    "installer_password=" + shell(installerPassword),
-    "rdp_bootstrap_b64=" + shell(rdpBootstrapBase64),
-    "mkdir -p /root/.danka-vps-installer",
-    'if ! mkdir "$state" 2>/dev/null; then',
-    '  if [ -f "$state/prepared" ]; then echo __DANKA_PREPARED__; exit 0; fi',
-    '  if [ -f "$state/failed" ]; then rm -f "$state/failed"; else echo __DANKA_RUNNING__; exit 0; fi',
-    "fi",
-    "trap 'touch \"$state/failed\"' EXIT",
-    'curl --connect-timeout 20 --max-time 180 -fLo /root/reinstall.sh "https://raw.githubusercontent.com/bin456789/reinstall/$installer_commit/reinstall.sh"',
-    'curl --connect-timeout 20 --max-time 60 -fLo /root/reinstall-patch.py "https://raw.githubusercontent.com/Jampasers/bot-tele-gacor/$patch_commit/src/vps/reinstall-patch.py"',
-    'sed -i "/^confhome=/s|/main$|/$installer_commit|" /root/reinstall.sh',
-    'sed -i "/^confhome_cn=/s|/main$|/$installer_commit|" /root/reinstall.sh',
-    "sed -i 's/command curl --insecure /command curl /' /root/reinstall.sh",
-    "chmod 700 /root/reinstall.sh /root/reinstall-patch.py",
-    "if ! command -v python3 >/dev/null 2>&1; then if command -v apt-get >/dev/null 2>&1; then export DEBIAN_FRONTEND=noninteractive; apt-get update -qq && apt-get install -y python3; elif command -v apk >/dev/null 2>&1; then apk add --no-cache python3; else echo \"python3 is required for Windows bootstrap patching\" >&2; exit 1; fi; fi",
-    "python3 - <<'PY'\nfrom pathlib import Path\n\nreinstall_path = Path(\"/root/reinstall.sh\")\ntext = reinstall_path.read_text(encoding=\"utf-8\")\n\n# Keep fixed VHDs on the raw streaming path, but treat dynamic VHD/VHDX\n# containers as virtual disks. Detect their container signatures directly;\n# older Alpine file(1) magic databases do not all recognize VHDX.\nnormalizer_anchor = \"        -e 's/^Zstandard/zstd/i' \" + chr(92) + \"\\n\"\nif text.count(normalizer_anchor) != 1:\n    raise SystemExit(\"Unable to locate reinstall.sh image type normalizer\")\nnormalizer_rules = (\n    \"        -e 's/^Microsoft Disk Image Virtual Server or Virtual PC/vhd/i' \" + chr(92) + \"\\n\"\n    + \"        -e 's/^Microsoft Disk Image eXtended/vhdx/i' \" + chr(92) + \"\\n\"\n)\ntext = text.replace(normalizer_anchor, normalizer_anchor + normalizer_rules, 1)\n\nfile_type_anchor = '        type=\"$(file -b $file | fix_file_type)\"\\n'\nfile_type_replacement = '''        magic=\"$(head -c 8 \"$file\" 2>/dev/null || true)\"\n        case \"$magic\" in\n            conectix) type=vhd ;;\n            vhdxfile) type=vhdx ;;\n            *) type=\"$(file -b \"$file\" | fix_file_type)\" ;;\n        esac\n'''\nif text.count(file_type_anchor) != 1:\n    raise SystemExit(\"Unable to safely add VHD/VHDX signature detection\")\ntext = text.replace(file_type_anchor, file_type_replacement, 1)\n\nsupported_types = \"test_url $img 'raw raw.gzip raw.xz raw.zstd raw.tar.gzip raw.tar.xz raw.tar.zstd' img_type\"\nexpanded_types = (\n    \"test_url $img 'raw raw.gzip raw.xz raw.zstd raw.tar.gzip raw.tar.xz raw.tar.zstd \"\n    \"vhd vhd.gzip vhd.xz vhd.zstd vhd.tar.gzip vhd.tar.xz vhd.tar.zstd \"\n    \"vhdx vhdx.gzip vhdx.xz vhdx.zstd vhdx.tar.gzip vhdx.tar.xz vhdx.tar.zstd' img_type\"\n)\nif text.count(supported_types) != 1:\n    raise SystemExit(\"Unable to safely extend supported DD image formats\")\ntext = text.replace(supported_types, expanded_types, 1)\n\nefi_anchor = \"        if is_efi; then\\n            install_pkg hexdump\"\nefi_replacement = '        if is_efi && [ \"$img_type\" != \"vhd\" ] && [ \"$img_type\" != \"vhdx\" ]; then\\n            install_pkg hexdump'\nif text.count(efi_anchor) != 1:\n    raise SystemExit(\"Unable to safely skip raw-sector EFI probe for VHD containers\")\ntext = text.replace(efi_anchor, efi_replacement, 1)\nreinstall_path.write_text(text, encoding=\"utf-8\")\n
+const patchReinstallScript = String.raw`python3 - <<'PY'
+from pathlib import Path
 
+reinstall_path = Path("/root/reinstall.sh")
+text = reinstall_path.read_text(encoding="utf-8")
+
+# Keep fixed VHDs on the raw streaming path, but treat dynamic VHD/VHDX
+# containers as virtual disks. Detect their container signatures directly;
+# older Alpine file(1) magic databases do not all recognize VHDX.
+normalizer_anchor = "        -e 's/^Zstandard/zstd/i' " + chr(92) + "\n"
+if text.count(normalizer_anchor) != 1:
+    raise SystemExit("Unable to locate reinstall.sh image type normalizer")
+normalizer_rules = (
+    "        -e 's/^Microsoft Disk Image Virtual Server or Virtual PC/vhd/i' " + chr(92) + "\n"
+    + "        -e 's/^Microsoft Disk Image eXtended/vhdx/i' " + chr(92) + "\n"
+)
+text = text.replace(normalizer_anchor, normalizer_anchor + normalizer_rules, 1)
+
+file_type_anchor = '        type="$(file -b $file | fix_file_type)"\n'
+file_type_replacement = '''        magic="$(head -c 8 "$file" 2>/dev/null || true)"
+        case "$magic" in
+            conectix) type=vhd ;;
+            vhdxfile) type=vhdx ;;
+            *) type="$(file -b "$file" | fix_file_type)" ;;
+        esac
+'''
+if text.count(file_type_anchor) != 1:
+    raise SystemExit("Unable to safely add VHD/VHDX signature detection")
+text = text.replace(file_type_anchor, file_type_replacement, 1)
+
+supported_types = "test_url $img 'raw raw.gzip raw.xz raw.zstd raw.tar.gzip raw.tar.xz raw.tar.zstd' img_type"
+expanded_types = (
+    "test_url $img 'raw raw.gzip raw.xz raw.zstd raw.tar.gzip raw.tar.xz raw.tar.zstd "
+    "vhd vhd.gzip vhd.xz vhd.zstd vhd.tar.gzip vhd.tar.xz vhd.tar.zstd "
+    "vhdx vhdx.gzip vhdx.xz vhdx.zstd vhdx.tar.gzip vhdx.tar.xz vhdx.tar.zstd' img_type"
+)
+if text.count(supported_types) != 1:
+    raise SystemExit("Unable to safely extend supported DD image formats")
+text = text.replace(supported_types, expanded_types, 1)
+
+efi_anchor = "        if is_efi; then\n            install_pkg hexdump"
+efi_replacement = '        if is_efi && [ "$img_type" != "vhd" ] && [ "$img_type" != "vhdx" ]; then\n            install_pkg hexdump'
+if text.count(efi_anchor) != 1:
+    raise SystemExit("Unable to safely skip raw-sector EFI probe for VHD containers")
+text = text.replace(efi_anchor, efi_replacement, 1)
 runtime_trans_anchor = "    curl -Lo $initrd_dir/trans.sh $confhome/trans.sh\n"
 if text.count(runtime_trans_anchor) != 1:
     raise SystemExit("Unable to locate trans.sh download line in reinstall.sh")
@@ -204,20 +224,33 @@ password_line = '''    save_password $initrd_dir/configs
 '''
 text = text.replace(password_anchor, password_line, 1)
 
-# trans.sh and bootstrap markers are now embedded in reinstall.sh itself.
-PY",
-    "export rdp_bootstrap_b64",
-    'bash /root/reinstall.sh dd \\',
-    '  --target-disk "$disk" \\',
-    '  --img "$image" \\',
-    '  --username administrator \\',
-    '  --rdp-port 3389 \\',
-    '  --password "$installer_password" </dev/null',
-    'touch "$state/prepared"',
-    "trap - EXIT",
-    "echo __DANKA_PREPARED__",
-  ].join("\n");
+reinstall_path.write_text(text, encoding="utf-8")
+`;
 
+const script = [
+    "set -eu",
+    "umask 077",
+    "state=" + shell(state),
+    "disk=" + shell(preflight.rootDisk),
+    "image=" + shell(url),
+    "installer_commit=" + shell(REINSTALL_COMMIT),
+    "patch_commit=" + shell(patchCommit),
+    "installer_password=" + shell(installerPassword),
+    "rdp_bootstrap_b64=" + shell(rdpBootstrapBase64),
+    "mkdir -p /root/.danka-vps-installer",
+    'if ! mkdir "$state" 2>/dev/null; then',
+    '  if [ -f "$state/prepared" ]; then echo __DANKA_PREPARED__; exit 0; fi',
+    '  if [ -f "$state/failed" ]; then rm -f "$state/failed"; else echo __DANKA_RUNNING__; exit 0; fi',
+    "fi",
+    "trap 'touch \"$state/failed\"' EXIT",
+    'curl --connect-timeout 20 --max-time 180 -fLo /root/reinstall.sh "https://raw.githubusercontent.com/bin456789/reinstall/$installer_commit/reinstall.sh"',
+    'curl --connect-timeout 20 --max-time 60 -fLo /root/reinstall-patch.py "https://raw.githubusercontent.com/Jampasers/bot-tele-gacor/$patch_commit/src/vps/reinstall-patch.py"',
+    'sed -i "/^confhome=/s|/main$|/$installer_commit|" /root/reinstall.sh',
+    'sed -i "/^confhome_cn=/s|/main$|/$installer_commit|" /root/reinstall.sh',
+    "sed -i 's/command curl --insecure /command curl /' /root/reinstall.sh",
+    "chmod 700 /root/reinstall.sh /root/reinstall-patch.py",
+    "if ! command -v python3 >/dev/null 2>&1; then if command -v apt-get >/dev/null 2>&1; then export DEBIAN_FRONTEND=noninteractive; apt-get update -qq && apt-get install -y python3; elif command -v apk >/dev/null 2>&1; then apk add --no-cache python3; else echo \"python3 is required for Windows bootstrap patching\" >&2; exit 1; fi; fi",
+    patchReinstallScript,
   const result = await execSsh(target, "bash -lc " + shell(script), 15 * 60_000);
   if (result.includes("__DANKA_RUNNING__")) throw new Error("Installer preparation is already running for this order.");
   if (!result.includes("__DANKA_PREPARED__")) throw new Error("reinstall.sh did not confirm that the Windows installer was prepared.");
