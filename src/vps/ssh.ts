@@ -139,6 +139,7 @@ export async function execSsh(
   timeoutMs = 120_000,
   onStage?: SshProgressCallback,
   onOutput?: SshOutputCallback,
+  stdin?: string,
 ): Promise<string> {
   // One bounded TCP probe, then one SSH attempt. Never retry the same VPS here.
   await onStage?.("tcp_connect");
@@ -175,7 +176,7 @@ export async function execSsh(
         void Promise.resolve(onStage?.("remote_command")).catch(() => undefined);
         const collectOutput = (chunk: Buffer): void => {
           const value = chunk.toString("utf8");
-          output += value;
+          output = (output + value).slice(-65_536);
           try {
             onOutput?.(value);
           } catch {
@@ -189,6 +190,10 @@ export async function execSsh(
           if (code !== 0) finish(new Error(output.trim() || `Remote command failed with exit code ${code}.`));
           else finish(undefined, output.trim());
         });
+        // Match bot-tele's proven SSH flow: run "bash -s" and feed the complete
+        // installer script through the SSH channel stdin, not in the exec argument.
+        if (stdin !== undefined) stream.end(stdin);
+        else stream.end();
       });
     });
   } finally {
