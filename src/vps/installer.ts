@@ -127,10 +127,15 @@ export async function preflightVps(
     "echo __DANKA_PREFLIGHT__:cpu_memory_done",
     "region=$(curl -fsS --max-time 2 http://169.254.169.254/metadata/v1/region 2>/dev/null | tr -cd '[:alnum:]_-')",
     "echo __DANKA_PREFLIGHT__:metadata_done",
-    "tools=1; command -v curl >/dev/null 2>&1 || tools=0; command -v bash >/dev/null 2>&1 || tools=0",
+    // Everything below this point is deliberately shell-builtin-only. The probe
+    // has already collected all required hardware data; do not run additional
+    // external commands after metadata because a provider's minimal userspace
+    // can otherwise leave the SSH exec channel open indefinitely.
+    "tools=1",
+    "case \"$(type -t curl 2>/dev/null || true)\" in file|builtin) : ;; *) tools=0 ;; esac",
     "direct=0; [ -n \"$disk\" ] && [ -b \"$disk\" ] && direct=1 || true",
     "echo __DANKA_PREFLIGHT__:complete",
-    "printf '{\"firmware\":\"%s\",\"diskBytes\":%s,\"ramBytes\":%s,\"cpuCores\":%s,\"architecture\":\"%s\",\"region\":\"%s\",\"rootDisk\":\"%s\",\"directDisk\":\"%s\",\"toolsReady\":\"%s\"}\\n' \"$firmware\" \"$size\" \"$ram\" \"$cpu\" \"$arch\" \"$region\" \"$disk\" \"$direct\" \"$tools\"",
+    "printf '%s\\n' \"{\\\"firmware\\\":\\\"$firmware\\\",\\\"diskBytes\\\":$size,\\\"ramBytes\\\":$ram,\\\"cpuCores\\\":$cpu,\\\"architecture\\\":\\\"$arch\\\",\\\"region\\\":\\\"$region\\\",\\\"rootDisk\\\":\\\"$disk\\\",\\\"directDisk\\\":\\\"$direct\\\",\\\"toolsReady\\\":\\\"$tools\\\"}\"",
   ].join("\n"), 30_000, onSshStage, onOutput);
   return parsePreflight(raw);
 }
