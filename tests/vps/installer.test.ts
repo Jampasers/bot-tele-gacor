@@ -36,7 +36,7 @@ describe("VPS preflight output parser", () => {
       "__DANKA_PREFLIGHT__:findmnt_done",
       "__DANKA_PREFLIGHT__:complete",
       '{"firmware":"uefi","diskBytes":53687091200,"ramBytes":2147483648,"cpuCores":2,"architecture":"x86_64","region":"sgp1","rootDisk":"/dev/vda","directDisk":"1","toolsReady":"1"}',
-    ].join("\\r\\n");
+    ].join("\r\n");
 
     expect(parsePreflight(raw)).toEqual({
       firmware: "uefi",
