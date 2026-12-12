@@ -684,5 +684,168 @@ EOF_DANKA_SETUP_TASK
 '''
 data = data.replace(end_marker, "\n" + fallback + end_marker, 1)
 
+
+# Danka VHD/VHDX installer patch: patch the extracted trans.sh in-place.
+# Read the decompressed Zstandard frame size before create_part wipes/repartitions
+# the target. This lets the installer reserve enough space for the staged VHD file.
+zstd_helper = r'''get_zstd_frame_content_size() {
+    apk add curl python3 >/dev/null
+    local header=/tmp/danka-zstd-frame-header
+    curl -fsSL --range 0-17 --max-time 20 "$img" 2>/dev/null | head -c 18 >"$header"
+    python3 - "$header" <<'PY_DANKA_ZSTD_SIZE'
+import sys
+
+data = open(sys.argv[1], "rb").read()
+if len(data) < 5 or data[:4] != bytes((0x28, 0xB5, 0x2F, 0xFD)):
+    raise SystemExit("Zstandard frame header is missing or unsupported")
+
+descriptor = data[4]
+content_size_flag = descriptor >> 6
+single_segment = (descriptor >> 5) & 1
+dictionary_flag = descriptor & 0x03
+position = 5 + (0 if single_segment else 1) + (0, 1, 2, 4)[dictionary_flag]
+content_size_length = {
+    0: 1 if single_segment else 0,
+    1: 2,
+    2: 4,
+    3: 8,
+}[content_size_flag]
+if content_size_length == 0 or len(data) < position + content_size_length:
+    raise SystemExit("Zstandard frame does not declare its decompressed size")
+size = int.from_bytes(data[position:position + content_size_length], "little")
+if content_size_length == 2:
+    size += 256
+if size <= 0:
+    raise SystemExit("Zstandard frame declares an invalid decompressed size")
+print(size)
+PY_DANKA_ZSTD_SIZE
+}
+'''
+cloud_size_anchor = "get_cloud_image_part_size() {\n"
+if data.count(cloud_size_anchor) != 1:
+    raise SystemExit("Unable to locate cloud image staging-size function")
+data = data.replace(cloud_size_anchor, zstd_helper + "\n" + cloud_size_anchor, 1)
+
+cloud_size_body_anchor = 'get_cloud_image_part_size() {\n'
+cloud_size_body = '''get_cloud_image_part_size() {
+    if [ "$distro" = "dd" ] && { [ "$img_type" = "vhd" ] || [ "$img_type" = "vhdx" ]; }; then
+        case "$img_type_warp" in
+            *zstd)
+                size_bytes=$(get_zstd_frame_content_size) || error_and_exit "Cannot determine decompressed VHD/VHDX size from the Zstandard header; refusing to repartition the disk."
+                echo "$(get_part_size_mb_for_file_size_b "$size_bytes")MiB"
+                return
+                ;;
+            "")
+                size_bytes=$(get_http_file_size "$img") || error_and_exit "Cannot determine VHD/VHDX file size; refusing to repartition the disk."
+                echo "$(get_part_size_mb_for_file_size_b "$size_bytes")MiB"
+                return
+                ;;
+            *)
+                error_and_exit "VHD/VHDX containers require a Zstandard or uncompressed image so staging size can be calculated safely."
+                ;;
+        esac
+    fi
+'''
+if data.count(cloud_size_body_anchor) != 1:
+    raise SystemExit("Unable to insert VHD/VHDX staging-size calculation")
+data = data.replace(cloud_size_body_anchor, cloud_size_body, 1)
+
+# Resolve the staging size before wipefs/parted changes the target disk.
+create_part_anchor = 'create_part() {\n    # 除了 dd 都会用到\n    info "Create Part"\n'
+create_part_prefix = '''create_part() {
+    # 除了 dd 都会用到
+    info "Create Part"
+
+    # Calculate container staging requirements before the first destructive disk operation.
+    if [ "$distro" = "dd" ] && { [ "$img_type" = "vhd" ] || [ "$img_type" = "vhdx" ]; }; then
+        installer_part_size="$(get_cloud_image_part_size)"
+    fi
+'''
+if data.count(create_part_anchor) != 1:
+    raise SystemExit("Unable to locate create_part pre-wipe section")
+data = data.replace(create_part_anchor, create_part_prefix, 1)
+
+late_size_call = '        installer_part_size="$(get_cloud_image_part_size)"\n'
+if data.count(late_size_call) != 1:
+    raise SystemExit("Unable to locate the existing cloud-image size call")
+data = data.replace(
+    late_size_call,
+    '        [ -n "$installer_part_size" ] || installer_part_size="$(get_cloud_image_part_size)"\n',
+    1,
+)
+
+# Route dynamic VHD and all VHDX through QEMU's virtual block layer.
+mode_anchor = '    if [ "$distro" = "dd" ] && [ "$img_type" = "qemu" ]; then\n'
+if data.count(mode_anchor) != 1:
+    raise SystemExit("Unable to locate DD QEMU mode selection")
+vhd_mode = '''    if [ "$distro" = "dd" ] && { [ "$img_type" = "vhd" ] || [ "$img_type" = "vhdx" ]; }; then
+        cloud_image=1
+    fi
+
+'''
+data = data.replace(mode_anchor, vhd_mode + mode_anchor, 1)
+
+raw_case_anchor = (
+    "        raw)\n"
+    "            # 暂时没用到 raw 格式的云镜像\n"
+)
+if data.count(raw_case_anchor) != 1:
+    raise SystemExit("Unable to locate cloud-image DD dispatch")
+container_case = r'''        vhd|vhdx)
+            create_part
+            download_qcow
+
+            image_info=$(qemu-img info --output=json "$qcow_file") || error_and_exit "QEMU cannot read the downloaded Windows virtual disk."
+            backing_file=$(printf '%s\n' "$image_info" | sed -n 's/^[[:space:]]*"backing-filename":[[:space:]]*"\(.*\)".*/\1/p' | head -n 1)
+            [ -z "$backing_file" ] || error_and_exit "Windows image is a differencing disk and requires an unavailable parent image."
+            image_format=$(printf '%s\n' "$image_info" | sed -n 's/^[[:space:]]*"format":[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)
+            case "$img_type:$image_format" in
+                vhd:vpc|vhdx:vhdx) ;;
+                *) error_and_exit "Downloaded container format mismatch: expected $img_type, QEMU detected $image_format." ;;
+            esac
+
+            virtual_bytes=$(printf '%s\n' "$image_info" | sed -n 's/^[[:space:]]*"virtual-size":[[:space:]]*\([0-9][0-9]*\).*/\1/p' | head -n 1)
+            stage_file_bytes=$(stat -c %s "$qcow_file")
+            stage_dev=$(findmnt -n -o SOURCE /installer)
+            stage_dev=$(readlink -f "$stage_dev")
+            stage_partition_bytes=$(blockdev --getsize64 "$stage_dev")
+            stage_partno=$(lsblk -nro PARTN "$stage_dev" | head -n 1)
+            stage_start_bytes=$(parted -m -s "/dev/$xda" unit B print | awk -F: -v n="$stage_partno" '$1 == n { gsub(/B/, "", $2); print $2; exit }')
+
+            case "$virtual_bytes:$stage_file_bytes:$stage_partition_bytes:$stage_partno:$stage_start_bytes" in
+                *[!0-9:]*|:*|*::*) error_and_exit "Could not safely determine Windows image/staging disk geometry." ;;
+            esac
+            if [ "$stage_file_bytes" -gt "$stage_partition_bytes" ]; then
+                error_and_exit "Decompressed Windows image is larger than the installer staging partition."
+            fi
+            if [ "$virtual_bytes" -gt "$stage_start_bytes" ]; then
+                error_and_exit "Windows virtual disk would overwrite its own staged source image; use a larger VPS disk."
+            fi
+
+            connect_qcow
+            if ! partx -s /dev/nbd0 >/tmp/danka-windows-image-partitions 2>/dev/null; then
+                disconnect_qcow
+                error_and_exit "QEMU opened the Windows image, but its virtual disk has no readable partition table."
+            fi
+            partition_count=$(awk 'NR > 1 && $1 ~ /^[0-9]+$/ { n++ } END { print n + 0 }' /tmp/danka-windows-image-partitions)
+            if [ "$partition_count" -lt 1 ]; then
+                disconnect_qcow
+                error_and_exit "Windows image contains no disk partitions."
+            fi
+            if is_efi; then
+                partition_table_format=$(get_partition_table_format /dev/nbd0)
+                if [ "$partition_table_format" != "gpt" ] || ! parted -s /dev/nbd0 print | grep -Eiq '(^|[[:space:],])esp([[:space:],]|$)'; then
+                    disconnect_qcow
+                    error_and_exit "VPS boots in UEFI mode, but this Windows image does not contain a GPT EFI System Partition."
+                fi
+            fi
+            disconnect_qcow
+
+            dd_qcow
+            modify_os_on_disk windows
+            ;;
+'''
+data = data.replace(raw_case_anchor, container_case + raw_case_anchor, 1)
+
 with open(trans_path, "w", encoding="utf-8") as f:
     f.write(data)
