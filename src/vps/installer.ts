@@ -37,6 +37,7 @@ function sanitizeInstallerOutput(value: string): string {
   if (!line || /password|passwd|rdp_bootstrap|installer_password|secret|token|api[_-]?key/i.test(line)) return "";
   return line.slice(-220);
 }
+
 function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error(message)), timeoutMs);
@@ -347,10 +348,13 @@ const script = [
   let result: string;
   try {
     result = await execSsh(target, "bash -lc " + shell(script), 15 * 60_000, undefined, onInstallerOutput);
-  } finally {
-    clearInterval(heartbeat);
+  } catch (error: unknown) {
     const finalLine = sanitizeInstallerOutput(outputBuffer);
     if (finalLine) lastRemoteLine = finalLine;
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new Error(reason + (lastRemoteLine ? "\\nLast installer output: " + lastRemoteLine : ""));
+  } finally {
+    clearInterval(heartbeat);
   }
   if (result.includes("__DANKA_RUNNING__")) throw new Error("Installer preparation is already running for this order.");
   if (!result.includes("__DANKA_PREPARED__")) {
