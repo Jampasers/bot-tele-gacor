@@ -54,46 +54,6 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string)
   });
 }
 
-export function parsePreflight(raw: string): VpsPreflight {
-  // SSH progress markers share the command output stream with the final JSON.
-  // Ignore those marker lines and parse only the one-line JSON payload.
-  const lines = raw
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter((line) => line && !/^__DANKA_PREFLIGHT__:[a-z_]+$/.test(line));
-  let jsonLine: string | undefined;
-  for (const line of lines) {
-    if (line.startsWith("{") && line.endsWith("}")) jsonLine = line;
-  }
-  if (!jsonLine) {
-    throw new Error("VPS hardware preflight did not return a JSON result.");
-  }
-
-  let data: Record<string, string>;
-  try {
-    data = JSON.parse(jsonLine) as Record<string, string>;
-  } catch {
-    throw new Error("VPS hardware preflight returned malformed JSON after excluding progress markers.");
-  }
-  const diskBytes = Number(data.diskBytes);
-  const ramBytes = Number(data.ramBytes);
-  const cpuCores = Number(data.cpuCores);
-  if (!Number.isSafeInteger(diskBytes) || diskBytes < 1 || !Number.isSafeInteger(ramBytes) || ramBytes < 1 || !Number.isSafeInteger(cpuCores) || cpuCores < 1) {
-    throw new Error("VPS hardware information is invalid");
-  }
-  return {
-    firmware: data.firmware === "uefi" ? "uefi" : "bios",
-    diskBytes,
-    ramBytes,
-    cpuCores,
-    architecture: data.architecture ?? "unknown",
-    region: data.region ?? "",
-    rootDisk: data.rootDisk ?? "",
-    directDisk: data.directDisk === "1",
-    toolsReady: data.toolsReady === "1",
-  };
-}
-
 export function parseInstallDiskProbe(raw: string): { rootDisk: string; diskBytes: number; directDisk: boolean } {
   const matches = [...raw.matchAll(/^__DANKA_INSTALL_DISK__:(\/dev\/[A-Za-z0-9._-]+):([0-9]+):([01])\r?$/gm)];
   const rootDisk = matches[0]?.[1] ?? "";
