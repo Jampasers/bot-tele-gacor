@@ -291,38 +291,6 @@ export function extractInstallerLogUrl(text: string, ip: string): string | undef
  * does not currently map that Microsoft signature to raw. Apply a guarded,
  * idempotent compatibility patch before invoking reinstall.sh.
  */
-const reinstallVhdTypePatch = String.raw`python3 - <<'PY'
-from pathlib import Path
-
-path = Path("/root/reinstall.sh")
-source = path.read_text(encoding="utf-8")
-needle_line = next(
-    (
-        line
-        for line in source.splitlines(keepends=True)
-        if "Windows imaging" in line and "wim/i" in line and line.rstrip().endswith("|")
-    ),
-    None,
-)
-vhd_rules = (
-    "Microsoft Disk Image Virtual Server or Virtual PC/raw",
-    "Microsoft Virtual Hard Disk image/raw",
-)
-if all(rule in source for rule in vhd_rules):
-    print("[PATCH] Microsoft VHD type compatibility already present")
-elif needle_line is None:
-    raise SystemExit("Unsupported reinstall.sh: cannot locate file type normalizer")
-else:
-    newline = "\r\n" if needle_line.endswith("\r\n") else "\n"
-    line = needle_line.rstrip("\r\n")
-    replacement = line.rsplit("|", 1)[0].rstrip() + " \\" + newline
-    replacement += "        -e 's/^Microsoft Disk Image Virtual Server or Virtual PC/raw/i' \\" + newline
-    replacement += "        -e 's/^Microsoft Virtual Hard Disk image/raw/i' |" + newline
-    source = source.replace(needle_line, replacement, 1)
-    path.write_text(source, encoding="utf-8")
-    print("[PATCH] Microsoft VHD signature recognized as raw disk image")
-PY
-`;
 export interface WindowsInstallInput { ip: string; password: string; username?: string; windowsPassword: string; os: string; orderId: string; bootMode: WindowsBootMode; imageUrl: string; targetDisk?: string; installChrome?: boolean; wallpaperPath?: string; wallpaperBase64?: string; }
 export interface WindowsInstallResult { state: "prepared" | "running" | "failed"; logUrl?: string; errorDetail?: string; bootMode: WindowsBootMode; imageUrl: string; }
 export async function launchWindows(input: WindowsInstallInput, signal?: AbortSignal, deps: InstallerDependencies = {}): Promise<WindowsInstallResult> {
@@ -490,7 +458,6 @@ sed -i "/^confhome=/s|/main$|/$COMMIT|" /root/reinstall.sh
 sed -i "/^confhome_cn=/s|/main$|/$COMMIT|" /root/reinstall.sh
 sed -i 's/command curl --insecure /command curl /' /root/reinstall.sh
 chmod 700 /root/reinstall.sh
-${reinstallVhdTypePatch}
 ${wallpaperScript}
 cat << 'EOF_PATCH_PY' > /root/patch_trans.py
 import hashlib
