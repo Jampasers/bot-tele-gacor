@@ -7,6 +7,7 @@ import {
   ramMeetsMinimum,
   type VpsPreflight,
 } from "../../src/vps/installer.js";
+import { formatRemoteCommandFailure, getRemoteCommandExitCode } from "../../src/vps/ssh.js";
 
 const preflight: VpsPreflight = {
   firmware: "bios",
@@ -105,5 +106,19 @@ describe("VPS installer compatibility", () => {
       "CPU cores are below image requirement.",
       "CPU architecture is incompatible.",
     ]));
+  });
+});
+
+
+describe("SSH remote command diagnostics", () => {
+  it("preserves the remote exit code and last command output", () => {
+    const message = formatRemoteCommandFailure(127, "bash: reinstall.sh: command not found");
+    expect(getRemoteCommandExitCode(message)).toBe(127);
+    expect(message).toContain("bash: reinstall.sh: command not found");
+  });
+
+  it("does not mistake connection errors or timeouts for remote exit codes", () => {
+    expect(getRemoteCommandExitCode("SSH remote command timed out after 900 seconds.")).toBeUndefined();
+    expect(getRemoteCommandExitCode("SSH could not open a remote command channel.")).toBeUndefined();
   });
 });

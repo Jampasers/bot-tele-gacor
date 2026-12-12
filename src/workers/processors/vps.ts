@@ -10,6 +10,7 @@ import { createWorker, type QueuePayload } from "../queues/index.js";
 function formatTimeline(timeline: Array<{ step: string; durationMs: number }>): string {
   const labels: Record<string, string> = {
     ssh_check: "SSH / Preflight",
+    installer_image_check: "Check Windows image from VPS",
     installer_prepare: "Prepare installer",
     reboot: "Reboot ke Windows",
     waiting_boot: "Boot + LocalGPO + RDP bootstrap",
@@ -87,7 +88,7 @@ export function startVpsWorker(connection: Redis, bot: Bot<AdminContext>): Worke
           // messages at the same 8% / ssh_preflight step; deduplicating only by
           // progress+step hid every hardware-probe stage behind the first notice.
           const progressNoticeKey = progress + ":" + step + ":" + log;
-          const isMilestone = [5, 6, 7, 8, 12, 42, 55, 78, 84, 88].includes(progress);
+          const isMilestone = [5, 6, 7, 8, 12, 13, 15, 42, 55, 78, 84, 88].includes(progress);
           const shouldNotify = isMilestone && (
             progressNoticeKey !== lastProgressNoticeKey ||
             now - lastProgressNoticeAt >= 60_000

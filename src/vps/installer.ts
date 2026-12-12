@@ -3,8 +3,8 @@ import { spawn } from "node:child_process";
 import net from "node:net";
 import { VpsImageModel, VpsInstallOrderModel } from "../database/models/index.js";
 import { decryptSecret } from "./crypto.js";
-import { execSsh, type SshProgressStage, type SshTarget } from "./ssh.js";
-import { generatePassword, launchWindows, registerOs, scheduleInstallerReboot, selectWindowsImage, type InstallerDependencies } from "./windowsInstaller.js";
+import { execSsh, getRemoteCommandExitCode, type SshProgressStage, type SshTarget } from "./ssh.js";
+import { generatePassword, launchWindows, redactInstallerOutput, registerOs, scheduleInstallerReboot, selectWindowsImage, type InstallerDependencies } from "./windowsInstaller.js";
 
 export interface VpsPreflight {
   firmware: "bios" | "uefi";
@@ -294,7 +294,7 @@ export async function installVps(orderId: string, report: (progress: number, ste
     throw new Error("VPS_PREFLIGHT_FAILED:" + message);
   }
 
-  await reportStep(12, "installer_prepare", "Preparing pinned bot-tele Windows installer");
+  await reportStep(13, "installer_image_check", "Checking that the selected Windows image is reachable from the VPS");
   registerOs({ key: "gacor-windows", name: image.name, family: "windows", image: "ubuntu-24-04-x64" });
   const installerPassword = generatePassword();
   const installerDeps: InstallerDependencies = {
@@ -303,17 +303,22 @@ export async function installVps(orderId: string, report: (progress: number, ste
         const output = await execSsh(target, input.command, input.timeoutMs, undefined, undefined, input.stdin);
         return { code: 0, output };
       } catch (error) {
-        const message = error instanceof Error ? error.message : "";
-        const exitCode = message.match(/Remote command failed with exit code (\\d+)/)?.[1];
-        if (exitCode) return { code: Number(exitCode), output: message };
-        throw new Error("SSH connection failed or timed out during the Windows installer operation.");
+        const rawMessage = error instanceof Error ? error.message : String(error);
+        const message = redactInstallerOutput(rawMessage, [
+          target.password ?? "",
+          installerPassword,
+          Buffer.from(installerPassword, "utf8").toString("base64"),
+        ]).slice(-8_000);
+        const exitCode = getRemoteCommandExitCode(message);
+        if (exitCode !== undefined) return { code: exitCode, output: message };
+        throw new Error(message || "SSH operation failed without a diagnostic message.");
       }
     },
   };
   const installerStartedAt = Date.now();
   const installerHeartbeat = setInterval(() => {
     const elapsedMinutes = Math.floor((Date.now() - installerStartedAt) / 60_000);
-    void reportStep(12, "installer_prepare", "Windows installer preparation is still running (" + elapsedMinutes + " min).").catch(() => undefined);
+    void reportStep(15, "installer_prepare", "Windows installer preparation is still running (" + elapsedMinutes + " min).").catch(() => undefined);
   }, 30_000);
   let launch: Awaited<ReturnType<typeof launchWindows>>;
   try {
@@ -323,9 +328,11 @@ export async function installVps(orderId: string, report: (progress: number, ste
         ip: order.sshHost, password: target.password ?? "", username: target.username,
         candidates: [url],
       }, undefined, installerDeps);
-    } catch {
-      throw new Error("VPS_PREFLIGHT_FAILED:Windows image is unreachable from the VPS; installation stopped before disk changes.");
+    } catch (error) {
+      const detail = error instanceof Error ? redactInstallerOutput(error.message, [target.password ?? ""]) : "Unknown image check error.";
+      throw new Error("VPS_PREFLIGHT_FAILED:Windows image check failed from the VPS: " + detail.slice(0, 600));
     }
+    await reportStep(15, "installer_prepare", "Image is reachable. Sending Windows installer preparation script over SSH");
     launch = await launchWindows({
       ip: order.sshHost,
       password: target.password ?? "",

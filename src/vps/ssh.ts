@@ -133,6 +133,19 @@ function connect(target: SshTarget): Promise<Client> {
   });
 }
 
+export function getRemoteCommandExitCode(message: string): number | undefined {
+  const match = message.match(/^Remote command failed with exit code (\\d+)\\./m);
+  if (!match) return undefined;
+  const code = Number(match[1]);
+  return Number.isSafeInteger(code) ? code : undefined;
+}
+
+export function formatRemoteCommandFailure(code: number | null, output: string): string {
+  const status = code === null ? "unknown" : String(code);
+  const details = output.trim().slice(-6000);
+  return "Remote command failed with exit code " + status + "." + (details ? "\\n" + details : "");
+}
+
 export async function execSsh(
   target: SshTarget,
   command: string,
@@ -186,8 +199,8 @@ export async function execSsh(
         stream.on("data", collectOutput);
         stream.stderr.on("data", collectOutput);
         stream.once("error", (streamError: Error) => finish(new Error(streamError.message + diagnostic())));
-        stream.once("close", (code: number) => {
-          if (code !== 0) finish(new Error(output.trim() || `Remote command failed with exit code ${code}.`));
+        stream.once("close", (code: number | null) => {
+          if (code !== 0) finish(new Error(formatRemoteCommandFailure(code, output)));
           else finish(undefined, output.trim());
         });
         // Match bot-tele's proven SSH flow: run "bash -s" and feed the complete
