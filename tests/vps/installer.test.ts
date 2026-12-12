@@ -3,6 +3,8 @@ import {
   checkImageCompatibility,
   imageForFirmware,
   parsePreflight,
+  parseInstallDiskProbe,
+  parseHardwareProbe,
   ramMeetsMinimum,
   type VpsPreflight,
 } from "../../src/vps/installer.js";
@@ -54,6 +56,50 @@ describe("VPS preflight output parser", () => {
   it("continues to accept plain JSON without progress markers", () => {
     const raw = '{"firmware":"bios","diskBytes":53687091200,"ramBytes":2147483648,"cpuCores":2,"architecture":"x86_64","region":"","rootDisk":"/dev/vda","directDisk":"1","toolsReady":"1"}';
     expect(parsePreflight(raw).firmware).toBe("bios");
+  });
+});
+
+describe("bot-tele style SSH preflight probes", () => {
+  it("parses one verified root backing disk marker", () => {
+    expect(parseInstallDiskProbe("__DANKA_INSTALL_DISK__:/dev/nvme0n1:107374182400:1\\r\\n")).toEqual({
+      rootDisk: "/dev/nvme0n1",
+      diskBytes: 100 * 1024 ** 3,
+      directDisk: true,
+    });
+  });
+
+  it("rejects missing or ambiguous root disk markers", () => {
+    expect(() => parseInstallDiskProbe("")).toThrow("Root backing disk could not be identified safely");
+    expect(() => parseInstallDiskProbe([
+      "__DANKA_INSTALL_DISK__:/dev/sda:53687091200:1",
+      "__DANKA_INSTALL_DISK__:/dev/sdb:53687091200:1",
+    ].join("\\n"))).toThrow("Root backing disk could not be identified safely");
+  });
+
+  it("parses BIOS/UEFI, virtualization, memory, CPU and architecture output", () => {
+    expect(parseHardwareProbe([
+      "__DANKA_BOOT_MODE__:uefi",
+      "__DANKA_VIRTUALIZATION__:kvm",
+      "__DANKA_HARDWARE__:2147483648:4:x86_64:sgp1:1",
+    ].join("\\n"))).toMatchObject({
+      firmware: "uefi",
+      ramBytes: 2 * 1024 ** 3,
+      cpuCores: 4,
+      architecture: "x86_64",
+      region: "sgp1",
+      toolsReady: true,
+      virtualization: "kvm",
+    });
+  });
+
+  it("rejects unsupported LXC and OpenVZ virtualization", () => {
+    for (const virtualization of ["lxc", "openvz"]) {
+      expect(() => parseHardwareProbe([
+        "__DANKA_BOOT_MODE__:bios",
+        "__DANKA_VIRTUALIZATION__:" + virtualization,
+        "__DANKA_HARDWARE__:2147483648:2:x86_64::1",
+      ].join("\\n"))).toThrow("Windows DD installation requires KVM");
+    }
   });
 });
 
