@@ -29,15 +29,14 @@ function shell(value: string): string {
 
 function sanitizeInstallerOutput(value: string): string {
   const line = value
-    .replace(/\\u001b\\[[0-9;]*m/g, "")
-    .replace(/\\x1B\\[[0-?]*[ -/]*[@-~]/g, "")
-    .replace(/https?:\\/\\/\\S+/gi, "[URL]")
-    .replace(/\\s+/g, " ")
+    .replace(/\u001b\[[0-9;]*m/g, "")
+    .replace(/\x1B\[[0-?]*[ -/]*[@-~]/g, "")
+    .replace(/https?:\/\/\S+/gi, "[URL]")
+    .replace(/\s+/g, " ")
     .trim();
   if (!line || /password|passwd|rdp_bootstrap|installer_password|secret|token|api[_-]?key/i.test(line)) return "";
   return line.slice(-220);
 }
-
 function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error(message)), timeoutMs);
@@ -320,7 +319,7 @@ const script = [
   let outputBuffer = "";
   let lastRemoteLine = "";
   const onInstallerOutput = (chunk: string): void => {
-    const parts = (outputBuffer + chunk).split(/[\\r\\n]+/);
+    const parts = (outputBuffer + chunk).split(/[\r\n]+/);
     outputBuffer = parts.pop() ?? "";
     for (const part of parts) {
       const safeLine = sanitizeInstallerOutput(part);
