@@ -118,30 +118,47 @@ function connect(target: SshTarget): Promise<Client> {
   });
 }
 
-export async function execSsh(target: SshTarget, command: string, timeoutMs = 120_000): Promise<string> {
+export type SshProgressStage = "tcp_connect" | "ssh_handshake" | "remote_command";
+export type SshProgressCallback = (stage: SshProgressStage) => Promise<void>;
+
+export async function execSsh(
+  target: SshTarget,
+  command: string,
+  timeoutMs = 120_000,
+  onStage?: SshProgressCallback,
+): Promise<string> {
   // One bounded TCP probe, then one SSH attempt. Never retry the same VPS here.
+  await onStage?.("tcp_connect");
   await assertSshTcpReachable(target);
+  await onStage?.("ssh_handshake");
   const client = await connect(target);
   try {
+    await onStage?.("remote_command");
     return await new Promise<string>((resolve, reject) => {
       let output = "";
-      const timer = setTimeout(() => {
+      let settled = false;
+      const finish = (error?: Error, value?: string): void => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
         client.end();
-        reject(new Error("SSH command timeout"));
-      }, timeoutMs);
+        if (error) reject(error);
+        else resolve(value ?? "");
+      };
+      const timer = setTimeout(() => finish(new Error(
+        `SSH remote command timed out after ${Math.round(timeoutMs / 1000)} seconds.`,
+      )), timeoutMs);
       client.exec(command, (error, stream) => {
         if (error) {
-          clearTimeout(timer);
-          reject(error);
+          finish(error);
           return;
         }
         stream.on("data", (chunk: Buffer) => { output += chunk.toString("utf8"); });
         stream.stderr.on("data", (chunk: Buffer) => { output += chunk.toString("utf8"); });
-        stream.on("close", (code: number) => {
-          clearTimeout(timer);
-          client.end();
-          if (code !== 0) reject(new Error(output.trim() || "Remote command failed"));
-          else resolve(output.trim());
+        stream.once("error", (streamError: Error) => finish(streamError));
+        stream.once("close", (code: number) => {
+          if (code !== 0) finish(new Error(output.trim() || `Remote command failed with exit code ${code}.`));
+          else finish(undefined, output.trim());
         });
       });
     });
