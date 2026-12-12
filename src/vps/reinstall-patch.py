@@ -686,8 +686,8 @@ data = data.replace(end_marker, "\n" + fallback + end_marker, 1)
 
 
 # Danka VHD/VHDX installer patch: patch the extracted trans.sh in-place.
-# Read the decompressed Zstandard frame size before create_part wipes/repartitions
-# the target. This lets the installer reserve enough space for the staged VHD file.
+# Use anchors that exist exactly once in the upstream trans.sh. Do not use a
+# function header that the injected helper will itself contain.
 zstd_helper = r'''get_zstd_frame_content_size() {
     apk add curl python3 >/dev/null
     local header=/tmp/danka-zstd-frame-header
@@ -721,13 +721,19 @@ print(size)
 PY_DANKA_ZSTD_SIZE
 }
 '''
-cloud_size_anchor = "get_cloud_image_part_size() {\n"
-if data.count(cloud_size_anchor) != 1:
-    raise SystemExit("Unable to locate cloud image staging-size function")
-data = data.replace(cloud_size_anchor, zstd_helper + "\n" + cloud_size_anchor, 1)
 
-cloud_size_body_anchor = 'get_cloud_image_part_size() {\n'
-cloud_size_body = '''get_cloud_image_part_size() {
+cloud_size_original_anchor = 'get_cloud_image_part_size() {
+    # 7
+'
+if data.count(cloud_size_original_anchor) != 1:
+    raise SystemExit("Unable to locate the unique cloud-image staging-size function")
+data = data.replace(
+    cloud_size_original_anchor,
+    zstd_helper + "\n" + cloud_size_original_anchor,
+    1,
+)
+
+cloud_size_condition = r'''get_cloud_image_part_size() {
     if [ "$distro" = "dd" ] && { [ "$img_type" = "vhd" ] || [ "$img_type" = "vhdx" ]; }; then
         case "$img_type_warp" in
             *zstd)
@@ -745,13 +751,27 @@ cloud_size_body = '''get_cloud_image_part_size() {
                 ;;
         esac
     fi
+    # 7
 '''
-if data.count(cloud_size_body_anchor) != 1:
-    raise SystemExit("Unable to insert VHD/VHDX staging-size calculation")
-data = data.replace(cloud_size_body_anchor, cloud_size_body, 1)
+if data.count(cloud_size_original_anchor) != 1:
+    raise SystemExit("Cloud-image staging-size anchor changed unexpectedly after helper injection")
+data = data.replace(cloud_size_original_anchor, cloud_size_condition, 1)
 
-# Resolve the staging size before wipefs/parted changes the target disk.
-create_part_anchor = 'create_part() {\n    # 除了 dd 都会用到\n    info "Create Part"\n'
+late_size_anchor = '    elif is_use_cloud_image; then
+        installer_part_size="$(get_cloud_image_part_size)"
+'
+if data.count(late_size_anchor) != 1:
+    raise SystemExit("Unable to locate the unique cloud-image staging-size call")
+data = data.replace(
+    late_size_anchor,
+    '    elif is_use_cloud_image; then\n        [ -n "$installer_part_size" ] || installer_part_size="$(get_cloud_image_part_size)"\n',
+    1,
+)
+
+create_part_anchor = 'create_part() {
+    # 除了 dd 都会用到
+    info "Create Part"
+'
 create_part_prefix = '''create_part() {
     # 除了 dd 都会用到
     info "Create Part"
@@ -765,17 +785,8 @@ if data.count(create_part_anchor) != 1:
     raise SystemExit("Unable to locate create_part pre-wipe section")
 data = data.replace(create_part_anchor, create_part_prefix, 1)
 
-late_size_call = '        installer_part_size="$(get_cloud_image_part_size)"\n'
-if data.count(late_size_call) != 1:
-    raise SystemExit("Unable to locate the existing cloud-image size call")
-data = data.replace(
-    late_size_call,
-    '        [ -n "$installer_part_size" ] || installer_part_size="$(get_cloud_image_part_size)"\n',
-    1,
-)
-
-# Route dynamic VHD and all VHDX through QEMU's virtual block layer.
-mode_anchor = '    if [ "$distro" = "dd" ] && [ "$img_type" = "qemu" ]; then\n'
+mode_anchor = '    if [ "$distro" = "dd" ] && [ "$img_type" = "qemu" ]; then
+'
 if data.count(mode_anchor) != 1:
     raise SystemExit("Unable to locate DD QEMU mode selection")
 vhd_mode = '''    if [ "$distro" = "dd" ] && { [ "$img_type" = "vhd" ] || [ "$img_type" = "vhdx" ]; }; then
@@ -846,6 +857,9 @@ container_case = r'''        vhd|vhdx)
             ;;
 '''
 data = data.replace(raw_case_anchor, container_case + raw_case_anchor, 1)
+
+with open(trans_path, "w", encoding="utf-8") as f:
+    f.write(data)
 
 with open(trans_path, "w", encoding="utf-8") as f:
     f.write(data)
