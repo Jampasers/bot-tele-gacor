@@ -27,6 +27,17 @@ function shell(value: string): string {
   return "'" + value.replaceAll("'", "'\\''") + "'";
 }
 
+function sanitizeInstallerOutput(value: string): string {
+  const line = value
+    .replace(/\\u001b\\[[0-9;]*m/g, "")
+    .replace(/\\x1B\\[[0-?]*[ -/]*[@-~]/g, "")
+    .replace(/https?:\\/\\/\\S+/gi, "[URL]")
+    .replace(/\\s+/g, " ")
+    .trim();
+  if (!line || /password|passwd|rdp_bootstrap|installer_password|secret|token|api[_-]?key/i.test(line)) return "";
+  return line.slice(-220);
+}
+
 function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error(message)), timeoutMs);
@@ -302,7 +313,36 @@ const script = [
     throw new Error("Internal VPS installer command is incomplete; refusing to start preparation.");
   }
 
-  const result = await execSsh(target, "bash -lc " + shell(script), 15 * 60_000);
+  // The remote setup can take several minutes while reinstall.sh downloads and
+  // repacks its boot environment. Stream sanitized output and emit a heartbeat so
+  // Telegram never looks frozen at 12% while the SSH command is still alive.
+  const installerStartedAt = Date.now();
+  let outputBuffer = "";
+  let lastRemoteLine = "";
+  const onInstallerOutput = (chunk: string): void => {
+    const parts = (outputBuffer + chunk).split(/[\\r\\n]+/);
+    outputBuffer = parts.pop() ?? "";
+    for (const part of parts) {
+      const safeLine = sanitizeInstallerOutput(part);
+      if (safeLine) lastRemoteLine = safeLine;
+    }
+  };
+  const heartbeat = setInterval(() => {
+    const elapsedMinutes = Math.floor((Date.now() - installerStartedAt) / 60_000);
+    const detail = lastRemoteLine
+      ? "Installer masih berjalan (" + elapsedMinutes + " menit). Output terakhir: " + lastRemoteLine
+      : "Installer masih berjalan (" + elapsedMinutes + " menit). Belum ada baris output baru dari reinstall.sh.";
+    void reportStep(12, "installer_prepare", detail);
+  }, 30_000);
+
+  let result: string;
+  try {
+    result = await execSsh(target, "bash -lc " + shell(script), 15 * 60_000, undefined, onInstallerOutput);
+  } finally {
+    clearInterval(heartbeat);
+    const finalLine = sanitizeInstallerOutput(outputBuffer);
+    if (finalLine) lastRemoteLine = finalLine;
+  }
   if (result.includes("__DANKA_RUNNING__")) throw new Error("Installer preparation is already running for this order.");
   if (!result.includes("__DANKA_PREPARED__")) {
     const diagnostic = result.trim().slice(-6000);
