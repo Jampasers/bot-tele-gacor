@@ -31,7 +31,7 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: VPS regression tests
-        run: pnpm exec vitest run tests/vps/installer.test.ts
+        run: pnpm exec vitest run tests/vps/installer.test.ts tests/vps/windowsInstaller.test.ts
 
       - name: Build
         run: pnpm build

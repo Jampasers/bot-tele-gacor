@@ -388,7 +388,7 @@ export async function installVps(orderId: string, report: (progress: number, ste
   }
 
   return { rdpUsername, rdpPassword, rdpRegion, timeline: finishTimeline() };
-
+}
 
 const DIGITALOCEAN_REGION_NAMES: Record<string, string> = {
   ams1: "Amsterdam",
