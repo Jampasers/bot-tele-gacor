@@ -1,10 +1,10 @@
-import { randomBytes } from "node:crypto";
 import { lookup } from "node:dns/promises";
 import { spawn } from "node:child_process";
 import net from "node:net";
 import { VpsImageModel, VpsInstallOrderModel } from "../database/models/index.js";
 import { decryptSecret } from "./crypto.js";
 import { execSsh, type SshProgressStage, type SshTarget } from "./ssh.js";
+import { generatePassword, launchWindows, registerOs, scheduleInstallerReboot, selectWindowsImage, type InstallerDependencies } from "./windowsInstaller.js";
 
 export interface VpsPreflight {
   firmware: "bios" | "uefi";
@@ -294,225 +294,75 @@ export async function installVps(orderId: string, report: (progress: number, ste
     throw new Error("VPS_PREFLIGHT_FAILED:" + message);
   }
 
-  await reportStep(12, "installer_prepare", "Preparing pinned reinstall.sh installer");
-  const state = "/root/.danka-vps-installer/" + orderId;
-  // Use one fresh, Windows-complex password for the entire install flow.
-  const installerPassword = "Dk!" + randomBytes(24).toString("base64url") + "#1aA";
-  const patchCommit = "18fd18d39006c8527172c1d7833465e94b9cdb95";
-  // One credential source of truth for DD Windows installs:
-  // reinstall.sh --password -> offline bootstrap -> RDP auth -> READY message.
+  await reportStep(12, "installer_prepare", "Preparing pinned bot-tele Windows installer");
+  registerOs({ key: "gacor-windows", name: image.name, family: "windows", image: "ubuntu-24-04-x64" });
+  const installerPassword = generatePassword();
+  const installerDeps: InstallerDependencies = {
+    ssh: async (input) => {
+      try {
+        const output = await execSsh(target, input.command, input.timeoutMs, undefined, undefined, input.stdin);
+        return { code: 0, output };
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "";
+        const exitCode = message.match(/Remote command failed with exit code (\\d+)/)?.[1];
+        if (exitCode) return { code: Number(exitCode), output: message };
+        throw new Error("SSH connection failed or timed out during the Windows installer operation.");
+      }
+    },
+  };
+  const installerStartedAt = Date.now();
+  const installerHeartbeat = setInterval(() => {
+    const elapsedMinutes = Math.floor((Date.now() - installerStartedAt) / 60_000);
+    void reportStep(12, "installer_prepare", "Windows installer preparation is still running (" + elapsedMinutes + " min).").catch(() => undefined);
+  }, 30_000);
+  let launch: Awaited<ReturnType<typeof launchWindows>>;
+  try {
+    let selectedImage: string;
+    try {
+      selectedImage = await selectWindowsImage({
+        ip: order.sshHost, password: target.password ?? "", username: target.username,
+        candidates: [url],
+      }, undefined, installerDeps);
+    } catch {
+      throw new Error("VPS_PREFLIGHT_FAILED:Windows image is unreachable from the VPS; installation stopped before disk changes.");
+    }
+    launch = await launchWindows({
+      ip: order.sshHost,
+      password: target.password ?? "",
+      username: target.username,
+      windowsPassword: installerPassword,
+      os: "gacor-windows",
+      orderId,
+      bootMode: preflight.firmware === "uefi" ? "efi" : "bios",
+      imageUrl: selectedImage,
+      targetDisk: preflight.rootDisk,
+      installChrome: false,
+    }, undefined, installerDeps);
+  } finally {
+    clearInterval(installerHeartbeat);
+  }
+  if (launch.state !== "prepared") {
+    throw new Error(launch.errorDetail ?? (launch.state === "running"
+      ? "Windows installer preparation is already running for this order."
+      : "bot-tele Windows installer preparation failed."));
+  }
+
   const rdpUsername = "administrator";
   const rdpPassword = installerPassword;
-  const rdpBootstrapBase64 = Buffer.from(installerPassword, "utf8").toString("base64");
-const patchReinstallScript = String.raw`python3 - <<'PY'
-from pathlib import Path
-
-reinstall_path = Path("/root/reinstall.sh")
-text = reinstall_path.read_text(encoding="utf-8")
-
-# Keep fixed VHDs on the raw streaming path, but treat dynamic VHD/VHDX
-# containers as virtual disks. Detect their container signatures directly;
-# older Alpine file(1) magic databases do not all recognize VHDX.
-normalizer_anchor = "        -e 's/^Zstandard/zstd/i' " + chr(92) + "\n"
-if text.count(normalizer_anchor) != 1:
-    raise SystemExit("Unable to locate reinstall.sh image type normalizer")
-normalizer_rules = (
-    "        -e 's/^Microsoft Disk Image Virtual Server or Virtual PC/vhd/i' " + chr(92) + "\n"
-    + "        -e 's/^Microsoft Disk Image eXtended/vhdx/i' " + chr(92) + "\n"
-)
-text = text.replace(normalizer_anchor, normalizer_anchor + normalizer_rules, 1)
-
-file_type_anchor = '        type="$(file -b $file | fix_file_type)"\n'
-file_type_replacement = '''        magic="$(head -c 8 "$file" 2>/dev/null || true)"
-        case "$magic" in
-            conectix) type=vhd ;;
-            vhdxfile) type=vhdx ;;
-            *) type="$(file -b "$file" | fix_file_type)" ;;
-        esac
-'''
-if text.count(file_type_anchor) != 1:
-    raise SystemExit("Unable to safely add VHD/VHDX signature detection")
-text = text.replace(file_type_anchor, file_type_replacement, 1)
-
-supported_types = "test_url $img 'raw raw.gzip raw.xz raw.zstd raw.tar.gzip raw.tar.xz raw.tar.zstd' img_type"
-expanded_types = (
-    "test_url $img 'raw raw.gzip raw.xz raw.zstd raw.tar.gzip raw.tar.xz raw.tar.zstd "
-    "vhd vhd.gzip vhd.xz vhd.zstd vhd.tar.gzip vhd.tar.xz vhd.tar.zstd "
-    "vhdx vhdx.gzip vhdx.xz vhdx.zstd vhdx.tar.gzip vhdx.tar.xz vhdx.tar.zstd' img_type"
-)
-if text.count(supported_types) != 1:
-    raise SystemExit("Unable to safely extend supported DD image formats")
-text = text.replace(supported_types, expanded_types, 1)
-
-efi_anchor = "        if is_efi; then\n            install_pkg hexdump"
-efi_replacement = '        if is_efi && [ "$img_type" != "vhd" ] && [ "$img_type" != "vhdx" ]; then\n            install_pkg hexdump'
-if text.count(efi_anchor) != 1:
-    raise SystemExit("Unable to safely skip raw-sector EFI probe for VHD containers")
-text = text.replace(efi_anchor, efi_replacement, 1)
-
-# The upstream curl wrapper limits connection setup but not a stalled transfer.
-# Abort a transfer that cannot sustain 1 KiB/s for 60 seconds so preparation
-# fails with a useful curl error instead of waiting indefinitely.
-curl_anchor = 'if command curl --connect-timeout 10 -f "$@"; then\n'
-curl_replacement = 'if command curl --connect-timeout 10 --speed-time 60 --speed-limit 1024 -f "$@"; then\n'
-if text.count(curl_anchor) != 1:
-    raise SystemExit("Unable to safely add a low-speed timeout to reinstall.sh downloads")
-text = text.replace(curl_anchor, curl_replacement, 1)
-
-runtime_trans_anchor = "    curl -Lo $initrd_dir/trans.sh $confhome/trans.sh\n"
-if text.count(runtime_trans_anchor) != 1:
-    raise SystemExit("Unable to locate trans.sh download line in reinstall.sh")
-runtime_trans = '''    curl -Lo $initrd_dir/trans.sh $confhome/trans.sh
-        [ -s "$initrd_dir/trans.sh" ] || curl -fsSL -o "$initrd_dir/trans.sh" "$confhome/trans.sh"
-        [ -s "$initrd_dir/trans.sh" ] || { echo "Danka trans.sh download failed; aborting before initrd repack." >&2; exit 1; }
-        python3 /root/reinstall-patch.py "$initrd_dir/trans.sh"
-        grep -Fq "get_zstd_frame_content_size()" "$initrd_dir/trans.sh" || { echo "Danka VHD/VHDX staging patch was not applied to trans.sh; aborting before initrd repack." >&2; exit 1; }
-        grep -Fq "vhd|vhdx)" "$initrd_dir/trans.sh" || { echo "Danka VHD/VHDX QEMU handler was not applied to trans.sh; aborting before initrd repack." >&2; exit 1; }
-        grep -Fq "partx -s /dev/nbd0" "$initrd_dir/trans.sh" || { echo "Danka partition-table validation was not applied to trans.sh; aborting before initrd repack." >&2; exit 1; }
-        grep -Fq "stage_start_bytes" "$initrd_dir/trans.sh" || { echo "Danka staging overlap protection was not applied to trans.sh; aborting before initrd repack." >&2; exit 1; }
-'''
-text = text.replace(runtime_trans_anchor, runtime_trans, 1)
-
-password_anchor = "    save_password $initrd_dir/configs\n"
-if text.count(password_anchor) != 1:
-    raise SystemExit("Unable to locate save_password call in reinstall.sh")
-password_line = '''    save_password $initrd_dir/configs
-        printf "%s" "$rdp_bootstrap_b64" > "$initrd_dir/configs/danka-password-windows-administrator-utf8-base64"
-'''
-text = text.replace(password_anchor, password_line, 1)
-
-reinstall_path.write_text(text, encoding="utf-8")
-PY
-`;
-
-const script = [
-    "set -eu",
-    "umask 077",
-    "state=" + shell(state),
-    "disk=" + shell(preflight.rootDisk),
-    "image=" + shell(url),
-    "installer_commit=" + shell(REINSTALL_COMMIT),
-    "patch_commit=" + shell(patchCommit),
-    "installer_password=" + shell(installerPassword),
-    "rdp_bootstrap_b64=" + shell(rdpBootstrapBase64),
-    "mkdir -p /root/.danka-vps-installer",
-    'if ! mkdir "$state" 2>/dev/null; then',
-    '  if [ -f "$state/prepared" ]; then echo __DANKA_PREPARED__; exit 0; fi',
-    '  if [ -f "$state/failed" ]; then rm -f "$state/failed"; else echo __DANKA_RUNNING__; exit 0; fi',
-    "fi",
-    "trap 'touch \"$state/failed\"' EXIT",
-    "if command -v cloud-init >/dev/null 2>&1; then if command -v timeout >/dev/null 2>&1; then timeout 20s cloud-init status --wait || true; else cloud-init status --wait || true; fi; fi",
-    "for i in $(seq 1 30); do if command -v fuser >/dev/null 2>&1 && { fuser /var/lib/dpkg/lock-frontend >/dev/null 2>&1 || fuser /var/lib/apt/lists/lock >/dev/null 2>&1; }; then sleep 2; else break; fi; done",
-    "set +e",
-    'curl --silent --show-error --location --fail --connect-timeout 15 --max-time 30 --range 0-0 --max-filesize 1048576 "$image" --output /dev/null',
-    "image_check_rc=$?",
-    "set -e",
-    'if [ "$image_check_rc" -ne 0 ] && [ "$image_check_rc" -ne 63 ]; then echo __DANKA_IMAGE_UNREACHABLE__; exit 1; fi',
-    "echo '[danka] Downloading pinned reinstall.sh'",
-    'curl --connect-timeout 20 --max-time 180 -fLo /root/reinstall.sh "https://raw.githubusercontent.com/bin456789/reinstall/$installer_commit/reinstall.sh"',
-    "echo '[danka] Downloading pinned patcher'",
-    'curl --connect-timeout 20 --max-time 60 -fLo /root/reinstall-patch.py "https://raw.githubusercontent.com/Jampasers/bot-tele-gacor/$patch_commit/src/vps/reinstall-patch.py"',
-    'sed -i "/^confhome=/s|/main$|/$installer_commit|" /root/reinstall.sh',
-    'sed -i "/^confhome_cn=/s|/main$|/$installer_commit|" /root/reinstall.sh',
-    "sed -i 's/command curl --insecure /command curl /' /root/reinstall.sh",
-    "chmod 700 /root/reinstall.sh /root/reinstall-patch.py",
-    "if ! command -v python3 >/dev/null 2>&1; then if command -v apt-get >/dev/null 2>&1; then export DEBIAN_FRONTEND=noninteractive; echo '[danka] Installing python3 with apt'; timeout 240 apt-get -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o Acquire::Retries=1 update -qq && timeout 240 apt-get -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y python3; elif command -v apk >/dev/null 2>&1; then echo '[danka] Installing python3 with apk'; timeout 240 apk add --no-cache python3; else echo \"python3 is required for Windows bootstrap patching\" >&2; exit 1; fi; fi",
-    "echo '[danka] Patching reinstall.sh and initrd transformer'",
-    patchReinstallScript,
-    "export rdp_bootstrap_b64",
-    "echo '[danka] Running reinstall.sh; preparing boot files'",
-    'bash /root/reinstall.sh dd \\',
-    '  --target-disk "$disk" \\',
-    '  --img "$image" \\',
-    '  --username administrator \\',
-    '  --rdp-port 3389 \\',
-    '  --password "$installer_password" </dev/null',
-    'touch "$state/prepared"',
-    "trap - EXIT",
-    "echo __DANKA_PREPARED__",
-  ].join("\n");
-
-  if (!script.includes("bash /root/reinstall.sh dd") || !script.includes("echo __DANKA_PREPARED__")) {
-    throw new Error("Internal VPS installer command is incomplete; refusing to start preparation.");
-  }
-
-  // The remote setup can take several minutes while reinstall.sh downloads and
-  // repacks its boot environment. Stream sanitized output and emit a heartbeat so
-  // Telegram never looks frozen at 12% while the SSH command is still alive.
-  const installerStartedAt = Date.now();
-  let outputBuffer = "";
-  let lastRemoteLine = "";
-  const onInstallerOutput = (chunk: string): void => {
-    const parts = (outputBuffer + chunk).split(/[\r\n]+/);
-    outputBuffer = parts.pop() ?? "";
-    for (const part of parts) {
-      const safeLine = sanitizeInstallerOutput(part);
-      if (safeLine) lastRemoteLine = safeLine;
-    }
-  };
-
-  const heartbeat = setInterval(() => {
-    const elapsedMinutes = Math.floor((Date.now() - installerStartedAt) / 60_000);
-    const detail = lastRemoteLine
-      ? "Installer masih berjalan (" + elapsedMinutes + " menit). Output terakhir: " + lastRemoteLine
-      : "Installer masih berjalan (" + elapsedMinutes + " menit). Belum ada baris output baru dari reinstall.sh.";
-    void reportStep(12, "installer_prepare", detail);
-  }, 30_000);
-
-  let result: string;
-  try {
-    const remoteShell = target.username === "root" ? "bash -s" : "sudo -n bash -s";
-    result = await execSsh(target, remoteShell, 15 * 60_000, undefined, onInstallerOutput, script);
-  } catch (error: unknown) {
-    const finalLine = sanitizeInstallerOutput(outputBuffer);
-    if (finalLine) lastRemoteLine = finalLine;
-    const reason = error instanceof Error ? error.message : String(error);
-    if (reason.includes("__DANKA_IMAGE_UNREACHABLE__")) {
-      throw new Error("Windows image cannot be reached from the VPS. Installer preparation stopped before reinstall.sh or disk changes.");
-    }
-    throw new Error(reason + (lastRemoteLine ? "\nLast installer output: " + lastRemoteLine : ""));
-  } finally {
-    clearInterval(heartbeat);
-  }
-  if (result.includes("__DANKA_RUNNING__")) throw new Error("Installer preparation is already running for this order.");
-  if (!result.includes("__DANKA_PREPARED__")) {
-    const diagnostic = result.trim().slice(-6000);
-    throw new Error(
-      "reinstall.sh returned without confirming installer preparation." +
-      (diagnostic ? "\nLast remote output:\n" + diagnostic : " Remote output was empty."),
-    );
-  }
-
   await reportStep(78, "reboot", "Scheduling reboot into the Windows installer");
-  const reboot = [
-    "set -eu",
-    "state=" + shell(state),
-    'test -f "$state/prepared"',
-    'if ! mkdir "$state/reboot-requested" 2>/dev/null; then echo __DANKA_REBOOT_ALREADY__; exit 0; fi',
-    '(sleep 2 && reboot) >/dev/null 2>&1 &',
-    "echo __DANKA_REBOOT_SCHEDULED__",
-  ].join("\n");
-  const rebootShell = target.username === "root" ? "bash -s" : "sudo -n bash -s";
-  const rebootResult = await execSsh(target, rebootShell, 20_000, undefined, undefined, reboot);
-  if (!rebootResult.includes("__DANKA_REBOOT_SCHEDULED__") && !rebootResult.includes("__DANKA_REBOOT_ALREADY__")) {
-    throw new Error("Installer was prepared, but reboot could not be confirmed.");
+  const rebootState = await scheduleInstallerReboot({
+    ip: order.sshHost, password: target.password ?? "", username: target.username, orderId,
+  }, undefined, installerDeps);
+  if (rebootState !== "scheduled" && rebootState !== "already_scheduled") {
+    throw new Error("Windows installer is prepared, but reboot could not be confirmed.");
   }
 
-  // Match the legacy bot behavior: rebooting into Windows can take a long time.
-  // Do not fail/refund merely because RDP is not open during the first few minutes.
-  // Keep this worker alive while Windows finishes boot/OOBE and enables RDP.
-  await reportStep(88, "waiting_boot", "Waiting for LocalGPO SYSTEM startup task to configure RDP; task retries every 2 minutes");
+  await reportStep(88, "waiting_boot", "Waiting for Windows boot and LocalGPO RDP bootstrap");
   await waitForTcpPort(order.sshHost, 3389, 45 * 60_000, async (elapsedMs) => {
     const elapsedMinutes = Math.floor(elapsedMs / 60_000);
-    await reportStep(
-      88,
-      "waiting_boot",
-      "Waiting for LocalGPO SYSTEM bootstrap; retry interval 2 minutes. Elapsed: " + elapsedMinutes + " minutes. TCP 3389 is still closed.",
-    );
+    await reportStep(88, "waiting_boot", "Windows LocalGPO bootstrap is still running. Elapsed: " + elapsedMinutes + " minutes; TCP 3389 is not open.");
   });
-  // Require two consecutive successful probes, like the legacy monitoring flow,
-  // so a transient listener does not mark the VPS READY prematurely.
-  await new Promise((resolve) => setTimeout(resolve, 5000));
+  await new Promise((resolve) => setTimeout(resolve, 5_000));
   await waitForTcpPort(order.sshHost, 3389, 30_000);
   await reportStep(94, "rdp_port", "RDP port 3389 is reachable and stable");
 
@@ -538,7 +388,6 @@ const script = [
   }
 
   return { rdpUsername, rdpPassword, rdpRegion, timeline: finishTimeline() };
-}
 
 
 const DIGITALOCEAN_REGION_NAMES: Record<string, string> = {

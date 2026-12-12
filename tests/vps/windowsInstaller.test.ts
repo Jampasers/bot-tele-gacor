@@ -1,0 +1,84 @@
+import { describe, expect, it } from "vitest";
+import {
+  generatePassword,
+  launchWindows,
+  registerOs,
+  scheduleInstallerReboot,
+  selectWindowsImage,
+} from "../../src/vps/windowsInstaller.js";
+
+describe("bot-tele Windows installer compatibility", () => {
+  it("generates a strong Administrator password", () => {
+    const password = generatePassword();
+    expect(password).toHaveLength(24);
+    expect(password).toMatch(/[A-Z]/);
+    expect(password).toMatch(/[a-z]/);
+    expect(password).toMatch(/[0-9]/);
+    expect(password).toMatch(/[^A-Za-z0-9]/);
+  });
+
+  it("checks the selected Windows image from the VPS before installation", async () => {
+    let remoteScript = "";
+    const image = await selectWindowsImage({
+      ip: "192.0.2.10",
+      password: "source-password",
+      username: "root",
+      candidates: ["https://images.example.test/windows-uefi.xz"],
+    }, undefined, {
+      ssh: async (input) => {
+        remoteScript = input.stdin ?? "";
+        return { code: 0, output: "__VPS_IMAGE_OK__:1" };
+      },
+    });
+    expect(image).toBe("https://images.example.test/windows-uefi.xz");
+    expect(remoteScript).toContain("curl --silent --show-error");
+    expect(remoteScript).toContain("__VPS_IMAGE_OK__");
+  });
+
+  it("prepares Windows through the same pinned reinstall and LocalGPO bootstrap", async () => {
+    registerOs({ key: "test-windows", name: "Windows test image", family: "windows", image: "ubuntu-24-04-x64" });
+    let remoteScript = "";
+    const result = await launchWindows({
+      ip: "192.0.2.10",
+      password: "source-password",
+      windowsPassword: "MockWindowsPassword123!",
+      os: "test-windows",
+      orderId: "test-order-123",
+      bootMode: "efi",
+      imageUrl: "https://images.example.test/windows-uefi.xz",
+      targetDisk: "/dev/vda",
+    }, undefined, {
+      ssh: async (input) => {
+        remoteScript = input.stdin ?? "";
+        return { code: 0, output: "__VPS_PREPARED__" };
+      },
+    });
+    expect(result.state).toBe("prepared");
+    expect(remoteScript).toContain("6a0a2c9b3c678728fe63bc8bbb0ab82c86717830");
+    expect(remoteScript).toContain("windows-set-admin-password.ps1");
+    expect(remoteScript).toContain("windows-fix-rdp.bat");
+    expect(remoteScript).toContain("LocalGPO");
+    expect(remoteScript).toContain("bot-tele-password-ready");
+    expect(remoteScript).toContain("--target-disk '/dev/vda'");
+    expect(remoteScript).not.toContain("MockWindowsPassword123!");
+  });
+
+  it("schedules one guarded reboot only after preparation is complete", async () => {
+    let remoteScript = "";
+    const result = await scheduleInstallerReboot({
+      ip: "192.0.2.10",
+      password: "source-password",
+      username: "root",
+      orderId: "test-order-123",
+    }, undefined, {
+      ssh: async (input) => {
+        remoteScript = input.stdin ?? "";
+        return { code: 0, output: "__VPS_REBOOT_SCHEDULED__" };
+      },
+    });
+    expect(result).toBe("scheduled");
+    expect(remoteScript).toContain("test -f");
+    expect(remoteScript).toContain("reboot-requested");
+    expect(remoteScript).toContain("reboot");
+  });
+});
