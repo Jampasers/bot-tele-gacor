@@ -100,12 +100,18 @@ export async function preflightVps(
   onProbeStage?: (stage: string) => Promise<void>,
 ): Promise<VpsPreflight> {
   let outputBuffer = "";
+  let probeStageQueue: Promise<void> = Promise.resolve();
   const onOutput = (chunk: string): void => {
     const parts = (outputBuffer + chunk).split(/[\r\n]+/);
     outputBuffer = parts.pop() ?? "";
     for (const part of parts) {
       const match = /^__DANKA_PREFLIGHT__:([a-z_]+)$/.exec(part.trim());
-      if (match && onProbeStage) void onProbeStage(match[1]).catch(() => undefined);
+      if (match && onProbeStage) {
+        const stage = match[1];
+        probeStageQueue = probeStageQueue
+          .then(() => onProbeStage(stage))
+          .catch(() => undefined);
+      }
     }
   };
   const raw = await execSsh(target, [
