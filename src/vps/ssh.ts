@@ -82,18 +82,30 @@ function describeSshHandshakeFailure(error: unknown, target: SshTarget): Error {
 function connect(target: SshTarget): Promise<Client> {
   return new Promise((resolve, reject) => {
     const client = new Client();
-    const timer = setTimeout(() => {
+    let settled = false;
+    const finishError = (error: Error): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
       client.end();
-      reject(new Error(`TCP SSH ${target.host}:${target.port} terbuka, tetapi handshake/login SSH tidak selesai dalam 20 detik.`));
-    }, 20_000);
+      reject(error);
+    };
+    const timer = setTimeout(() => finishError(new Error(
+      `TCP SSH ${target.host}:${target.port} is reachable, but SSH handshake/login did not complete within 20 seconds.`,
+    )), 20_000);
     client.once("ready", () => {
+      if (settled) return;
+      settled = true;
       clearTimeout(timer);
       resolve(client);
     });
-    client.once("error", (error) => {
-      clearTimeout(timer);
-      reject(describeSshHandshakeFailure(error, target));
-    });
+    client.once("error", (error) => finishError(describeSshHandshakeFailure(error, target)));
+    client.once("end", () => finishError(new Error(
+      `SSH server ${target.host}:${target.port} closed the connection before authentication completed.`,
+    )));
+    client.once("close", () => finishError(new Error(
+      `SSH server ${target.host}:${target.port} closed the connection before SSH became ready.`,
+    )));
     const keyPath = process.env.VPS_SSH_PRIVATE_KEY_PATH || homedir() + "/.ssh/id_ed25519";
     const auth = target.password
       ? { password: target.password }
@@ -112,14 +124,10 @@ function connect(target: SshTarget): Promise<Client> {
     try {
       client.connect(config);
     } catch (error) {
-      clearTimeout(timer);
-      reject(describeSshHandshakeFailure(error, target));
+      finishError(describeSshHandshakeFailure(error, target));
     }
   });
 }
-
-export type SshProgressStage = "tcp_connect" | "ssh_handshake" | "remote_command";
-export type SshProgressCallback = (stage: SshProgressStage) => Promise<void>;
 
 export async function execSsh(
   target: SshTarget,
