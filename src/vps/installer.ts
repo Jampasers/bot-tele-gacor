@@ -135,7 +135,6 @@ export async function preflightVps(
     "tools=1; command -v curl >/dev/null 2>&1 || tools=0; command -v bash >/dev/null 2>&1 || tools=0",
     "direct=0; [ -n \"$disk\" ] && [ -b \"$disk\" ] && direct=1 || true",
     "echo __DANKA_PREFLIGHT__:tools_checked",
-    "region=$(curl -fsS --max-time 2 http://169.254.169.254/metadata/v1/region 2>/dev/null | tr -cd '[:alnum:]_-')",
     "echo __DANKA_PREFLIGHT__:metadata_done",
     "echo __DANKA_PREFLIGHT__:complete",
     "printf '%s\\n' \"{\\\"firmware\\\":\\\"$firmware\\\",\\\"diskBytes\\\":$size,\\\"ramBytes\\\":$ram,\\\"cpuCores\\\":$cpu,\\\"architecture\\\":\\\"$arch\\\",\\\"region\\\":\\\"$region\\\",\\\"rootDisk\\\":\\\"$disk\\\",\\\"directDisk\\\":\\\"$direct\\\",\\\"toolsReady\\\":\\\"$tools\\\"}\"",
@@ -376,6 +375,13 @@ const script = [
     '  if [ -f "$state/failed" ]; then rm -f "$state/failed"; else echo __DANKA_RUNNING__; exit 0; fi',
     "fi",
     "trap 'touch \"$state/failed\"' EXIT",
+    "if command -v cloud-init >/dev/null 2>&1; then if command -v timeout >/dev/null 2>&1; then timeout 20s cloud-init status --wait || true; else cloud-init status --wait || true; fi; fi",
+    "for i in $(seq 1 30); do if command -v fuser >/dev/null 2>&1 && { fuser /var/lib/dpkg/lock-frontend >/dev/null 2>&1 || fuser /var/lib/apt/lists/lock >/dev/null 2>&1; }; then sleep 2; else break; fi; done",
+    "set +e",
+    'curl --silent --show-error --location --fail --connect-timeout 15 --max-time 30 --range 0-0 --max-filesize 1048576 "$image" --output /dev/null',
+    "image_check_rc=$?",
+    "set -e",
+    'if [ "$image_check_rc" -ne 0 ] && [ "$image_check_rc" -ne 63 ]; then echo __DANKA_IMAGE_UNREACHABLE__; exit 1; fi',
     "echo '[danka] Downloading pinned reinstall.sh'",
     'curl --connect-timeout 20 --max-time 180 -fLo /root/reinstall.sh "https://raw.githubusercontent.com/bin456789/reinstall/$installer_commit/reinstall.sh"',
     "echo '[danka] Downloading pinned patcher'",
@@ -389,22 +395,13 @@ const script = [
     patchReinstallScript,
     "export rdp_bootstrap_b64",
     "installer_started_at=$(date +%s)",
-    "echo __DANKA_REINSTALL_PHASE__:start",
     "echo '[danka] Running reinstall.sh; preparing boot files'",
     'bash /root/reinstall.sh dd \\',
     '  --target-disk "$disk" \\',
     '  --img "$image" \\',
     '  --username administrator \\',
     '  --rdp-port 3389 \\',
-    '  --password "$installer_password" </dev/null &',
-    'reinstall_pid=$!',
-    'while kill -0 "$reinstall_pid" 2>/dev/null; do',
-    '  reinstall_elapsed=$(( $(date +%s) - installer_started_at ))',
-    '  printf "__DANKA_REINSTALL_HEARTBEAT__:%s\\n" "$reinstall_elapsed"',
-    '  sleep 15',
-    'done',
-    'wait "$reinstall_pid"',
-
+    '  --password "$installer_password" </dev/null',
     'touch "$state/prepared"',
     "trap - EXIT",
     "echo __DANKA_PREPARED__",
@@ -424,24 +421,11 @@ const script = [
     const parts = (outputBuffer + chunk).split(/[\r\n]+/);
     outputBuffer = parts.pop() ?? "";
     for (const part of parts) {
-      const line = part.trim();
-      const heartbeatMatch = /^__DANKA_REINSTALL_HEARTBEAT__:([0-9]+)$/.exec(line);
-      if (heartbeatMatch) {
-        void reportStep(
-          12,
-          "installer_prepare",
-          "reinstall.sh masih berjalan (" + Number(heartbeatMatch[1]) + " detik). Menunggu installer selesai.",
-        );
-        continue;
-      }
-      if (line === "__DANKA_REINSTALL_PHASE__:start") {
-        void reportStep(12, "installer_prepare", "reinstall.sh started; preparing Windows boot files");
-        continue;
-      }
       const safeLine = sanitizeInstallerOutput(part);
       if (safeLine) lastRemoteLine = safeLine;
     }
   };
+
   const heartbeat = setInterval(() => {
     const elapsedMinutes = Math.floor((Date.now() - installerStartedAt) / 60_000);
     const detail = lastRemoteLine
@@ -452,11 +436,15 @@ const script = [
 
   let result: string;
   try {
-    result = await execSsh(target, "bash -lc " + shell(script), 45 * 60_000, undefined, onInstallerOutput);
+    const remoteShell = target.username === "root" ? "bash -s" : "sudo -n bash -s";
+    result = await execSsh(target, remoteShell, 15 * 60_000, undefined, onInstallerOutput, script);
   } catch (error: unknown) {
     const finalLine = sanitizeInstallerOutput(outputBuffer);
     if (finalLine) lastRemoteLine = finalLine;
     const reason = error instanceof Error ? error.message : String(error);
+    if (reason.includes("__DANKA_IMAGE_UNREACHABLE__")) {
+      throw new Error("Windows image cannot be reached from the VPS. Installer preparation stopped before reinstall.sh or disk changes.");
+    }
     throw new Error(reason + (lastRemoteLine ? "\nLast installer output: " + lastRemoteLine : ""));
   } finally {
     clearInterval(heartbeat);
