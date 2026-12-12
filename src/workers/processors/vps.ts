@@ -82,7 +82,10 @@ export function startVpsWorker(connection: Redis, bot: Bot<AdminContext>): Worke
           // Do not put Telegram progress behind MongoDB. A stalled Mongo query
           // previously prevented every installer heartbeat from being delivered.
           const user = order.userId as unknown as { telegramId?: string } | undefined;
-          const progressNoticeKey = progress + ":" + step;
+          // Include the log text in the key. Preflight emits several diagnostic
+          // messages at the same 8% / ssh_preflight step; deduplicating only by
+          // progress+step hid every hardware-probe stage behind the first notice.
+          const progressNoticeKey = progress + ":" + step + ":" + log;
           const isMilestone = [5, 6, 7, 8, 12, 42, 55, 78, 84, 88].includes(progress);
           const shouldNotify = isMilestone && (
             progressNoticeKey !== lastProgressNoticeKey ||
