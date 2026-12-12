@@ -94,52 +94,123 @@ export function parsePreflight(raw: string): VpsPreflight {
   };
 }
 
+export function parseInstallDiskProbe(raw: string): { rootDisk: string; diskBytes: number; directDisk: boolean } {
+  const matches = [...raw.matchAll(/^__DANKA_INSTALL_DISK__:(\/dev\/[A-Za-z0-9._-]+):([0-9]+):([01])\r?$/gm)];
+  const rootDisk = matches[0]?.[1] ?? "";
+  const diskBytes = Number(matches[0]?.[2]);
+  if (
+    matches.length !== 1 ||
+    !/^\/dev\/[A-Za-z0-9._-]+$/.test(rootDisk) ||
+    !Number.isSafeInteger(diskBytes) ||
+    diskBytes <= 0
+  ) {
+    throw new Error("Root backing disk could not be identified safely.");
+  }
+  return { rootDisk, diskBytes, directDisk: matches[0]?.[3] === "1" };
+}
+
+export function parseHardwareProbe(raw: string): {
+  firmware: "bios" | "uefi";
+  ramBytes: number;
+  cpuCores: number;
+  architecture: string;
+  region: string;
+  toolsReady: boolean;
+  virtualization: string;
+} {
+  const firmwareMatch = raw.match(/^__DANKA_BOOT_MODE__:(bios|uefi)\r?$/m);
+  const virtualizationMatch = raw.match(/^__DANKA_VIRTUALIZATION__:([A-Za-z0-9_.-]+)\r?$/m);
+  const hardwareMatches = [...raw.matchAll(/^__DANKA_HARDWARE__:([0-9]+):([0-9]+):([A-Za-z0-9_.-]+):([^:\r\n]*):([01])\r?$/gm)];
+  const ramBytes = Number(hardwareMatches[0]?.[1]);
+  const cpuCores = Number(hardwareMatches[0]?.[2]);
+  const architecture = hardwareMatches[0]?.[3] ?? "";
+  const region = hardwareMatches[0]?.[4] ?? "";
+  const virtualization = virtualizationMatch?.[1]?.toLowerCase() ?? "unknown";
+  if (
+    !firmwareMatch ||
+    !virtualizationMatch ||
+    hardwareMatches.length !== 1 ||
+    !Number.isSafeInteger(ramBytes) ||
+    ramBytes < 1 ||
+    !Number.isSafeInteger(cpuCores) ||
+    cpuCores < 1 ||
+    !/^[A-Za-z0-9_.-]+$/.test(architecture)
+  ) {
+    throw new Error("VPS boot mode or hardware information is invalid.");
+  }
+  if (virtualization === "lxc" || virtualization === "openvz") {
+    throw new Error("Unsupported VPS virtualization: " + virtualization + ". Windows DD installation requires KVM or compatible hardware virtualization.");
+  }
+  return {
+    firmware: firmwareMatch[1] === "uefi" ? "uefi" : "bios",
+    ramBytes,
+    cpuCores,
+    architecture,
+    region,
+    toolsReady: hardwareMatches[0]?.[5] === "1",
+    virtualization,
+  };
+}
+
 export async function preflightVps(
   target: SshTarget,
   onSshStage?: (stage: SshProgressStage) => Promise<void>,
   onProbeStage?: (stage: string) => Promise<void>,
 ): Promise<VpsPreflight> {
-  let outputBuffer = "";
-  let probeStageQueue: Promise<void> = Promise.resolve();
-  const onOutput = (chunk: string): void => {
-    const parts = (outputBuffer + chunk).split(/[\r\n]+/);
-    outputBuffer = parts.pop() ?? "";
-    for (const part of parts) {
-      const match = /^__DANKA_PREFLIGHT__:([a-z_]+)$/.exec(part.trim());
-      if (match && onProbeStage) {
-        const stage = match[1];
-        probeStageQueue = probeStageQueue
-          .then(() => onProbeStage(stage))
-          .catch(() => undefined);
-      }
-    }
-  };
-  const raw = await execSsh(target, [
+  // Keep the same SSH transport as bot-tele: execute bash -s and pass the
+  // script through channel stdin. Each probe is isolated and read-only.
+  const remoteShell = target.username === "root" ? "bash -s" : "sudo -n bash -s";
+  const diskScript = [
     "set -eu",
-    "echo __DANKA_PREFLIGHT__:start",
-    "firmware=\"bios\"; test -d /sys/firmware/efi && firmware=\"uefi\" || true",
-    "echo __DANKA_PREFLIGHT__:firmware_detected",
-    "root_source=$(timeout 5 findmnt -n -o SOURCE -T / || true)",
-    "echo __DANKA_PREFLIGHT__:findmnt_done",
-    "root_source=${root_source%%\\[*}",
-    "disk=$(timeout 5 lsblk -srnpo NAME,TYPE \"$root_source\" 2>/dev/null | while read -r name type; do [ \"$type\" = disk ] && printf \"%s\\n\" \"$name\"; done | sort -u)",
-    "echo __DANKA_PREFLIGHT__:lsblk_parent_done",
-    "set -- $disk; if [ \"$#\" -ne 1 ]; then disk=\"\"; fi",
-    "size=0; if [ -n \"$disk\" ]; then size=$(timeout 5 lsblk -bdrn -o SIZE \"$disk\" 2>/dev/null || echo 0); fi",
-    "echo __DANKA_PREFLIGHT__:disk_size_done",
-    "ram=$(awk '/MemTotal:/ {print $2*1024}' /proc/meminfo)",
+    "export LC_ALL=C",
+    "root_source=$(findmnt -n -o SOURCE -T /)",
+    "root_source=\${root_source%%\\[*}",
+    'case "$root_source" in /dev/*) ;; *) exit 1 ;; esac',
+    'disks=$(lsblk -srnpo NAME,TYPE "$root_source" | awk \'$2 == "disk" {print $1}\' | sort -u)',
+    '[ "$(printf "%s\\n" "$disks" | wc -l)" -eq 1 ] && [ -n "$disks" ]',
+    'disk_bytes=$(lsblk -bdrn -o SIZE "$disks")',
+    'direct=0; [ -b "$disks" ] && direct=1 || true',
+    'printf "__DANKA_INSTALL_DISK__:%s:%s:%s\\n" "$disks" "$disk_bytes" "$direct"',
+  ].join("\n");
+  const diskOutput = await execSsh(target, remoteShell, 20_000, onSshStage, undefined, diskScript);
+  const storage = parseInstallDiskProbe(diskOutput);
+  await onProbeStage?.("storage_verified");
+
+  const hardwareScript = [
+    "set -eu",
+    'if [ -d /sys/firmware/efi ]; then firmware=uefi; else firmware=bios; fi',
+    "virtualization=unknown",
+    "if command -v systemd-detect-virt >/dev/null 2>&1; then",
+    "  virtualization=$(systemd-detect-virt 2>/dev/null || true)",
+    "  virtualization=$(printf '%s' \"$virtualization\" | head -n 1 | tr '[:upper:]' '[:lower:]' | tr -cd '[:alnum:]_.-')",
+    "  [ -n \"$virtualization\" ] || virtualization=unknown",
+    "fi",
+    "if [ \"$virtualization\" = unknown ] && [ -d /proc/vz ]; then virtualization=openvz; fi",
+    "if [ \"$virtualization\" = unknown ] && [ -r /proc/1/environ ] && grep -aq 'container=lxc' /proc/1/environ; then virtualization=lxc; fi",
+    "ram=$(awk '/MemTotal:/ {printf \"%.0f\", $2*1024}' /proc/meminfo)",
     "cpu=$(nproc)",
     "arch=$(uname -m)",
-    "echo __DANKA_PREFLIGHT__:cpu_memory_done",
-    "region=$(curl -fsS --max-time 2 http://169.254.169.254/metadata/v1/region 2>/dev/null | tr -cd '[:alnum:]_-')",
+    "region=$(curl -fsS --max-time 2 http://169.254.169.254/metadata/v1/region 2>/dev/null | tr -cd '[:alnum:]_-') || true",
     "tools=1; command -v curl >/dev/null 2>&1 || tools=0; command -v bash >/dev/null 2>&1 || tools=0",
-    "direct=0; [ -n \"$disk\" ] && [ -b \"$disk\" ] && direct=1 || true",
-    "echo __DANKA_PREFLIGHT__:tools_checked",
-    "echo __DANKA_PREFLIGHT__:metadata_done",
-    "echo __DANKA_PREFLIGHT__:complete",
-    "printf '%s\\n' \"{\\\"firmware\\\":\\\"$firmware\\\",\\\"diskBytes\\\":$size,\\\"ramBytes\\\":$ram,\\\"cpuCores\\\":$cpu,\\\"architecture\\\":\\\"$arch\\\",\\\"region\\\":\\\"$region\\\",\\\"rootDisk\\\":\\\"$disk\\\",\\\"directDisk\\\":\\\"$direct\\\",\\\"toolsReady\\\":\\\"$tools\\\"}\"",
-  ].join("\n"), 30_000, onSshStage, onOutput);
-  return parsePreflight(raw);
+    'printf "__DANKA_BOOT_MODE__:%s\\n" "$firmware"',
+    'printf "__DANKA_VIRTUALIZATION__:%s\\n" "$virtualization"',
+    'printf "__DANKA_HARDWARE__:%s:%s:%s:%s:%s\\n" "$ram" "$cpu" "$arch" "$region" "$tools"',
+  ].join("\n");
+  const hardwareOutput = await execSsh(target, remoteShell, 20_000, onSshStage, undefined, hardwareScript);
+  const hardware = parseHardwareProbe(hardwareOutput);
+  await onProbeStage?.("hardware_verified");
+
+  return {
+    firmware: hardware.firmware,
+    diskBytes: storage.diskBytes,
+    ramBytes: hardware.ramBytes,
+    cpuCores: hardware.cpuCores,
+    architecture: hardware.architecture,
+    region: hardware.region,
+    rootDisk: storage.rootDisk,
+    directDisk: storage.directDisk,
+    toolsReady: hardware.toolsReady,
+  };
 }
 
 export function imageForFirmware(image: { biosUrl: string; uefiUrl: string }, firmware: "bios" | "uefi"): string {
@@ -160,6 +231,7 @@ export function checkImageCompatibility(image: { minStorageGB: number; minRamGB:
   if (preflight.diskBytes < image.minStorageGB * 1024 ** 3) failures.push("Storage is below image requirement.");
   if (!ramMeetsMinimum(preflight.ramBytes, image.minRamGB)) failures.push("RAM is below image requirement (allowing 10% for system-reserved memory).");
   if (preflight.cpuCores < image.minCpuCores) failures.push("CPU cores are below image requirement.");
+  if (!preflight.toolsReady) failures.push("Required installer tools curl/bash are not available on the VPS.");
   if (image.architecture !== "any" && image.architecture !== preflight.architecture && !(image.architecture === "x64" && ["x86_64", "amd64"].includes(preflight.architecture))) {
     failures.push("CPU architecture is incompatible.");
   }
@@ -238,14 +310,8 @@ export async function installVps(orderId: string, report: (progress: number, ste
           },
           async (stage) => {
             const labels: Record<string, string> = {
-              start: "Starting VPS hardware probe",
-              firmware_detected: "Detected BIOS/UEFI mode",
-              findmnt_done: "Root mount source read successfully",
-              lsblk_parent_done: "Parent block disk lookup completed",
-              disk_size_done: "Disk capacity read successfully",
-              cpu_memory_done: "RAM, CPU and architecture read successfully",
-              metadata_done: "Provider region probe completed",
-              complete: "Hardware probe completed; validating result",
+              storage_verified: "Root backing disk and capacity verified",
+              hardware_verified: "BIOS/UEFI, virtualization, RAM and CPU verified",
             };
             await reportStep(8, "ssh_preflight", labels[stage] ?? ("Hardware probe stage: " + stage));
           },
