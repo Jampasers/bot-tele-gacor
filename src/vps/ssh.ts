@@ -11,6 +11,9 @@ export interface SshTarget {
   password?: string;
 }
 
+export type SshProgressStage = "tcp_connect" | "ssh_handshake" | "remote_command";
+export type SshProgressCallback = (stage: SshProgressStage) => void | Promise<void>;
+
 function errorCode(error: unknown): string {
   if (!error || typeof error !== "object" || !("code" in error)) return "";
   return String((error as { code?: unknown }).code ?? "");
