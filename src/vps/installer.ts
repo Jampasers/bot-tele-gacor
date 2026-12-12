@@ -382,13 +382,23 @@ const script = [
     "echo '[danka] Patching reinstall.sh and initrd transformer'",
     patchReinstallScript,
     "export rdp_bootstrap_b64",
+    "installer_started_at=$(date +%s)",
+    "echo __DANKA_REINSTALL_PHASE__:start",
     "echo '[danka] Running reinstall.sh; preparing boot files'",
     'bash /root/reinstall.sh dd \\',
     '  --target-disk "$disk" \\',
     '  --img "$image" \\',
     '  --username administrator \\',
     '  --rdp-port 3389 \\',
-    '  --password "$installer_password" </dev/null',
+    '  --password "$installer_password" </dev/null &',
+    'reinstall_pid=$!',
+    'while kill -0 "$reinstall_pid" 2>/dev/null; do',
+    '  reinstall_elapsed=$(( $(date +%s) - installer_started_at ))',
+    '  printf "__DANKA_REINSTALL_HEARTBEAT__:%s\\n" "$reinstall_elapsed"',
+    '  sleep 15',
+    'done',
+    'wait "$reinstall_pid"',
+
     'touch "$state/prepared"',
     "trap - EXIT",
     "echo __DANKA_PREPARED__",
@@ -408,6 +418,20 @@ const script = [
     const parts = (outputBuffer + chunk).split(/[\r\n]+/);
     outputBuffer = parts.pop() ?? "";
     for (const part of parts) {
+      const line = part.trim();
+      const heartbeatMatch = /^__DANKA_REINSTALL_HEARTBEAT__:([0-9]+)$/.exec(line);
+      if (heartbeatMatch) {
+        void reportStep(
+          12,
+          "installer_prepare",
+          "reinstall.sh masih berjalan (" + Number(heartbeatMatch[1]) + " detik). Menunggu installer selesai.",
+        );
+        continue;
+      }
+      if (line === "__DANKA_REINSTALL_PHASE__:start") {
+        void reportStep(12, "installer_prepare", "reinstall.sh started; preparing Windows boot files");
+        continue;
+      }
       const safeLine = sanitizeInstallerOutput(part);
       if (safeLine) lastRemoteLine = safeLine;
     }
@@ -422,7 +446,7 @@ const script = [
 
   let result: string;
   try {
-    result = await execSsh(target, "bash -lc " + shell(script), 15 * 60_000, undefined, onInstallerOutput);
+    result = await execSsh(target, "bash -lc " + shell(script), 45 * 60_000, undefined, onInstallerOutput);
   } catch (error: unknown) {
     const finalLine = sanitizeInstallerOutput(outputBuffer);
     if (finalLine) lastRemoteLine = finalLine;
