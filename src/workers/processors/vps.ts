@@ -42,7 +42,7 @@ export function startVpsWorker(connection: Redis, bot: Bot<AdminContext>): Worke
     processor: async (payload) => {
       if (!("vpsInstallOrderId" in payload)) return;
       const orderId = payload.vpsInstallOrderId;
-      const order = await VpsInstallOrderModel.findById(orderId).lean();
+      const order = await VpsInstallOrderModel.findById(orderId).populate("userId", "telegramId").lean();
       if (!order) return;
 
       // A worker restart can return a stalled BullMQ job to the queue. Resume only
@@ -79,13 +79,9 @@ export function startVpsWorker(connection: Redis, bot: Bot<AdminContext>): Worke
             activeTimelineStep = step;
             activeTimelineStartedAt = now;
           }
-          await VpsInstallOrderModel.updateOne(
-            { _id: orderId },
-            { $set: { currentStep: step, progress }, $push: { logs: log } },
-          );
-          const current = await VpsInstallOrderModel.findById(orderId).select("userId imageName sshHost progress currentStep").populate("userId", "telegramId").lean();
-          if (!current) return;
-          const user = current.userId as unknown as { telegramId?: string } | undefined;
+          // Do not put Telegram progress behind MongoDB. A stalled Mongo query
+          // previously prevented every installer heartbeat from being delivered.
+          const user = order.userId as unknown as { telegramId?: string } | undefined;
           const progressNoticeKey = progress + ":" + step;
           const isMilestone = [5, 6, 7, 8, 12, 42, 55, 78, 84, 88].includes(progress);
           const shouldNotify = isMilestone && (
@@ -95,16 +91,23 @@ export function startVpsWorker(connection: Redis, bot: Bot<AdminContext>): Worke
           if (user?.telegramId && shouldNotify) {
             lastProgressNoticeAt = now;
             lastProgressNoticeKey = progressNoticeKey;
-            const targetHost = current.sshHost || order.sshHost || "unknown";
-            await bot.api.sendMessage(
+            const targetHost = order.sshHost || "unknown";
+            void bot.api.sendMessage(
               Number(user.telegramId),
-              "🖥️ VPS INSTALL\n\nImage: " + current.imageName +
+              "🖥️ VPS INSTALL\n\nImage: " + order.imageName +
               "\nTarget: " + targetHost +
               "\nProgress: " + progress + "%" +
               "\nStep: " + step +
               "\n\n" + log,
             ).catch(() => undefined);
           }
+
+          // Persist progress asynchronously; never let a slow database write
+          // block SSH command execution or the next heartbeat.
+          void VpsInstallOrderModel.updateOne(
+            { _id: orderId },
+            { $set: { currentStep: step, progress }, $push: { logs: log } },
+          ).catch(() => undefined);
         });
 
         await VpsInstallOrderModel.updateOne(
