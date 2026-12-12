@@ -7,7 +7,7 @@ const defaults = [
   ["windows-server", "Windows Server 2022", "https://dl.lamp.sh/vhd/en-us_win2022.xz", "https://dl.lamp.sh/vhd/en-us_win2022_uefi.xz", 30000, 64, 2, 1],
   ["windows-client", "Windows 10", "https://dl.lamp.sh/vhd/en-us_windows10_ltsc.xz", "https://dl.lamp.sh/vhd/en-us_win10_ltsc_uefi.xz", 20000, 32, 2, 1],
   ["windows-client", "Windows 10 GS (Ghost Spectre)", "https://windows.dankastur.com/w10gs-bios.vhd.zst", "https://windows.dankastur.com/w10gs-uefi.vhdx.zst", 25000, 64, 2, 1],
-  ["windows-client", "Windows 11", "https://dl.lamp.sh/vhd/en-us_win11_ltsc.xz", "https://dl.lamp.sh/vhd/en-us_win11_ltsc_uefi.xz", 25000, 64, 2, 1],
+  ["windows-client", "Windows 11", "https://dl.lamp.sh/vhd/en-us_win11_22h2.xz", "https://dl.lamp.sh/vhd/en-us_win11_22h2_uefi.xz", 25000, 64, 2, 1],
   ["windows-client", "Windows 11 GS (Ghost Spectre)", "https://windows.dankastur.com/w11gs-bios.vhd.zst", "https://windows.dankastur.com/w11gs-uefi.vhdx.zst", 30000, 64, 2, 1],
 ] as const;
 
