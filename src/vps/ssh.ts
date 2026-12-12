@@ -172,7 +172,7 @@ export async function execSsh(
         // Report this stage only after the server has accepted the exec channel.
         // Previously it was emitted before client.exec(), which made 8% look
         // like hardware probing had started when it had not.
-        void onStage?.("remote_command").catch(() => undefined);
+        void Promise.resolve(onStage?.("remote_command")).catch(() => undefined);
         const collectOutput = (chunk: Buffer): void => {
           const value = chunk.toString("utf8");
           output += value;
