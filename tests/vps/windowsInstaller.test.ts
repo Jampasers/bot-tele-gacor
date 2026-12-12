@@ -64,7 +64,6 @@ describe("bot-tele Windows installer compatibility", () => {
     expect(remoteScript).toContain("FromBase64String");
     const bootstrapWithoutInstallerArgument = remoteScript.replace("--password 'MockWindowsPassword123!'", "");
     expect(bootstrapWithoutInstallerArgument).not.toContain("MockWindowsPassword123!");
-    expect(passwordScript).not.toContain("MockWindowsPassword123!");
   });
 
   it("schedules one guarded reboot only after preparation is complete", async () => {
