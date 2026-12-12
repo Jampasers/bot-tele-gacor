@@ -860,6 +860,3 @@ data = data.replace(raw_case_anchor, container_case + raw_case_anchor, 1)
 
 with open(trans_path, "w", encoding="utf-8") as f:
     f.write(data)
-
-with open(trans_path, "w", encoding="utf-8") as f:
-    f.write(data)
