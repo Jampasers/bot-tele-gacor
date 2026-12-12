@@ -251,6 +251,8 @@ const script = [
     "chmod 700 /root/reinstall.sh /root/reinstall-patch.py",
     "if ! command -v python3 >/dev/null 2>&1; then if command -v apt-get >/dev/null 2>&1; then export DEBIAN_FRONTEND=noninteractive; apt-get update -qq && apt-get install -y python3; elif command -v apk >/dev/null 2>&1; then apk add --no-cache python3; else echo \"python3 is required for Windows bootstrap patching\" >&2; exit 1; fi; fi",
     patchReinstallScript,
+  ].join("\n");
+
   const result = await execSsh(target, "bash -lc " + shell(script), 15 * 60_000);
   if (result.includes("__DANKA_RUNNING__")) throw new Error("Installer preparation is already running for this order.");
   if (!result.includes("__DANKA_PREPARED__")) throw new Error("reinstall.sh did not confirm that the Windows installer was prepared.");
