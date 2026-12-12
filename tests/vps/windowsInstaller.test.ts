@@ -55,8 +55,9 @@ describe("bot-tele Windows installer compatibility", () => {
     });
     expect(result.state).toBe("prepared");
     expect(remoteScript).toContain("6a0a2c9b3c678728fe63bc8bbb0ab82c86717830");
-    expect(remoteScript).toContain("Microsoft .*Virtual Hard Disk/raw");
-    expect(remoteScript).toContain("Microsoft VHD recognized as raw disk image");
+    expect(remoteScript).toContain("Microsoft Disk Image Virtual Server or Virtual PC/raw");
+    expect(remoteScript).toContain("Microsoft Virtual Hard Disk image/raw");
+    expect(remoteScript).toContain("Microsoft VHD signature recognized as raw disk image");
     expect(remoteScript).toContain("windows-set-admin-password.ps1");
     expect(remoteScript).toContain("windows-fix-rdp.bat");
     expect(remoteScript).toContain("LocalGPO");
