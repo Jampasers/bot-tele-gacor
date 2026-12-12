@@ -492,7 +492,8 @@ const script = [
     '(sleep 2 && reboot) >/dev/null 2>&1 &',
     "echo __DANKA_REBOOT_SCHEDULED__",
   ].join("\n");
-  const rebootResult = await execSsh(target, "bash -lc " + shell(reboot), 20_000);
+  const rebootShell = target.username === "root" ? "bash -s" : "sudo -n bash -s";
+  const rebootResult = await execSsh(target, rebootShell, 20_000, undefined, undefined, reboot);
   if (!rebootResult.includes("__DANKA_REBOOT_SCHEDULED__") && !rebootResult.includes("__DANKA_REBOOT_ALREADY__")) {
     throw new Error("Installer was prepared, but reboot could not be confirmed.");
   }
