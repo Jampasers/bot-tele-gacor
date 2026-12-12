@@ -292,7 +292,7 @@ export async function installVps(orderId: string, report: (progress: number, ste
       void reportStep(
         8,
         "ssh_preflight",
-        "SSH authenticated; hardware probe is still running (" + elapsedSeconds + "s).",
+        "Read-only disk and hardware preflight is still running (" + elapsedSeconds + "s).",
       );
     }, 15_000);
     try {
@@ -316,8 +316,8 @@ export async function installVps(orderId: string, report: (progress: number, ste
             await reportStep(8, "ssh_preflight", labels[stage] ?? ("Hardware probe stage: " + stage));
           },
         ),
-        45_000,
-        "SSH hardware preflight exceeded 45 seconds. Remote findmnt/lsblk commands or SSH execution did not return.",
+        110_000,
+        "Read-only VPS preflight exceeded 110 seconds. Disk and hardware SSH probes did not return in time.",
       );
     } finally {
       clearInterval(preflightHeartbeat);
@@ -460,7 +460,6 @@ const script = [
     "echo '[danka] Patching reinstall.sh and initrd transformer'",
     patchReinstallScript,
     "export rdp_bootstrap_b64",
-    "installer_started_at=$(date +%s)",
     "echo '[danka] Running reinstall.sh; preparing boot files'",
     'bash /root/reinstall.sh dd \\',
     '  --target-disk "$disk" \\',
