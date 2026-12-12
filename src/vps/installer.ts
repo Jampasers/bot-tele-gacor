@@ -135,7 +135,13 @@ export async function installVps(orderId: string, report: (progress: number, ste
       activeTimelineStep = step;
       activeTimelineStartedAt = now;
     }
-    await report(progress, step, log);
+    // Progress reporting must never be able to block the actual installer.
+    // Mongo/Telegram/API stalls previously left the UI frozen at 5% (ssh_check)
+    // even though the SSH timeout itself was bounded.
+    await Promise.race([
+      report(progress, step, log),
+      new Promise<void>((resolve) => setTimeout(resolve, 5_000)),
+    ]).catch(() => undefined);
   };
   const finishTimeline = (): VpsInstallTimelineItem[] => {
     if (activeTimelineStep !== null) {
