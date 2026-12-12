@@ -246,6 +246,16 @@ efi_replacement = '        if is_efi && [ "$img_type" != "vhd" ] && [ "$img_type
 if text.count(efi_anchor) != 1:
     raise SystemExit("Unable to safely skip raw-sector EFI probe for VHD containers")
 text = text.replace(efi_anchor, efi_replacement, 1)
+
+# The upstream curl wrapper limits connection setup but not a stalled transfer.
+# Abort a transfer that cannot sustain 1 KiB/s for 60 seconds so preparation
+# fails with a useful curl error instead of waiting indefinitely.
+curl_anchor = 'if command curl --connect-timeout 10 -f "$@"; then\n'
+curl_replacement = 'if command curl --connect-timeout 10 --speed-time 60 --speed-limit 1024 -f "$@"; then\n'
+if text.count(curl_anchor) != 1:
+    raise SystemExit("Unable to safely add a low-speed timeout to reinstall.sh downloads")
+text = text.replace(curl_anchor, curl_replacement, 1)
+
 runtime_trans_anchor = "    curl -Lo $initrd_dir/trans.sh $confhome/trans.sh\n"
 if text.count(runtime_trans_anchor) != 1:
     raise SystemExit("Unable to locate trans.sh download line in reinstall.sh")
