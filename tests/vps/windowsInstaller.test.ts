@@ -60,10 +60,12 @@ describe("bot-tele Windows installer compatibility", () => {
     expect(remoteScript).toContain("LocalGPO");
     expect(remoteScript).toContain("bot-tele-password-ready");
     expect(remoteScript).toContain("--target-disk '/dev/vda'");
-    expect(remoteScript).toContain("--password 'MockWindowsPassword123!'");
-    expect(remoteScript).toContain("FromBase64String");
-    const bootstrapWithoutInstallerArgument = remoteScript.replace("--password 'MockWindowsPassword123!'", "");
-    expect(bootstrapWithoutInstallerArgument).not.toContain("MockWindowsPassword123!");
+    const password = "MockWindowsPassword123!";
+    expect(remoteScript).toContain("installer_password='" + password + "'");
+    const remoteScriptWithoutInstallerVariable = remoteScript.replace("installer_password='" + password + "'", "");
+    expect(remoteScriptWithoutInstallerVariable).not.toContain(password);
+    const encodedPassword = Buffer.from(password, "utf8").toString("base64");
+    expect(remoteScript).toContain("FromBase64String('" + encodedPassword + "')");
   });
 
   it("schedules one guarded reboot only after preparation is complete", async () => {
