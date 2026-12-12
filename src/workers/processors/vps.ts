@@ -103,7 +103,9 @@ export function startVpsWorker(connection: Redis, bot: Bot<AdminContext>): Worke
               "\nStep: " + step +
               "\n\n" + log;
             telegramProgressQueue = telegramProgressQueue
-              .then(() => bot.api.sendMessage(Number(user.telegramId), message))
+              .then(async () => {
+                await bot.api.sendMessage(Number(user.telegramId), message);
+              })
               .catch(() => undefined);
           }
 
