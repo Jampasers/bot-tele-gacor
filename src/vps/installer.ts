@@ -225,6 +225,7 @@ password_line = '''    save_password $initrd_dir/configs
 text = text.replace(password_anchor, password_line, 1)
 
 reinstall_path.write_text(text, encoding="utf-8")
+PY
 `;
 
 const script = [
