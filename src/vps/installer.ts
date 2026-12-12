@@ -58,7 +58,7 @@ export function parsePreflight(raw: string): VpsPreflight {
   // SSH progress markers share the command output stream with the final JSON.
   // Ignore those marker lines and parse only the one-line JSON payload.
   const lines = raw
-    .split(/\\r?\\n/)
+    .split(/\r?\n/)
     .map((line) => line.trim())
     .filter((line) => line && !/^__DANKA_PREFLIGHT__:[a-z_]+$/.test(line));
   let jsonLine: string | undefined;
