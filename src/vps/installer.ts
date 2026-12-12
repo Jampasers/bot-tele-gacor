@@ -1,134 +1,3 @@
-import { randomBytes } from "node:crypto";
-import { lookup } from "node:dns/promises";
-import { spawn } from "node:child_process";
-import net from "node:net";
-import { VpsImageModel, VpsInstallOrderModel } from "../database/models/index.js";
-import { decryptSecret } from "./crypto.js";
-import { execSsh, type SshProgressStage, type SshTarget } from "./ssh.js";
-
-export interface VpsPreflight {
-  firmware: "bios" | "uefi";
-  diskBytes: number;
-  ramBytes: number;
-  cpuCores: number;
-  architecture: string;
-  region: string;
-  rootDisk: string;
-  directDisk: boolean;
-  toolsReady: boolean;
-}
-
-export interface VpsInstallTimelineItem {
-  step: string;
-  durationMs: number;
-}
-
-function shell(value: string): string {
-  return "'" + value.replaceAll("'", "'\\''") + "'";
-}
-
-function sanitizeInstallerOutput(value: string): string {
-  const line = value
-    .replace(/\u001b\[[0-9;]*m/g, "")
-    .replace(/\x1B\[[0-?]*[ -/]*[@-~]/g, "")
-    .replace(/https?:\/\/\S+/gi, "[URL]")
-    .replace(/\s+/g, " ")
-    .trim();
-  if (!line || /password|passwd|rdp_bootstrap|installer_password|secret|token|api[_-]?key/i.test(line)) return "";
-  return line.slice(-220);
-}
-
-function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(message)), timeoutMs);
-    promise.then(
-      (value) => {
-        clearTimeout(timer);
-        resolve(value);
-      },
-      (error: unknown) => {
-        clearTimeout(timer);
-        reject(error);
-      },
-    );
-  });
-}
-
-export function parsePreflight(raw: string): VpsPreflight {
-  // SSH progress markers share the command output stream with the final JSON.
-  // Ignore those marker lines and parse only the one-line JSON payload.
-  const lines = raw
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter((line) => line && !/^__DANKA_PREFLIGHT__:[a-z_]+$/.test(line));
-  let jsonLine: string | undefined;
-  for (const line of lines) {
-    if (line.startsWith("{") && line.endsWith("}")) jsonLine = line;
-  }
-  if (!jsonLine) {
-    throw new Error("VPS hardware preflight did not return a JSON result.");
-  }
-
-  let data: Record<string, string>;
-  try {
-    data = JSON.parse(jsonLine) as Record<string, string>;
-  } catch {
-    throw new Error("VPS hardware preflight returned malformed JSON after excluding progress markers.");
-  }
-  const diskBytes = Number(data.diskBytes);
-  const ramBytes = Number(data.ramBytes);
-  const cpuCores = Number(data.cpuCores);
-  if (!Number.isSafeInteger(diskBytes) || diskBytes < 1 || !Number.isSafeInteger(ramBytes) || ramBytes < 1 || !Number.isSafeInteger(cpuCores) || cpuCores < 1) {
-    throw new Error("VPS hardware information is invalid");
-  }
-  return {
-    firmware: data.firmware === "uefi" ? "uefi" : "bios",
-    diskBytes,
-    ramBytes,
-    cpuCores,
-    architecture: data.architecture ?? "unknown",
-    region: data.region ?? "",
-    rootDisk: data.rootDisk ?? "",
-    directDisk: data.directDisk === "1",
-    toolsReady: data.toolsReady === "1",
-  };
-}
-
-export async function preflightVps(
-  target: SshTarget,
-  onSshStage?: (stage: SshProgressStage) => Promise<void>,
-  onProbeStage?: (stage: string) => Promise<void>,
-): Promise<VpsPreflight> {
-  let outputBuffer = "";
-  const onOutput = (chunk: string): void => {
-    const parts = (outputBuffer + chunk).split(/[\r\n]+/);
-    outputBuffer = parts.pop() ?? "";
-    for (const part of parts) {
-      const match = /^__DANKA_PREFLIGHT__:([a-z_]+)$/.exec(part.trim());
-      if (match && onProbeStage) void onProbeStage(match[1]).catch(() => undefined);
-    }
-  };
-  const raw = await execSsh(target, [
-    "set -eu",
-    "echo __DANKA_PREFLIGHT__:start",
-    "firmware=\"bios\"; test -d /sys/firmware/efi && firmware=\"uefi\" || true",
-    "echo __DANKA_PREFLIGHT__:firmware_detected",
-    "root_source=$(timeout 5 findmnt -n -o SOURCE -T / || true)",
-    "echo __DANKA_PREFLIGHT__:findmnt_done",
-    "root_source=${root_source%%\\[*}",
-    "disk=$(timeout 5 lsblk -srnpo NAME,TYPE \"$root_source\" 2>/dev/null | while read -r name type; do [ \"$type\" = disk ] && printf \"%s\\n\" \"$name\"; done | sort -u)",
-    "echo __DANKA_PREFLIGHT__:lsblk_parent_done",
-    "set -- $disk; if [ \"$#\" -ne 1 ]; then disk=\"\"; fi",
-    "size=0; if [ -n \"$disk\" ]; then size=$(timeout 5 lsblk -bdrn -o SIZE \"$disk\" 2>/dev/null || echo 0); fi",
-    "echo __DANKA_PREFLIGHT__:disk_size_done",
-    "ram=$(awk '/MemTotal:/ {print $2*1024}' /proc/meminfo)",
-    "cpu=$(nproc)",
-    "arch=$(uname -m)",
-    "echo __DANKA_PREFLIGHT__:cpu_memory_done",
-    "region=$(curl -fsS --max-time 2 http://169.254.169.254/metadata/v1/region 2>/dev/null | tr -cd '[:alnum:]_-')",
-    "tools=1; command -v curl >/dev/null 2>&1 || tools=0; command -v bash >/dev/null 2>&1 || tools=0",
-    "direct=0; [ -n \"$disk\" ] && [ -b \"$disk\" ] && direct=1 || true",
-    "echo __DANKA_PREFLIGHT__:tools_checked",
     "region=$(curl -fsS --max-time 2 http://169.254.169.254/metadata/v1/region 2>/dev/null | tr -cd '[:alnum:]_-')",
     "echo __DANKA_PREFLIGHT__:metadata_done",
     "echo __DANKA_PREFLIGHT__:complete",
@@ -370,20 +239,36 @@ const script = [
     '  if [ -f "$state/failed" ]; then rm -f "$state/failed"; else echo __DANKA_RUNNING__; exit 0; fi',
     "fi",
     "trap 'touch \"$state/failed\"' EXIT",
+    'run_with_heartbeat() {',
+    '  phase="$1"; shift',
+    '  started=$(date +%s)',
+    '  "$@" &',
+    '  child=$!',
+    '  while kill -0 "$child" 2>/dev/null; do',
+    '    elapsed=$(( $(date +%s) - started ))',
+    '    printf "__DANKA_PREPARE_HEARTBEAT__:%s:%s\\n" "$phase" "$elapsed"',
+    '    sleep 15',
+    '  done',
+    '  wait "$child"',
+    '}',
+    "echo __DANKA_PREPARE__:download_reinstall",
     "echo '[danka] Downloading pinned reinstall.sh'",
-    'curl --connect-timeout 20 --max-time 180 -fLo /root/reinstall.sh "https://raw.githubusercontent.com/bin456789/reinstall/$installer_commit/reinstall.sh"',
+    'run_with_heartbeat download_reinstall curl --connect-timeout 20 --max-time 180 -fLo /root/reinstall.sh "https://raw.githubusercontent.com/bin456789/reinstall/$installer_commit/reinstall.sh"',
+    "echo __DANKA_PREPARE__:download_patcher",
     "echo '[danka] Downloading pinned patcher'",
-    'curl --connect-timeout 20 --max-time 60 -fLo /root/reinstall-patch.py "https://raw.githubusercontent.com/Jampasers/bot-tele-gacor/$patch_commit/src/vps/reinstall-patch.py"',
+    'run_with_heartbeat download_patcher curl --connect-timeout 20 --max-time 60 -fLo /root/reinstall-patch.py "https://raw.githubusercontent.com/Jampasers/bot-tele-gacor/$patch_commit/src/vps/reinstall-patch.py"',
     'sed -i "/^confhome=/s|/main$|/$installer_commit|" /root/reinstall.sh',
     'sed -i "/^confhome_cn=/s|/main$|/$installer_commit|" /root/reinstall.sh',
     "sed -i 's/command curl --insecure /command curl /' /root/reinstall.sh",
     "chmod 700 /root/reinstall.sh /root/reinstall-patch.py",
     "if ! command -v python3 >/dev/null 2>&1; then if command -v apt-get >/dev/null 2>&1; then export DEBIAN_FRONTEND=noninteractive; echo '[danka] Installing python3 with apt'; timeout 240 apt-get -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o Acquire::Retries=1 update -qq && timeout 240 apt-get -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y python3; elif command -v apk >/dev/null 2>&1; then echo '[danka] Installing python3 with apk'; timeout 240 apk add --no-cache python3; else echo \"python3 is required for Windows bootstrap patching\" >&2; exit 1; fi; fi",
+    "echo __DANKA_PREPARE__:patch_reinstall",
     "echo '[danka] Patching reinstall.sh and initrd transformer'",
     patchReinstallScript,
     "export rdp_bootstrap_b64",
+    "echo __DANKA_PREPARE__:run_reinstall",
     "echo '[danka] Running reinstall.sh; preparing boot files'",
-    'bash /root/reinstall.sh dd \\',
+    'run_with_heartbeat reinstall bash /root/reinstall.sh dd \\',
     '  --target-disk "$disk" \\',
     '  --img "$image" \\',
     '  --username administrator \\',
@@ -391,6 +276,7 @@ const script = [
     '  --password "$installer_password" </dev/null',
     'touch "$state/prepared"',
     "trap - EXIT",
+    "echo __DANKA_PREPARE__:prepared",
     "echo __DANKA_PREPARED__",
   ].join("\n");
 
@@ -405,9 +291,37 @@ const script = [
   let outputBuffer = "";
   let lastRemoteLine = "";
   const onInstallerOutput = (chunk: string): void => {
-    const parts = (outputBuffer + chunk).split(/[\r\n]+/);
+    const parts = (outputBuffer + chunk).split(/[\\r\\n]+/);
     outputBuffer = parts.pop() ?? "";
     for (const part of parts) {
+      const line = part.trim();
+      const stage = /^__DANKA_PREPARE__:(download_reinstall|download_patcher|patch_reinstall|run_reinstall|prepared)$/.exec(line);
+      if (stage) {
+        const labels: Record<string, string> = {
+          download_reinstall: "Downloading pinned reinstall.sh",
+          download_patcher: "Downloading Danka installer patcher",
+          patch_reinstall: "Patching reinstall.sh and Windows bootstrap",
+          run_reinstall: "Running reinstall.sh; preparing Windows boot files",
+          prepared: "reinstall.sh preparation completed",
+        };
+        void reportStep(12, "installer_prepare", labels[stage[1]] ?? "Installer preparation stage changed");
+        continue;
+      }
+      const heartbeat = /^__DANKA_PREPARE_HEARTBEAT__:(download_reinstall|download_patcher|reinstall):([0-9]+)$/.exec(line);
+      if (heartbeat) {
+        const labels: Record<string, string> = {
+          download_reinstall: "Downloading pinned reinstall.sh",
+          download_patcher: "Downloading Danka installer patcher",
+          reinstall: "Running reinstall.sh; preparing Windows boot files",
+        };
+        const elapsed = Number(heartbeat[2]);
+        void reportStep(
+          12,
+          "installer_prepare",
+          (labels[heartbeat[1]] ?? "Installer preparation") + " (" + elapsed + "s)",
+        );
+        continue;
+      }
       const safeLine = sanitizeInstallerOutput(part);
       if (safeLine) lastRemoteLine = safeLine;
     }
@@ -422,7 +336,7 @@ const script = [
 
   let result: string;
   try {
-    result = await execSsh(target, "bash -lc " + shell(script), 15 * 60_000, undefined, onInstallerOutput);
+    result = await execSsh(target, "bash -lc " + shell(script), 45 * 60_000, undefined, onInstallerOutput);
   } catch (error: unknown) {
     const finalLine = sanitizeInstallerOutput(outputBuffer);
     if (finalLine) lastRemoteLine = finalLine;
