@@ -304,7 +304,11 @@ needle_line = next(
     ),
     None,
 )
-if "Microsoft .*Virtual Hard Disk/raw" in source:
+vhd_rules = (
+    "Microsoft Disk Image Virtual Server or Virtual PC/raw",
+    "Microsoft Virtual Hard Disk image/raw",
+)
+if all(rule in source for rule in vhd_rules):
     print("[PATCH] Microsoft VHD type compatibility already present")
 elif needle_line is None:
     raise SystemExit("Unsupported reinstall.sh: cannot locate file type normalizer")
@@ -312,10 +316,11 @@ else:
     newline = "\r\n" if needle_line.endswith("\r\n") else "\n"
     line = needle_line.rstrip("\r\n")
     replacement = line.rsplit("|", 1)[0].rstrip() + " \\" + newline
-    replacement += "        -e 's/^Microsoft .*Virtual Hard Disk/raw/i' |" + newline
+    replacement += "        -e 's/^Microsoft Disk Image Virtual Server or Virtual PC/raw/i' \\" + newline
+    replacement += "        -e 's/^Microsoft Virtual Hard Disk image/raw/i' |" + newline
     source = source.replace(needle_line, replacement, 1)
     path.write_text(source, encoding="utf-8")
-    print("[PATCH] Microsoft VHD recognized as raw disk image")
+    print("[PATCH] Microsoft VHD signature recognized as raw disk image")
 PY
 `;
 export interface WindowsInstallInput { ip: string; password: string; username?: string; windowsPassword: string; os: string; orderId: string; bootMode: WindowsBootMode; imageUrl: string; targetDisk?: string; installChrome?: boolean; wallpaperPath?: string; wallpaperBase64?: string; }
