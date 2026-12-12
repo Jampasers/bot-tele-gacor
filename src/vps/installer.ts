@@ -270,7 +270,7 @@ const script = [
     const diagnostic = result.trim().slice(-6000);
     throw new Error(
       "reinstall.sh returned without confirming installer preparation." +
-      (diagnostic ? "\\nLast remote output:\\n" + diagnostic : " Remote output was empty."),
+      (diagnostic ? "\nLast remote output:\n" + diagnostic : " Remote output was empty."),
     );
   }
 
