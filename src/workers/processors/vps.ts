@@ -66,7 +66,7 @@ export function startVpsWorker(connection: Redis, bot: Bot<AdminContext>): Worke
           const current = await VpsInstallOrderModel.findById(orderId).select("userId imageName sshHost progress currentStep").populate("userId", "telegramId").lean();
           if (!current) return;
           const user = current.userId as unknown as { telegramId?: string } | undefined;
-          if (user?.telegramId && ([5, 6, 7, 8, 42, 55, 78, 84, 88].includes(progress))) {
+          if (user?.telegramId && ([5, 6, 7, 8, 12, 42, 55, 78, 84, 88].includes(progress))) {
             const targetHost = current.sshHost || order.sshHost || "unknown";
             await bot.api.sendMessage(Number(user.telegramId), `🖥️ VPS INSTALL\n\nImage: ${current.imageName}\nTarget: ${targetHost}\nProgress: ${progress}%\nStep: ${step}\n\n${log}`).catch(() => undefined);
           }
