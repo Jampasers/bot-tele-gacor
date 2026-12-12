@@ -75,23 +75,44 @@ function parsePreflight(raw: string): VpsPreflight {
   };
 }
 
-export async function preflightVps(target: SshTarget, onSshStage?: (stage: SshProgressStage) => Promise<void>): Promise<VpsPreflight> {
+export async function preflightVps(
+  target: SshTarget,
+  onSshStage?: (stage: SshProgressStage) => Promise<void>,
+  onProbeStage?: (stage: string) => Promise<void>,
+): Promise<VpsPreflight> {
+  let outputBuffer = "";
+  const onOutput = (chunk: string): void => {
+    const parts = (outputBuffer + chunk).split(/[\r\n]+/);
+    outputBuffer = parts.pop() ?? "";
+    for (const part of parts) {
+      const match = /^__DANKA_PREFLIGHT__:([a-z_]+)$/.exec(part.trim());
+      if (match && onProbeStage) void onProbeStage(match[1]).catch(() => undefined);
+    }
+  };
   const raw = await execSsh(target, [
     "set -eu",
+    "echo __DANKA_PREFLIGHT__:start",
     "firmware=\"bios\"; test -d /sys/firmware/efi && firmware=\"uefi\" || true",
+    "echo __DANKA_PREFLIGHT__:firmware_detected",
     "root_source=$(timeout 5 findmnt -n -o SOURCE -T / || true)",
-    "root_source=${root_source%%\\[*}",
-    "disk=$(timeout 5 lsblk -srnpo NAME,TYPE \"$root_source\" 2>/dev/null | while read -r name type; do [ \"$type\" = \"disk\" ] && printf '%s\\n' \"$name\"; done | sort -u)",
+    "echo __DANKA_PREFLIGHT__:findmnt_done",
+    "root_source=${root_source%%\\\\[*}",
+    "disk=$(timeout 5 lsblk -srnpo NAME,TYPE \"$root_source\" 2>/dev/null | while read -r name type; do [ \"$type\" = disk ] && printf \"%s\\\\n\" \"$name\"; done | sort -u)",
+    "echo __DANKA_PREFLIGHT__:lsblk_parent_done",
     "set -- $disk; if [ \"$#\" -ne 1 ]; then disk=\"\"; fi",
     "size=0; if [ -n \"$disk\" ]; then size=$(timeout 5 lsblk -bdrn -o SIZE \"$disk\" 2>/dev/null || echo 0); fi",
+    "echo __DANKA_PREFLIGHT__:disk_size_done",
     "ram=$(awk '/MemTotal:/ {print $2*1024}' /proc/meminfo)",
     "cpu=$(nproc)",
     "arch=$(uname -m)",
+    "echo __DANKA_PREFLIGHT__:cpu_memory_done",
     "region=$(curl -fsS --max-time 2 http://169.254.169.254/metadata/v1/region 2>/dev/null | tr -cd '[:alnum:]_-')",
+    "echo __DANKA_PREFLIGHT__:metadata_done",
     "tools=1; command -v curl >/dev/null 2>&1 || tools=0; command -v bash >/dev/null 2>&1 || tools=0",
     "direct=0; [ -n \"$disk\" ] && [ -b \"$disk\" ] && direct=1 || true",
-    "printf '{\"firmware\":\"%s\",\"diskBytes\":%s,\"ramBytes\":%s,\"cpuCores\":%s,\"architecture\":\"%s\",\"region\":\"%s\",\"rootDisk\":\"%s\",\"directDisk\":\"%s\",\"toolsReady\":\"%s\"}\\n' \"$firmware\" \"$size\" \"$ram\" \"$cpu\" \"$arch\" \"$region\" \"$disk\" \"$direct\" \"$tools\"",
-  ].join("\n"), 30_000, onSshStage);
+    "echo __DANKA_PREFLIGHT__:complete",
+    "printf '{\\\"firmware\\\":\\\"%s\\\",\\\"diskBytes\\\":%s,\\\"ramBytes\\\":%s,\\\"cpuCores\\\":%s,\\\"architecture\\\":\\\"%s\\\",\\\"region\\\":\\\"%s\\\",\\\"rootDisk\\\":\\\"%s\\\",\\\"directDisk\\\":\\\"%s\\\",\\\"toolsReady\\\":\\\"%s\\\"}\\\\n' \"$firmware\" \"$size\" \"$ram\" \"$cpu\" \"$arch\" \"$region\" \"$disk\" \"$direct\" \"$tools\"",
+  ].join("\\n"), 30_000, onSshStage, onOutput);
   return parsePreflight(raw);
 }
 
@@ -178,15 +199,31 @@ export async function installVps(orderId: string, report: (progress: number, ste
     }, 15_000);
     try {
       preflight = await withTimeout(
-        preflightVps(target, async (stage) => {
-          if (stage === "tcp_connect") {
-            await reportStep(6, "ssh_tcp", `Checking TCP SSH at ${target.host}:${target.port}`);
-          } else if (stage === "ssh_handshake") {
-            await reportStep(7, "ssh_handshake", "TCP port is reachable; authenticating SSH credentials");
-          } else {
-            await reportStep(8, "ssh_preflight", "SSH authenticated; reading VPS hardware and boot configuration");
-          }
-        }),
+        preflightVps(
+          target,
+          async (stage) => {
+            if (stage === "tcp_connect") {
+              await reportStep(6, "ssh_tcp", `Checking TCP SSH at ${target.host}:${target.port}`);
+            } else if (stage === "ssh_handshake") {
+              await reportStep(7, "ssh_handshake", "TCP port is reachable; authenticating SSH credentials");
+            } else {
+              await reportStep(8, "ssh_preflight", "SSH authenticated; reading VPS hardware and boot configuration");
+            }
+          },
+          async (stage) => {
+            const labels: Record<string, string> = {
+              start: "Starting VPS hardware probe",
+              firmware_detected: "Detected BIOS/UEFI mode",
+              findmnt_done: "Root mount source read successfully",
+              lsblk_parent_done: "Parent block disk lookup completed",
+              disk_size_done: "Disk capacity read successfully",
+              cpu_memory_done: "RAM, CPU and architecture read successfully",
+              metadata_done: "Provider region probe completed",
+              complete: "Hardware probe completed; validating result",
+            };
+            await reportStep(8, "ssh_preflight", labels[stage] ?? ("Hardware probe stage: " + stage));
+          },
+        ),
         45_000,
         "SSH hardware preflight exceeded 45 seconds. Remote findmnt/lsblk commands or SSH execution did not return.",
       );
