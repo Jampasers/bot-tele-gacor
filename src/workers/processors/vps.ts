@@ -65,6 +65,8 @@ export function startVpsWorker(connection: Redis, bot: Bot<AdminContext>): Worke
         );
       }
       const installStartedAt = Date.now();
+      let lastProgressNoticeAt = 0;
+      let lastProgressNoticeKey = "";
 
       try {
         const timeline: Array<{ step: string; durationMs: number }> = [];
@@ -84,9 +86,17 @@ export function startVpsWorker(connection: Redis, bot: Bot<AdminContext>): Worke
           const current = await VpsInstallOrderModel.findById(orderId).select("userId imageName sshHost progress currentStep").populate("userId", "telegramId").lean();
           if (!current) return;
           const user = current.userId as unknown as { telegramId?: string } | undefined;
-          if (user?.telegramId && ([5, 6, 7, 8, 12, 42, 55, 78, 84, 88].includes(progress))) {
+          const progressNoticeKey = progress + ":" + step;
+          const isMilestone = [5, 6, 7, 8, 12, 42, 55, 78, 84, 88].includes(progress);
+          const shouldNotify = isMilestone && (
+            progressNoticeKey !== lastProgressNoticeKey ||
+            now - lastProgressNoticeAt >= 60_000
+          );
+          if (user?.telegramId && shouldNotify) {
+            lastProgressNoticeAt = now;
+            lastProgressNoticeKey = progressNoticeKey;
             const targetHost = current.sshHost || order.sshHost || "unknown";
-            await bot.api.sendMessage(Number(user.telegramId), `🖥️ VPS INSTALL\n\nImage: ${current.imageName}\nTarget: ${targetHost}\nProgress: ${progress}%\nStep: ${step}\n\n${log}`).catch(() => undefined);
+            await bot.api.sendMessage(Number(user.telegramId), \`🖥️ VPS INSTALL\n\nImage: \${current.imageName}\nTarget: \${targetHost}\nProgress: \${progress}%\nStep: \${step}\n\n\${log}\`).catch(() => undefined);
           }
         });
 
