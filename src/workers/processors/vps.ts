@@ -67,6 +67,7 @@ export function startVpsWorker(connection: Redis, bot: Bot<AdminContext>): Worke
       const installStartedAt = Date.now();
       let lastProgressNoticeAt = 0;
       let lastProgressNoticeKey = "";
+      let telegramProgressQueue: Promise<void> = Promise.resolve();
 
       try {
         const timeline: Array<{ step: string; durationMs: number }> = [];
@@ -95,14 +96,15 @@ export function startVpsWorker(connection: Redis, bot: Bot<AdminContext>): Worke
             lastProgressNoticeAt = now;
             lastProgressNoticeKey = progressNoticeKey;
             const targetHost = order.sshHost || "unknown";
-            void bot.api.sendMessage(
-              Number(user.telegramId),
+            const message =
               "🖥️ VPS INSTALL\n\nImage: " + order.imageName +
               "\nTarget: " + targetHost +
               "\nProgress: " + progress + "%" +
               "\nStep: " + step +
-              "\n\n" + log,
-            ).catch(() => undefined);
+              "\n\n" + log;
+            telegramProgressQueue = telegramProgressQueue
+              .then(() => bot.api.sendMessage(Number(user.telegramId), message))
+              .catch(() => undefined);
           }
 
           // Persist progress asynchronously; never let a slow database write
