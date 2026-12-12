@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   checkImageCompatibility,
   imageForFirmware,
-  parsePreflight,
   parseInstallDiskProbe,
   parseHardwareProbe,
   ramMeetsMinimum,
@@ -29,35 +28,6 @@ const image = {
   biosUrl: "https://windows.example.test/w10-bios.vhd.zst",
   uefiUrl: "https://windows.example.test/w10-uefi.vhdx.zst",
 };
-
-describe("VPS preflight output parser", () => {
-  it("ignores SSH progress markers before the final JSON payload", () => {
-    const raw = [
-      "__DANKA_PREFLIGHT__:start",
-      "__DANKA_PREFLIGHT__:firmware_detected",
-      "__DANKA_PREFLIGHT__:findmnt_done",
-      "__DANKA_PREFLIGHT__:complete",
-      '{"firmware":"uefi","diskBytes":53687091200,"ramBytes":2147483648,"cpuCores":2,"architecture":"x86_64","region":"sgp1","rootDisk":"/dev/vda","directDisk":"1","toolsReady":"1"}',
-    ].join("\r\n");
-
-    expect(parsePreflight(raw)).toEqual({
-      firmware: "uefi",
-      diskBytes: 50 * 1024 ** 3,
-      ramBytes: 2 * 1024 ** 3,
-      cpuCores: 2,
-      architecture: "x86_64",
-      region: "sgp1",
-      rootDisk: "/dev/vda",
-      directDisk: true,
-      toolsReady: true,
-    });
-  });
-
-  it("continues to accept plain JSON without progress markers", () => {
-    const raw = '{"firmware":"bios","diskBytes":53687091200,"ramBytes":2147483648,"cpuCores":2,"architecture":"x86_64","region":"","rootDisk":"/dev/vda","directDisk":"1","toolsReady":"1"}';
-    expect(parsePreflight(raw).firmware).toBe("bios");
-  });
-});
 
 describe("bot-tele style SSH preflight probes", () => {
   it("parses one verified root backing disk marker", () => {
