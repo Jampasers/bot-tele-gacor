@@ -146,7 +146,6 @@ export async function execSsh(
   await onStage?.("ssh_handshake");
   const client = await connect(target);
   try {
-    await onStage?.("remote_command");
     return await new Promise<string>((resolve, reject) => {
       let output = "";
       let settled = false;
@@ -158,14 +157,22 @@ export async function execSsh(
         if (error) reject(error);
         else resolve(value ?? "");
       };
+      const diagnostic = (): string => {
+        const safe = output.trim().slice(-2500);
+        return safe ? "\\nLast remote output:\\n" + safe : "";
+      };
       const timer = setTimeout(() => finish(new Error(
-        `SSH remote command timed out after ${Math.round(timeoutMs / 1000)} seconds.`,
+        `SSH remote command timed out after ${Math.round(timeoutMs / 1000)} seconds.` + diagnostic(),
       )), timeoutMs);
       client.exec(command, (error, stream) => {
         if (error) {
-          finish(error);
+          finish(new Error("SSH could not open a remote command channel: " + error.message + diagnostic()));
           return;
         }
+        // Report this stage only after the server has accepted the exec channel.
+        // Previously it was emitted before client.exec(), which made 8% look
+        // like hardware probing had started when it had not.
+        void onStage?.("remote_command").catch(() => undefined);
         const collectOutput = (chunk: Buffer): void => {
           const value = chunk.toString("utf8");
           output += value;
@@ -177,7 +184,7 @@ export async function execSsh(
         };
         stream.on("data", collectOutput);
         stream.stderr.on("data", collectOutput);
-        stream.once("error", (streamError: Error) => finish(streamError));
+        stream.once("error", (streamError: Error) => finish(new Error(streamError.message + diagnostic())));
         stream.once("close", (code: number) => {
           if (code !== 0) finish(new Error(output.trim() || `Remote command failed with exit code ${code}.`));
           else finish(undefined, output.trim());
