@@ -356,7 +356,7 @@ const script = [
     const finalLine = sanitizeInstallerOutput(outputBuffer);
     if (finalLine) lastRemoteLine = finalLine;
     const reason = error instanceof Error ? error.message : String(error);
-    throw new Error(reason + (lastRemoteLine ? "\\nLast installer output: " + lastRemoteLine : ""));
+    throw new Error(reason + (lastRemoteLine ? "\nLast installer output: " + lastRemoteLine : ""));
   } finally {
     clearInterval(heartbeat);
   }
