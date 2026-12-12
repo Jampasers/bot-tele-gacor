@@ -79,11 +79,11 @@ export async function preflightVps(target: SshTarget, onSshStage?: (stage: SshPr
   const raw = await execSsh(target, [
     "set -eu",
     "firmware=\"bios\"; test -d /sys/firmware/efi && firmware=\"uefi\" || true",
-    "root_source=$(findmnt -n -o SOURCE -T / || true)",
-    "root_source=\${root_source%%\\[*}",
-    "disk=$(lsblk -srnpo NAME,TYPE \"$root_source\" 2>/dev/null | while read -r name type; do [ \"$type\" = \"disk\" ] && printf '%s\\n' \"$name\"; done | sort -u)",
+    "root_source=$(timeout 5 findmnt -n -o SOURCE -T / || true)",
+    "root_source=${root_source%%\\[*}",
+    "disk=$(timeout 5 lsblk -srnpo NAME,TYPE \"$root_source\" 2>/dev/null | while read -r name type; do [ \"$type\" = \"disk\" ] && printf '%s\\n' \"$name\"; done | sort -u)",
     "set -- $disk; if [ \"$#\" -ne 1 ]; then disk=\"\"; fi",
-    "size=0; if [ -n \"$disk\" ]; then size=$(lsblk -bdrn -o SIZE \"$disk\" 2>/dev/null || echo 0); fi",
+    "size=0; if [ -n \"$disk\" ]; then size=$(timeout 5 lsblk -bdrn -o SIZE \"$disk\" 2>/dev/null || echo 0); fi",
     "ram=$(awk '/MemTotal:/ {print $2*1024}' /proc/meminfo)",
     "cpu=$(nproc)",
     "arch=$(uname -m)",
@@ -167,19 +167,32 @@ export async function installVps(orderId: string, report: (progress: number, ste
   let preflight: VpsPreflight;
   let url: string;
   try {
-    preflight = await withTimeout(
-      preflightVps(target, async (stage) => {
-        if (stage === "tcp_connect") {
-          await reportStep(6, "ssh_tcp", `Checking TCP SSH at ${target.host}:${target.port}`);
-        } else if (stage === "ssh_handshake") {
-          await reportStep(7, "ssh_handshake", "TCP port is reachable; authenticating SSH credentials");
-        } else {
-          await reportStep(8, "ssh_preflight", "SSH authenticated; reading VPS hardware and boot configuration");
-        }
-      }),
-      65_000,
-      "SSH preflight exceeded 65 seconds. Check the configured SSH port, SSH daemon, firewall, and VPS responsiveness.",
-    );
+    const preflightStartedAt = Date.now();
+    const preflightHeartbeat = setInterval(() => {
+      const elapsedSeconds = Math.floor((Date.now() - preflightStartedAt) / 1000);
+      void reportStep(
+        8,
+        "ssh_preflight",
+        "SSH authenticated; hardware probe is still running (" + elapsedSeconds + "s).",
+      );
+    }, 15_000);
+    try {
+      preflight = await withTimeout(
+        preflightVps(target, async (stage) => {
+          if (stage === "tcp_connect") {
+            await reportStep(6, "ssh_tcp", `Checking TCP SSH at ${target.host}:${target.port}`);
+          } else if (stage === "ssh_handshake") {
+            await reportStep(7, "ssh_handshake", "TCP port is reachable; authenticating SSH credentials");
+          } else {
+            await reportStep(8, "ssh_preflight", "SSH authenticated; reading VPS hardware and boot configuration");
+          }
+        }),
+        45_000,
+        "SSH hardware preflight exceeded 45 seconds. Remote findmnt/lsblk commands or SSH execution did not return.",
+      );
+    } finally {
+      clearInterval(preflightHeartbeat);
+    }
     url = imageForFirmware(image, preflight.firmware);
     const failures = checkImageCompatibility(image, preflight);
     if (failures.length) throw new Error(failures.join(" "));
