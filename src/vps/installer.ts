@@ -262,7 +262,7 @@ const script = [
     'touch "$state/prepared"',
     "trap - EXIT",
     "echo __DANKA_PREPARED__",
-  ].join("\\n");
+  ].join("\n");
 
   const result = await execSsh(target, "bash -lc " + shell(script), 15 * 60_000);
   if (result.includes("__DANKA_RUNNING__")) throw new Error("Installer preparation is already running for this order.");
