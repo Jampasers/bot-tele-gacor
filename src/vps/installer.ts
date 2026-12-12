@@ -252,7 +252,17 @@ const script = [
     "chmod 700 /root/reinstall.sh /root/reinstall-patch.py",
     "if ! command -v python3 >/dev/null 2>&1; then if command -v apt-get >/dev/null 2>&1; then export DEBIAN_FRONTEND=noninteractive; apt-get update -qq && apt-get install -y python3; elif command -v apk >/dev/null 2>&1; then apk add --no-cache python3; else echo \"python3 is required for Windows bootstrap patching\" >&2; exit 1; fi; fi",
     patchReinstallScript,
-  ].join("\n");
+    "export rdp_bootstrap_b64",
+    'bash /root/reinstall.sh dd \\',
+    '  --target-disk "$disk" \\',
+    '  --img "$image" \\',
+    '  --username administrator \\',
+    '  --rdp-port 3389 \\',
+    '  --password "$installer_password" </dev/null',
+    'touch "$state/prepared"',
+    "trap - EXIT",
+    "echo __DANKA_PREPARED__",
+  ].join("\\n");
 
   const result = await execSsh(target, "bash -lc " + shell(script), 15 * 60_000);
   if (result.includes("__DANKA_RUNNING__")) throw new Error("Installer preparation is already running for this order.");
