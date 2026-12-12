@@ -61,7 +61,7 @@ describe("VPS preflight output parser", () => {
 
 describe("bot-tele style SSH preflight probes", () => {
   it("parses one verified root backing disk marker", () => {
-    expect(parseInstallDiskProbe("__DANKA_INSTALL_DISK__:/dev/nvme0n1:107374182400:1\\r\\n")).toEqual({
+    expect(parseInstallDiskProbe("__DANKA_INSTALL_DISK__:/dev/nvme0n1:107374182400:1\r\n")).toEqual({
       rootDisk: "/dev/nvme0n1",
       diskBytes: 100 * 1024 ** 3,
       directDisk: true,
@@ -73,7 +73,7 @@ describe("bot-tele style SSH preflight probes", () => {
     expect(() => parseInstallDiskProbe([
       "__DANKA_INSTALL_DISK__:/dev/sda:53687091200:1",
       "__DANKA_INSTALL_DISK__:/dev/sdb:53687091200:1",
-    ].join("\\n"))).toThrow("Root backing disk could not be identified safely");
+    ].join("\n"))).toThrow("Root backing disk could not be identified safely");
   });
 
   it("parses BIOS/UEFI, virtualization, memory, CPU and architecture output", () => {
@@ -81,7 +81,7 @@ describe("bot-tele style SSH preflight probes", () => {
       "__DANKA_BOOT_MODE__:uefi",
       "__DANKA_VIRTUALIZATION__:kvm",
       "__DANKA_HARDWARE__:2147483648:4:x86_64:sgp1:1",
-    ].join("\\n"))).toMatchObject({
+    ].join("\n"))).toMatchObject({
       firmware: "uefi",
       ramBytes: 2 * 1024 ** 3,
       cpuCores: 4,
@@ -98,7 +98,7 @@ describe("bot-tele style SSH preflight probes", () => {
         "__DANKA_BOOT_MODE__:bios",
         "__DANKA_VIRTUALIZATION__:" + virtualization,
         "__DANKA_HARDWARE__:2147483648:2:x86_64::1",
-      ].join("\\n"))).toThrow("Windows DD installation requires KVM");
+      ].join("\n"))).toThrow("Windows DD installation requires KVM");
     }
   });
 });
