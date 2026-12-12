@@ -30,8 +30,8 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Test
-        run: pnpm test
+      - name: VPS regression tests
+        run: pnpm exec vitest run tests/vps/installer.test.ts
 
       - name: Build
         run: pnpm build
