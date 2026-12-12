@@ -4,7 +4,7 @@ import { spawn } from "node:child_process";
 import net from "node:net";
 import { VpsImageModel, VpsInstallOrderModel } from "../database/models/index.js";
 import { decryptSecret } from "./crypto.js";
-import { execSsh, type SshTarget } from "./ssh.js";
+import { execSsh, type SshProgressStage, type SshTarget } from "./ssh.js";
 
 export interface VpsPreflight {
   firmware: "bios" | "uefi";
@@ -25,6 +25,22 @@ export interface VpsInstallTimelineItem {
 
 function shell(value: string): string {
   return "'" + value.replaceAll("'", "'\\''") + "'";
+}
+
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(message)), timeoutMs);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error: unknown) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
 }
 
 function parsePreflight(raw: string): VpsPreflight {
@@ -48,7 +64,7 @@ function parsePreflight(raw: string): VpsPreflight {
   };
 }
 
-export async function preflightVps(target: SshTarget): Promise<VpsPreflight> {
+export async function preflightVps(target: SshTarget, onSshStage?: (stage: SshProgressStage) => Promise<void>): Promise<VpsPreflight> {
   const raw = await execSsh(target, [
     "set -eu",
     "firmware=\"bios\"; test -d /sys/firmware/efi && firmware=\"uefi\" || true",
@@ -64,7 +80,7 @@ export async function preflightVps(target: SshTarget): Promise<VpsPreflight> {
     "tools=1; command -v curl >/dev/null 2>&1 || tools=0; command -v bash >/dev/null 2>&1 || tools=0",
     "direct=0; [ -n \"$disk\" ] && [ -b \"$disk\" ] && direct=1 || true",
     "printf '{\"firmware\":\"%s\",\"diskBytes\":%s,\"ramBytes\":%s,\"cpuCores\":%s,\"architecture\":\"%s\",\"region\":\"%s\",\"rootDisk\":\"%s\",\"directDisk\":\"%s\",\"toolsReady\":\"%s\"}\\n' \"$firmware\" \"$size\" \"$ram\" \"$cpu\" \"$arch\" \"$region\" \"$disk\" \"$direct\" \"$tools\"",
-  ].join("\n"));
+  ].join("\n"), 30_000, onSshStage);
   return parsePreflight(raw);
 }
 
@@ -134,7 +150,19 @@ export async function installVps(orderId: string, report: (progress: number, ste
   let preflight: VpsPreflight;
   let url: string;
   try {
-    preflight = await preflightVps(target);
+    preflight = await withTimeout(
+      preflightVps(target, async (stage) => {
+        if (stage === "tcp_connect") {
+          await reportStep(6, "ssh_tcp", `Checking TCP SSH at ${target.host}:${target.port}`);
+        } else if (stage === "ssh_handshake") {
+          await reportStep(7, "ssh_handshake", "TCP port is reachable; authenticating SSH credentials");
+        } else {
+          await reportStep(8, "ssh_preflight", "SSH authenticated; reading VPS hardware and boot configuration");
+        }
+      }),
+      65_000,
+      "SSH preflight exceeded 65 seconds. Check the configured SSH port, SSH daemon, firewall, and VPS responsiveness.",
+    );
     url = imageForFirmware(image, preflight.firmware);
     const failures = checkImageCompatibility(image, preflight);
     if (failures.length) throw new Error(failures.join(" "));
