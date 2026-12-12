@@ -266,7 +266,13 @@ const script = [
 
   const result = await execSsh(target, "bash -lc " + shell(script), 15 * 60_000);
   if (result.includes("__DANKA_RUNNING__")) throw new Error("Installer preparation is already running for this order.");
-  if (!result.includes("__DANKA_PREPARED__")) throw new Error("reinstall.sh did not confirm that the Windows installer was prepared.");
+  if (!result.includes("__DANKA_PREPARED__")) {
+    const diagnostic = result.trim().slice(-6000);
+    throw new Error(
+      "reinstall.sh returned without confirming installer preparation." +
+      (diagnostic ? "\\nLast remote output:\\n" + diagnostic : " Remote output was empty."),
+    );
+  }
 
   await reportStep(78, "reboot", "Scheduling reboot into the Windows installer");
   const reboot = [
