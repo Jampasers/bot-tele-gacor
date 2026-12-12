@@ -60,7 +60,10 @@ describe("bot-tele Windows installer compatibility", () => {
     expect(remoteScript).toContain("LocalGPO");
     expect(remoteScript).toContain("bot-tele-password-ready");
     expect(remoteScript).toContain("--target-disk '/dev/vda'");
-    expect(remoteScript).not.toContain("MockWindowsPassword123!");
+    expect(remoteScript).toContain("--password 'MockWindowsPassword123!'");
+    const passwordScript = remoteScript.match(/cat << 'EOF_PASSWORD_PS1' > "\$os_dir\\/windows-set-admin-password\\.ps1"\\n([\\s\\S]*?)\\nEOF_PASSWORD_PS1/)?.[1] ?? "";
+    expect(passwordScript).toContain("FromBase64String");
+    expect(passwordScript).not.toContain("MockWindowsPassword123!");
   });
 
   it("schedules one guarded reboot only after preparation is complete", async () => {
