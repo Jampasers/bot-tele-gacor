@@ -1100,6 +1100,92 @@ if not bats_found or not gpo_found:
     raise SystemExit('Windows setup hook not found; refusing incomplete installer patch')
 
 patched_trans = '\\n'.join(new_lines) + '\\n'
+
+# Optimize the raw Windows image stream without buffering the compressed image in RAM.
+# XZ/Zstandard can use at most two decoder threads when the archive contains
+# independent blocks; single-block archives safely fall back to one active worker.
+pipe_extract_pattern = re.compile(r'(?ms)^pipe_extract\(\) \{.*?^\}')
+pipe_extract_matches = list(pipe_extract_pattern.finditer(patched_trans))
+if len(pipe_extract_matches) != 1:
+    raise SystemExit('Expected exactly one pipe_extract() function; refusing unsafe optimization')
+
+optimized_pipe_extract = r"""pipe_extract() {
+    _danka_threads=$(grep -c '^processor' /proc/cpuinfo 2>/dev/null || echo 1)
+    case "$_danka_threads" in ''|*[!0-9]*) _danka_threads=1 ;; esac
+    [ "$_danka_threads" -lt 1 ] && _danka_threads=1
+    [ "$_danka_threads" -gt 2 ] && _danka_threads=2
+    case "$img_type_warp" in
+    xz)
+        apk add xz
+        xz -T"$_danka_threads" -dc
+        ;;
+    gzip)
+        apk add gzip
+        gzip -dc
+        ;;
+    zstd)
+        apk add zstd
+        zstd -T"$_danka_threads" -dc
+        ;;
+    tar)
+        apk add tar
+        tar x -O
+        ;;
+    tar.*)
+        type=$(echo "$img_type_warp" | cut -d. -f2)
+        apk add tar "$type"
+        tar x "--$type" -O
+        ;;
+    '') cat ;;
+    *) error_and_exit "Not supported img_type_warp: $img_type_warp" ;;
+    esac
+}"""
+patched_trans = pipe_extract_pattern.sub(lambda _match: optimized_pipe_extract, patched_trans, count=1)
+
+dd_raw_pattern = re.compile(r'(?ms)^dd_raw_with_extract\(\) \{.*?^\}')
+dd_raw_matches = list(dd_raw_pattern.finditer(patched_trans))
+if len(dd_raw_matches) != 1:
+    raise SystemExit('Expected exactly one dd_raw_with_extract() function; refusing unsafe optimization')
+
+optimized_dd_raw = r"""dd_raw_with_extract() {
+    info "dd raw"
+    apk add wget
+
+    _danka_dd_started=$(date +%s)
+    echo "[DANKA_TIMING] image_stream_write_started=$_danka_dd_started"
+
+    # Keep streaming end-to-end: do not store a multi-GB compressed image in RAM.
+    # A larger dd block reduces small writes while fullblock fills each block.
+    # pipefail makes a failed download/decompressor visible instead of accepting
+    # a successful dd that received only a truncated stream.
+    if ! (set -o pipefail; wget "$img" -O- | pipe_extract | dd of=/dev/$xda bs=4M iflag=fullblock) 2>/tmp/dd_stderr; then
+        if grep -iq 'No space' /tmp/dd_stderr; then
+            apk add parted
+            disk_size=$(get_disk_size /dev/$xda)
+            disk_end=$((disk_size - 1))
+            if last_part_end=$(parted -sf /dev/$xda 'unit b print' ---pretend-input-tty |
+                del_empty_lines | tail -1 | awk '{print $3}' | sed 's/B//' | grep .); then
+                echo "Last part end: $last_part_end"
+                echo "Disk end:      $disk_end"
+                if [ "$last_part_end" -le "$disk_end" ]; then
+                    echo "Safely ignore no space error."
+                else
+                    error_and_exit "$(cat /tmp/dd_stderr)"
+                fi
+            else
+                error_and_exit "$(cat /tmp/dd_stderr)"
+            fi
+        else
+            error_and_exit "$(cat /tmp/dd_stderr)"
+        fi
+    fi
+
+    _danka_dd_finished=$(date +%s)
+    _danka_dd_elapsed=$((_danka_dd_finished - _danka_dd_started))
+    echo "[DANKA_TIMING] image_stream_write_finished=$_danka_dd_finished elapsed_seconds=$_danka_dd_elapsed"
+}"""
+patched_trans = dd_raw_pattern.sub(lambda _match: optimized_dd_raw, patched_trans, count=1)
+
 reboot_tail = '# swapoff -a\\n# umount ?\\nsync\\nreboot\\n'
 if patched_trans.count(reboot_tail) != 1 or not patched_trans.rstrip().endswith(reboot_tail.rstrip()):
     raise SystemExit('Windows disk finalization hook not found; refusing incomplete installer patch')
