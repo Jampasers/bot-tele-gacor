@@ -23,6 +23,81 @@ export interface VpsInstallTimelineItem {
   durationMs: number;
 }
 
+export type InstallerImageStreamMarker =
+  | { type: "started" }
+  | { type: "finished"; elapsedSeconds: number };
+
+/** Parse a single live reinstall.log line emitted by the Alpine image writer. */
+export function parseInstallerImageStreamMarker(line: string): InstallerImageStreamMarker | null {
+  if (/\[DANKA_TIMING\]\s+image_stream_write_started=\d+/.test(line)) {
+    return { type: "started" };
+  }
+  const finished = line.match(/\[DANKA_TIMING\]\s+image_stream_write_finished=\d+\s+elapsed_seconds=(\d+)/);
+  if (!finished) return null;
+  const elapsedSeconds = Number(finished[1]);
+  return Number.isSafeInteger(elapsedSeconds) && elapsedSeconds >= 0
+    ? { type: "finished", elapsedSeconds }
+    : null;
+}
+
+function observeInstallerImageStream(
+  logUrl: string | undefined,
+  onMarker: (marker: InstallerImageStreamMarker) => Promise<void>,
+): () => void {
+  if (!logUrl || !/^https?:\/\//i.test(logUrl) || typeof WebSocket === "undefined") return () => undefined;
+
+  let activeSocket: WebSocket | undefined;
+  let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  let stopped = false;
+  let finished = false;
+
+  const scheduleReconnect = (): void => {
+    if (stopped || finished || retryTimer) return;
+    retryTimer = setTimeout(() => {
+      retryTimer = undefined;
+      connect();
+    }, 1_500);
+  };
+
+  const connect = (): void => {
+    if (stopped || finished || (activeSocket && activeSocket.readyState <= 1)) return;
+    try {
+      const socket = new WebSocket(logUrl.replace(/^http/i, "ws"));
+      activeSocket = socket;
+      socket.addEventListener("message", (event: MessageEvent) => {
+        for (const line of String(event.data).split(/\\r?\\n/)) {
+          const marker = parseInstallerImageStreamMarker(line);
+          if (!marker) continue;
+          if (marker.type === "finished") finished = true;
+          void onMarker(marker).catch(() => undefined);
+        }
+      });
+      socket.addEventListener("close", () => {
+        if (activeSocket === socket) activeSocket = undefined;
+        scheduleReconnect();
+      });
+      socket.addEventListener("error", () => {
+        if (activeSocket === socket) activeSocket = undefined;
+        try { socket.close(); } catch { /* Reconnect below if close cannot be emitted. */ }
+        scheduleReconnect();
+      });
+    } catch {
+      activeSocket = undefined;
+      scheduleReconnect();
+    }
+  };
+
+  connect();
+  return () => {
+    stopped = true;
+    if (retryTimer) clearTimeout(retryTimer);
+    retryTimer = undefined;
+    const socket = activeSocket;
+    activeSocket = undefined;
+    try { socket?.close(); } catch { /* The observer is best-effort only. */ }
+  };
+}
+
 function shell(value: string): string {
   return "'" + value.replaceAll("'", "'\\''") + "'";
 }
@@ -364,11 +439,26 @@ export async function installVps(orderId: string, report: (progress: number, ste
     throw new Error("Windows installer is prepared, but reboot could not be confirmed.");
   }
 
-  await reportStep(88, "waiting_boot", "Waiting for Windows boot and LocalGPO RDP bootstrap");
-  await waitForTcpPort(order.sshHost, 3389, 45 * 60_000, async (elapsedMs) => {
-    const elapsedMinutes = Math.floor(elapsedMs / 60_000);
-    await reportStep(88, "waiting_boot", "Windows LocalGPO bootstrap is still running. Elapsed: " + elapsedMinutes + " minutes; TCP 3389 is not open.");
+  await reportStep(88, "waiting_boot", "Waiting for Windows installer image write and first boot");
+  const stopImageStreamObserver = observeInstallerImageStream(launch.logUrl, async (marker) => {
+    if (marker.type === "started") {
+      await reportStep(88, "image_stream_write", "Downloading, decompressing and writing the Windows image to disk.");
+      return;
+    }
+    await reportStep(
+      88,
+      "windows_first_boot",
+      "Image stream finished; image_stream_elapsed_seconds=" + marker.elapsedSeconds + ". Waiting for Windows first boot and RDP bootstrap.",
+    );
   });
+  try {
+    await waitForTcpPort(order.sshHost, 3389, 45 * 60_000, async (elapsedMs) => {
+      const elapsedMinutes = Math.floor(elapsedMs / 60_000);
+      await reportStep(88, "waiting_boot", "Windows installer is still running. Elapsed: " + elapsedMinutes + " minutes; TCP 3389 is not open.");
+    });
+  } finally {
+    stopImageStreamObserver();
+  }
   await new Promise((resolve) => setTimeout(resolve, 5_000));
   await waitForTcpPort(order.sshHost, 3389, 30_000);
   await reportStep(94, "rdp_port", "RDP port 3389 is reachable and stable");
