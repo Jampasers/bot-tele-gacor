@@ -16,6 +16,144 @@ const role = process.env.APP_ROLE ?? "all";
 const workers: Worker<QueuePayload>[] = [];
 let server: Server | undefined;
 
+const MONGO_PRIMARY_TIMEOUT_MS = 60_000;
+const MONGO_RETRY_DELAY_MS = 2_000;
+const MONGO_BOOTSTRAP_RETRIES = 5;
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isNotWritablePrimary(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false;
+  const candidate = error as { code?: number; codeName?: string; message?: string };
+  return (
+    candidate.code === 10107 ||
+    candidate.codeName === "NotWritablePrimary" ||
+    candidate.message?.toLowerCase().includes("not primary") === true ||
+    candidate.message?.toLowerCase().includes("not writable primary") === true
+  );
+}
+
+async function waitForWritablePrimary(): Promise<void> {
+  const startedAt = Date.now();
+  let lastError: unknown;
+
+  while (Date.now() - startedAt < MONGO_PRIMARY_TIMEOUT_MS) {
+    try {
+      const db = mongoose.connection.db;
+      if (!db) throw new Error("MongoDB database handle is not available");
+
+      const hello = await db.admin().command({ hello: 1 });
+      if (hello.isWritablePrimary === true || hello.ismaster === true) {
+        logger.info(
+          {
+            setName: hello.setName,
+            primary: hello.primary,
+          },
+          "MongoDB writable primary ready",
+        );
+        return;
+      }
+
+      logger.warn(
+        {
+          setName: hello.setName,
+          primary: hello.primary,
+          isWritablePrimary: hello.isWritablePrimary,
+          secondary: hello.secondary,
+        },
+        "MongoDB connected but writable primary is not ready",
+      );
+    } catch (error: unknown) {
+      lastError = error;
+      logger.warn({ err: error }, "MongoDB primary check failed; retrying");
+    }
+
+    await sleep(MONGO_RETRY_DELAY_MS);
+  }
+
+  throw new Error(
+    `MongoDB writable primary was not ready within ${MONGO_PRIMARY_TIMEOUT_MS / 1000}s. Check that MONGODB_URI points to the replica-set/Atlas cluster, not a secondary member with directConnection=true.`,
+    { cause: lastError },
+  );
+}
+
+async function runDatabaseBootstrap(): Promise<void> {
+  let lastError: unknown;
+
+  for (let attempt = 1; attempt <= MONGO_BOOTSTRAP_RETRIES; attempt += 1) {
+    try {
+      await waitForWritablePrimary();
+
+      const walletLedgerIndexesRepaired = await ensureWalletLedgerIndexes();
+      if (walletLedgerIndexesRepaired) {
+        logger.info("Legacy wallet ledger indexes repaired");
+      }
+
+      const legacyProducts = await ProductModel.updateMany(
+        {
+          $or: [
+            { category: { $exists: false } },
+            { category: null },
+            { category: "" },
+          ],
+        },
+        { $set: { category: "Umum" } },
+      );
+      if (legacyProducts.modifiedCount > 0) {
+        logger.info({ count: legacyProducts.modifiedCount }, "Legacy products migrated to default category");
+      }
+
+      // Built-in custom product: managed normally from Admin Panel after initial creation.
+      // The seed only creates it when missing and never overwrites the admin-managed price/config.
+      const chatGptProduct = await ProductModel.findOneAndUpdate(
+        { name: "ChatGPT Free Plan Verify Codex", provider: "gpt", fulfillmentType: "CUSTOM" },
+        {
+          $setOnInsert: {
+            name: "ChatGPT Free Plan Verify Codex",
+            category: "Umum",
+            description: "Create by order melalui GPT Auto API.",
+            price: 15000,
+            isActive: true,
+            fulfillmentType: "CUSTOM",
+            provider: "gpt",
+            stock: [],
+          },
+        },
+        { upsert: true, new: true, setDefaultsOnInsert: true },
+      );
+      logger.info({ productId: chatGptProduct._id, price: chatGptProduct.price }, "ChatGPT custom product ready");
+
+      await ProductModel.updateMany(
+        { provider: "gpt", fulfillmentType: "CUSTOM" },
+        { $set: { deliveryType: "DYNAMIC_API" } },
+      );
+
+      await seedVpsImages();
+      logger.info("VPS image catalog ready");
+      return;
+    } catch (error: unknown) {
+      lastError = error;
+      if (!isNotWritablePrimary(error) || attempt >= MONGO_BOOTSTRAP_RETRIES) {
+        throw error;
+      }
+
+      logger.warn(
+        {
+          attempt,
+          maxAttempts: MONGO_BOOTSTRAP_RETRIES,
+          err: error,
+        },
+        "MongoDB lost writable primary during startup; retrying bootstrap",
+      );
+      await sleep(MONGO_RETRY_DELAY_MS);
+    }
+  }
+
+  throw lastError instanceof Error ? lastError : new Error("MongoDB bootstrap failed");
+}
+
 async function start(): Promise<void> {
   if (!["bot", "worker", "all"].includes(role)) throw new Error("APP_ROLE must be bot, worker, or all");
   logger.info({ role }, "Starting application");
@@ -23,52 +161,7 @@ async function start(): Promise<void> {
   await mongoose.connect(config.MONGODB_URI, { dbName: config.MONGODB_DATABASE_NAME });
   logger.info("MongoDB connected");
 
-  const walletLedgerIndexesRepaired = await ensureWalletLedgerIndexes();
-  if (walletLedgerIndexesRepaired) {
-    logger.info("Legacy wallet ledger indexes repaired");
-  }
-
-  const legacyProducts = await ProductModel.updateMany(
-    {
-      $or: [
-        { category: { $exists: false } },
-        { category: null },
-        { category: "" },
-      ],
-    },
-    { $set: { category: "Umum" } },
-  );
-  if (legacyProducts.modifiedCount > 0) {
-    logger.info({ count: legacyProducts.modifiedCount }, "Legacy products migrated to default category");
-  }
-
-  // Built-in custom product: managed normally from Admin Panel after initial creation.
-  // The seed only creates it when missing and never overwrites the admin-managed price/config.
-  const chatGptProduct = await ProductModel.findOneAndUpdate(
-    { name: "ChatGPT Free Plan Verify Codex", provider: "gpt", fulfillmentType: "CUSTOM" },
-    {
-      $setOnInsert: {
-        name: "ChatGPT Free Plan Verify Codex",
-        category: "Umum",
-        description: "Create by order melalui GPT Auto API.",
-        price: 15000,
-        isActive: true,
-        fulfillmentType: "CUSTOM",
-        provider: "gpt",
-        stock: [],
-      },
-    },
-    { upsert: true, new: true, setDefaultsOnInsert: true },
-  );
-  logger.info({ productId: chatGptProduct._id, price: chatGptProduct.price }, "ChatGPT custom product ready");
-
-  await ProductModel.updateMany(
-    { provider: "gpt", fulfillmentType: "CUSTOM" },
-    { $set: { deliveryType: "DYNAMIC_API" } },
-  );
-
-  await seedVpsImages();
-  logger.info("VPS image catalog ready");
+  await runDatabaseBootstrap();
 
   await telegramBot.api.setMyCommands([
     { command: "start", description: "Buka menu utama" },
