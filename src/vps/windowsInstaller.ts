@@ -1031,6 +1031,12 @@ for line in lines:
 
 [\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon]
 "GpNetworkStartTimeoutPolicyValue"=dword:00000001
+
+[\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon]
+"Shell"="explorer.exe"
+
+[\\Policies\\Microsoft\\Windows NT\\Terminal Services]
+"fEnableWddmDriver"=dword:00000000
 EOF_BOT_GPO_REG
             apk add hivex-perl >/dev/null
             echo "[PATCH] Registering LocalGPO startup bootstrap in offline SOFTWARE hive"
