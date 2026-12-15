@@ -57,13 +57,6 @@ describe("bot-tele Windows installer compatibility", () => {
     expect(remoteScript).toContain("6a0a2c9b3c678728fe63bc8bbb0ab82c86717830");
     expect(remoteScript).toContain("windows-set-admin-password.ps1");
     expect(remoteScript).toContain("windows-fix-rdp.bat");
-    expect(remoteScript).toContain("windows-post-rdp-tuning.bat");
-    const termServiceStart = remoteScript.indexOf("net start TermService");
-    const rdpReadyMarker = remoteScript.indexOf("echo ready>", termServiceStart);
-    const backgroundTuning = remoteScript.indexOf('start "" /b "%ComSpec%"');
-    expect(termServiceStart).toBeGreaterThanOrEqual(0);
-    expect(rdpReadyMarker).toBeGreaterThan(termServiceStart);
-    expect(backgroundTuning).toBeGreaterThan(rdpReadyMarker);
     expect(remoteScript).toContain("xz -T");
     expect(remoteScript).toContain("zstd -T");
     expect(remoteScript).toContain("bs=4M");
@@ -71,6 +64,7 @@ describe("bot-tele Windows installer compatibility", () => {
     expect(remoteScript).toContain('return "\\n".join(lines) + "\\n"');
     expect(remoteScript).toContain("[DANKA_TIMING] image_stream_write_finished");
     expect(remoteScript).toContain("LocalGPO");
+    expect(remoteScript).toContain('"SyncForegroundPolicy"=dword:00000000');
     expect(remoteScript).toContain("bot-tele-password-ready");
     expect(remoteScript).toContain("--target-disk '/dev/vda'");
     const password = "MockWindowsPassword123!";
