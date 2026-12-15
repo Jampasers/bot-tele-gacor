@@ -13,7 +13,9 @@ function formatTimeline(timeline: Array<{ step: string; durationMs: number }>): 
     installer_image_check: "Check Windows image from VPS",
     installer_prepare: "Prepare installer",
     reboot: "Reboot ke Windows",
-    waiting_boot: "Boot + LocalGPO + RDP bootstrap",
+    waiting_boot: "Alpine installer startup",
+    image_stream_write: "Download + decompress + write image",
+    windows_first_boot: "Windows first boot + RDP bootstrap",
     rdp_port: "RDP port stabilization",
     rdp_auth: "RDP authentication",
     wallpaper: "Apply wallpaper",
@@ -77,7 +79,13 @@ export function startVpsWorker(connection: Redis, bot: Bot<AdminContext>): Worke
         const credentials = await installVps(orderId, async (progress, step, log) => {
           const now = Date.now();
           if (activeTimelineStep !== step) {
-            timeline.push({ step: activeTimelineStep, durationMs: Math.max(0, now - activeTimelineStartedAt) });
+            const streamElapsed = step === "windows_first_boot"
+              ? Number(log.match(/image_stream_elapsed_seconds=(\\d+)/)?.[1])
+              : Number.NaN;
+            const durationMs = activeTimelineStep === "image_stream_write" && Number.isSafeInteger(streamElapsed) && streamElapsed >= 0
+              ? streamElapsed * 1000
+              : Math.max(0, now - activeTimelineStartedAt);
+            timeline.push({ step: activeTimelineStep, durationMs });
             activeTimelineStep = step;
             activeTimelineStartedAt = now;
           }
