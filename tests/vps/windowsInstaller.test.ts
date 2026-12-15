@@ -64,13 +64,6 @@ describe("bot-tele Windows installer compatibility", () => {
     expect(termServiceStart).toBeGreaterThanOrEqual(0);
     expect(rdpReadyMarker).toBeGreaterThan(termServiceStart);
     expect(backgroundTuning).toBeGreaterThan(rdpReadyMarker);
-    expect(remoteScript).toContain("windows-post-rdp-tuning.bat");
-    const termServiceStart = remoteScript.indexOf("net start TermService");
-    const rdpReadyMarker = remoteScript.indexOf('echo ready>"%SystemRoot%\\\\bot-tele-rdp-ready"');
-    const backgroundTuning = remoteScript.indexOf('start "" /b "%ComSpec%"');
-    expect(termServiceStart).toBeGreaterThanOrEqual(0);
-    expect(rdpReadyMarker).toBeGreaterThan(termServiceStart);
-    expect(backgroundTuning).toBeGreaterThan(rdpReadyMarker);
     expect(remoteScript).toContain("xz -T");
     expect(remoteScript).toContain("zstd -T");
     expect(remoteScript).toContain("bs=4M");
