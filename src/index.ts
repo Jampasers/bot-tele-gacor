@@ -158,8 +158,21 @@ async function start(): Promise<void> {
   if (!["bot", "worker", "all"].includes(role)) throw new Error("APP_ROLE must be bot, worker, or all");
   logger.info({ role }, "Starting application");
   logger.info("Connecting to MongoDB");
-  await mongoose.connect(config.MONGODB_URI, { dbName: config.MONGODB_DATABASE_NAME });
-  logger.info("MongoDB connected");
+  await mongoose.connect(config.MONGODB_URI, {
+    dbName: config.MONGODB_DATABASE_NAME,
+    directConnection: false,
+    readPreference: "primary",
+    retryWrites: true,
+    serverSelectionTimeoutMS: 30_000,
+  });
+  logger.info(
+    {
+      setName: mongoose.connection.getClient().options.replicaSet,
+      directConnection: mongoose.connection.getClient().options.directConnection,
+      readPreference: mongoose.connection.getClient().options.readPreference,
+    },
+    "MongoDB connected",
+  );
 
   await runDatabaseBootstrap();
 
