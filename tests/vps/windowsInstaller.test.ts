@@ -61,6 +61,7 @@ describe("bot-tele Windows installer compatibility", () => {
     expect(remoteScript).toContain("zstd -T");
     expect(remoteScript).toContain("bs=4M");
     expect(remoteScript).toContain("set -o pipefail");
+    expect(remoteScript).toContain('return "\\n".join(lines) + "\\n"');
     expect(remoteScript).toContain("[DANKA_TIMING] image_stream_write_finished");
     expect(remoteScript).toContain("LocalGPO");
     expect(remoteScript).toContain("bot-tele-password-ready");
