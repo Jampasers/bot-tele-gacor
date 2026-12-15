@@ -462,6 +462,7 @@ ${wallpaperScript}
 cat << 'EOF_PATCH_PY' > /root/patch_trans.py
 import hashlib
 import os
+import re
 import shutil
 import sys
 
