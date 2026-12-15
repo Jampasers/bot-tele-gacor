@@ -462,7 +462,6 @@ ${wallpaperScript}
 cat << 'EOF_PATCH_PY' > /root/patch_trans.py
 import hashlib
 import os
-import re
 import shutil
 import sys
 
@@ -1105,10 +1104,31 @@ patched_trans = '\\n'.join(new_lines) + '\\n'
 # Optimize the raw Windows image stream without buffering the compressed image in RAM.
 # XZ/Zstandard can use at most two decoder threads when the archive contains
 # independent blocks; single-block archives safely fall back to one active worker.
-pipe_extract_pattern = re.compile(r'(?ms)^pipe_extract\(\) \{.*?^\}')
-pipe_extract_matches = list(pipe_extract_pattern.finditer(patched_trans))
-if len(pipe_extract_matches) != 1:
-    raise SystemExit('Expected exactly one pipe_extract() function; refusing unsafe optimization')
+def replace_shell_function(source, function_name, replacement):
+    lines = source.splitlines()
+    marker = function_name + "() {"
+    starts = [i for i, line in enumerate(lines) if line.strip() == marker]
+    if len(starts) != 1:
+        raise SystemExit(
+            "Expected exactly one " + function_name + "() function; found "
+            + str(len(starts)) + ". Refusing unsafe optimization."
+        )
+    start = starts[0]
+    start_indent = len(lines[start]) - len(lines[start].lstrip())
+    end = None
+    for i in range(start + 1, len(lines)):
+        line = lines[i]
+        if line.strip() != "}":
+            continue
+        indent = len(line) - len(line.lstrip())
+        if indent <= start_indent:
+            end = i
+            break
+    if end is None:
+        raise SystemExit("Could not find closing brace for " + function_name + "().")
+    replacement_lines = replacement.splitlines()
+    lines[start:end + 1] = replacement_lines
+    return "\n".join(lines) + "\n"
 
 optimized_pipe_extract = r"""pipe_extract() {
     _danka_threads=$(grep -c '^processor' /proc/cpuinfo 2>/dev/null || echo 1)
@@ -1141,12 +1161,7 @@ optimized_pipe_extract = r"""pipe_extract() {
     *) error_and_exit "Not supported img_type_warp: $img_type_warp" ;;
     esac
 }"""
-patched_trans = pipe_extract_pattern.sub(lambda _match: optimized_pipe_extract, patched_trans, count=1)
-
-dd_raw_pattern = re.compile(r'(?ms)^dd_raw_with_extract\(\) \{.*?^\}')
-dd_raw_matches = list(dd_raw_pattern.finditer(patched_trans))
-if len(dd_raw_matches) != 1:
-    raise SystemExit('Expected exactly one dd_raw_with_extract() function; refusing unsafe optimization')
+patched_trans = replace_shell_function(patched_trans, "pipe_extract", optimized_pipe_extract)
 
 optimized_dd_raw = r"""dd_raw_with_extract() {
     info "dd raw"
@@ -1155,11 +1170,9 @@ optimized_dd_raw = r"""dd_raw_with_extract() {
     _danka_dd_started=$(date +%s)
     echo "[DANKA_TIMING] image_stream_write_started=$_danka_dd_started"
 
-    # Keep streaming end-to-end: do not store a multi-GB compressed image in RAM.
-    # A larger dd block reduces small writes while fullblock fills each block.
-    # pipefail makes a failed download/decompressor visible instead of accepting
-    # a successful dd that received only a truncated stream.
-    if ! (set -o pipefail; wget "$img" -O- | pipe_extract | dd of=/dev/$xda bs=4M iflag=fullblock) 2>/tmp/dd_stderr; then
+    # Keep the image streaming into the target disk; do not buffer it in RAM.
+    # A larger block size can reduce small writes. pipefail catches failed streams.
+    if ! (set -o pipefail; wget "$img" -O- | pipe_extract | dd of=/dev/$xda bs=4M) 2>/tmp/dd_stderr; then
         if grep -iq 'No space' /tmp/dd_stderr; then
             apk add parted
             disk_size=$(get_disk_size /dev/$xda)
@@ -1185,7 +1198,7 @@ optimized_dd_raw = r"""dd_raw_with_extract() {
     _danka_dd_elapsed=$((_danka_dd_finished - _danka_dd_started))
     echo "[DANKA_TIMING] image_stream_write_finished=$_danka_dd_finished elapsed_seconds=$_danka_dd_elapsed"
 }"""
-patched_trans = dd_raw_pattern.sub(lambda _match: optimized_dd_raw, patched_trans, count=1)
+patched_trans = replace_shell_function(patched_trans, "dd_raw_with_extract", optimized_dd_raw)
 
 reboot_tail = '# swapoff -a\\n# umount ?\\nsync\\nreboot\\n'
 if patched_trans.count(reboot_tail) != 1 or not patched_trans.rstrip().endswith(reboot_tail.rstrip()):
