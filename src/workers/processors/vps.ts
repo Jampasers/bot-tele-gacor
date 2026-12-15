@@ -80,7 +80,7 @@ export function startVpsWorker(connection: Redis, bot: Bot<AdminContext>): Worke
           const now = Date.now();
           if (activeTimelineStep !== step) {
             const streamElapsed = step === "windows_first_boot"
-              ? Number(log.match(/image_stream_elapsed_seconds=(\\d+)/)?.[1])
+              ? Number(log.match(/image_stream_elapsed_seconds=(\d+)/)?.[1])
               : Number.NaN;
             const durationMs = activeTimelineStep === "image_stream_write" && Number.isSafeInteger(streamElapsed) && streamElapsed >= 0
               ? streamElapsed * 1000
