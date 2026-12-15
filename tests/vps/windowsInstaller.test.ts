@@ -57,6 +57,13 @@ describe("bot-tele Windows installer compatibility", () => {
     expect(remoteScript).toContain("6a0a2c9b3c678728fe63bc8bbb0ab82c86717830");
     expect(remoteScript).toContain("windows-set-admin-password.ps1");
     expect(remoteScript).toContain("windows-fix-rdp.bat");
+    expect(remoteScript).toContain("windows-post-rdp-tuning.bat");
+    const termServiceStart = remoteScript.indexOf("net start TermService");
+    const rdpReadyMarker = remoteScript.indexOf('echo ready>"%SystemRoot%\\\\bot-tele-rdp-ready"');
+    const backgroundTuning = remoteScript.indexOf('start "" /b "%ComSpec%"');
+    expect(termServiceStart).toBeGreaterThanOrEqual(0);
+    expect(rdpReadyMarker).toBeGreaterThan(termServiceStart);
+    expect(backgroundTuning).toBeGreaterThan(rdpReadyMarker);
     expect(remoteScript).toContain("xz -T");
     expect(remoteScript).toContain("zstd -T");
     expect(remoteScript).toContain("bs=4M");
