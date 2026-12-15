@@ -57,6 +57,11 @@ describe("bot-tele Windows installer compatibility", () => {
     expect(remoteScript).toContain("6a0a2c9b3c678728fe63bc8bbb0ab82c86717830");
     expect(remoteScript).toContain("windows-set-admin-password.ps1");
     expect(remoteScript).toContain("windows-fix-rdp.bat");
+    expect(remoteScript).toContain("xz -T");
+    expect(remoteScript).toContain("zstd -T");
+    expect(remoteScript).toContain("bs=4M iflag=fullblock");
+    expect(remoteScript).toContain("set -o pipefail");
+    expect(remoteScript).toContain("[DANKA_TIMING] image_stream_write_finished");
     expect(remoteScript).toContain("LocalGPO");
     expect(remoteScript).toContain("bot-tele-password-ready");
     expect(remoteScript).toContain("--target-disk '/dev/vda'");
