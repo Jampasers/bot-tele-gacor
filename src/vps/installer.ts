@@ -40,16 +40,24 @@ export function parseInstallerImageStreamMarker(line: string): InstallerImageStr
     : null;
 }
 
+interface InstallerImageStreamObserver {
+  stop(): void;
+  flush(): Promise<void>;
+}
+
 function observeInstallerImageStream(
   logUrl: string | undefined,
   onMarker: (marker: InstallerImageStreamMarker) => Promise<void>,
-): () => void {
-  if (!logUrl || !/^https?:\/\//i.test(logUrl) || typeof WebSocket === "undefined") return () => undefined;
+): InstallerImageStreamObserver {
+  if (!logUrl || !/^https?:\/\//i.test(logUrl) || typeof WebSocket === "undefined") {
+    return { stop: () => undefined, flush: async () => undefined };
+  }
 
   let activeSocket: WebSocket | undefined;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let stopped = false;
   let finished = false;
+  let markerQueue: Promise<void> = Promise.resolve();
 
   const scheduleReconnect = (): void => {
     if (stopped || finished || retryTimer) return;
@@ -65,11 +73,11 @@ function observeInstallerImageStream(
       const socket = new WebSocket(logUrl.replace(/^http/i, "ws"));
       activeSocket = socket;
       socket.addEventListener("message", (event: MessageEvent) => {
-        for (const line of String(event.data).split(/\\r?\\n/)) {
+        for (const line of String(event.data).split(/\r?\n/)) {
           const marker = parseInstallerImageStreamMarker(line);
           if (!marker) continue;
           if (marker.type === "finished") finished = true;
-          void onMarker(marker).catch(() => undefined);
+          markerQueue = markerQueue.then(() => onMarker(marker)).catch(() => undefined);
         }
       });
       socket.addEventListener("close", () => {
@@ -88,16 +96,18 @@ function observeInstallerImageStream(
   };
 
   connect();
-  return () => {
-    stopped = true;
-    if (retryTimer) clearTimeout(retryTimer);
-    retryTimer = undefined;
-    const socket = activeSocket;
-    activeSocket = undefined;
-    try { socket?.close(); } catch { /* The observer is best-effort only. */ }
+  return {
+    stop: () => {
+      stopped = true;
+      if (retryTimer) clearTimeout(retryTimer);
+      retryTimer = undefined;
+      const socket = activeSocket;
+      activeSocket = undefined;
+      try { socket?.close(); } catch { /* The observer is best-effort only. */ }
+    },
+    flush: () => markerQueue,
   };
 }
-
 function shell(value: string): string {
   return "'" + value.replaceAll("'", "'\\''") + "'";
 }
@@ -440,24 +450,33 @@ export async function installVps(orderId: string, report: (progress: number, ste
   }
 
   await reportStep(88, "waiting_boot", "Waiting for Windows installer image write and first boot");
-  const stopImageStreamObserver = observeInstallerImageStream(launch.logUrl, async (marker) => {
+  let currentBootStep = "waiting_boot";
+  const imageStreamObserver = observeInstallerImageStream(launch.logUrl, async (marker) => {
     if (marker.type === "started") {
-      await reportStep(88, "image_stream_write", "Downloading, decompressing and writing the Windows image to disk.");
+      currentBootStep = "image_stream_write";
+      await reportStep(88, currentBootStep, "Downloading, decompressing and writing the Windows image to disk.");
       return;
     }
+    currentBootStep = "windows_first_boot";
     await reportStep(
       88,
-      "windows_first_boot",
+      currentBootStep,
       "Image stream finished; image_stream_elapsed_seconds=" + marker.elapsedSeconds + ". Waiting for Windows first boot and RDP bootstrap.",
     );
   });
   try {
     await waitForTcpPort(order.sshHost, 3389, 45 * 60_000, async (elapsedMs) => {
       const elapsedMinutes = Math.floor(elapsedMs / 60_000);
-      await reportStep(88, "waiting_boot", "Windows installer is still running. Elapsed: " + elapsedMinutes + " minutes; TCP 3389 is not open.");
+      const phaseLog = currentBootStep === "image_stream_write"
+        ? "Windows image is still being downloaded, decompressed and written. "
+        : currentBootStep === "windows_first_boot"
+          ? "Windows first boot and RDP bootstrap are still running. "
+          : "Windows installer is still running. ";
+      await reportStep(88, currentBootStep, phaseLog + "Elapsed: " + elapsedMinutes + " minutes; TCP 3389 is not open.");
     });
   } finally {
-    stopImageStreamObserver();
+    imageStreamObserver.stop();
+    await imageStreamObserver.flush();
   }
   await new Promise((resolve) => setTimeout(resolve, 5_000));
   await waitForTcpPort(order.sshHost, 3389, 30_000);
