@@ -4,6 +4,7 @@ import {
   imageForFirmware,
   parseInstallDiskProbe,
   parseHardwareProbe,
+  parseInstallerImageStreamMarker,
   ramMeetsMinimum,
   type VpsPreflight,
 } from "../../src/vps/installer.js";
@@ -29,6 +30,20 @@ const image = {
   biosUrl: "https://windows.example.test/w10-bios.vhd.zst",
   uefiUrl: "https://windows.example.test/w10-uefi.vhdx.zst",
 };
+
+describe("installer image stream timing markers", () => {
+  it("parses image stream start and completion markers", () => {
+    expect(parseInstallerImageStreamMarker("[DANKA_TIMING] image_stream_write_started=1797362760"))
+      .toEqual({ type: "started" });
+    expect(parseInstallerImageStreamMarker("[DANKA_TIMING] image_stream_write_finished=1797363455 elapsed_seconds=695"))
+      .toEqual({ type: "finished", elapsedSeconds: 695 });
+  });
+
+  it("ignores unrelated or malformed installer log lines", () => {
+    expect(parseInstallerImageStreamMarker("Windows boot started")).toBeNull();
+    expect(parseInstallerImageStreamMarker("[DANKA_TIMING] image_stream_write_finished=abc elapsed_seconds=NaN")).toBeNull();
+  });
+});
 
 describe("bot-tele style SSH preflight probes", () => {
   it("parses one verified root backing disk marker", () => {
