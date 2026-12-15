@@ -1128,7 +1128,7 @@ def replace_shell_function(source, function_name, replacement):
         raise SystemExit("Could not find closing brace for " + function_name + "().")
     replacement_lines = replacement.splitlines()
     lines[start:end + 1] = replacement_lines
-    return "\n".join(lines) + "\n"
+    return "\\n".join(lines) + "\\n"
 
 optimized_pipe_extract = r"""pipe_extract() {
     _danka_threads=$(grep -c '^processor' /proc/cpuinfo 2>/dev/null || echo 1)
