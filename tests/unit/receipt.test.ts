@@ -21,6 +21,8 @@ describe("receipt image generator", () => {
     expect(svg).toContain("Rp 25.000");
     expect(svg).toContain("Pelanggan Uji Coba");
     expect(svg).toContain("@example_bot");
+    expect(svg).toContain('height="771"');
+    expect(svg).toContain('y="748"');
   });
 
   it("escapes untrusted text before placing it in SVG markup", async () => {

@@ -42,10 +42,10 @@ function svgText(
 
 export class ReceiptService {
   static async generateReceiptBuffer(data: ReceiptData): Promise<Buffer> {
-    const product = escapeXml(data.product);
+    const product = data.product;
     const amount = "Rp " + formatPrice(data.totalIdr);
-    const brand = escapeXml(data.brandTitle || "⚡ Official Store");
-    const status = escapeXml(data.status || "PAID");
+    const brand = data.brandTitle || "⚡ Official Store";
+    const status = data.status || "PAID";
     const rows: Array<[string, string]> = [
       ["ORDER ID", data.orderId],
       ["PEMBELI", data.buyerName || "Pelanggan"],
@@ -64,14 +64,15 @@ export class ReceiptService {
     const usd = data.totalUsd ? svgText(82, 270, "($" + data.totalUsd + " USD)", { size: 11, color: "#94a3b8", weight: 600 }) : "";
     const detailsHeight = rows.length * 48 + 12;
     const productY = 382 + rows.length * 48 + 10;
-    const footerY = 715;
+    const receiptHeight = Math.max(760, productY + 139);
+    const footerY = productY + 116;
     const svg =
       '<?xml version="1.0" encoding="UTF-8"?>' +
-      '<svg xmlns="http://www.w3.org/2000/svg" width="720" height="760" viewBox="0 0 720 760">' +
+      '<svg xmlns="http://www.w3.org/2000/svg" width="720" height="' + receiptHeight + '" viewBox="0 0 720 ' + receiptHeight + '">' +
       '<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#eff4fb"/><stop offset="1" stop-color="#f8fafc"/></linearGradient>' +
       '<linearGradient id="blue" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1769e0"/><stop offset="1" stop-color="#3b82f6"/></linearGradient></defs>' +
-      '<rect width="720" height="760" fill="url(#bg)"/>' +
-      '<rect x="20" y="20" width="680" height="720" rx="28" fill="#fff" stroke="#e2e8f0"/>' +
+      '<rect width="720" height="' + receiptHeight + '" fill="url(#bg)"/>' +
+      '<rect x="20" y="20" width="680" height="' + (receiptHeight - 40) + '" rx="28" fill="#fff" stroke="#e2e8f0"/>' +
       '<rect x="20" y="20" width="680" height="116" rx="28" fill="#fff"/>' +
       '<rect x="64" y="55" width="52" height="52" rx="15" fill="url(#blue)"/>' +
       svgText(90, 91, "D", { size: 28, color: "#fff", weight: 800, anchor: "middle" }) +
