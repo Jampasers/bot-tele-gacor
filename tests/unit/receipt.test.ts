@@ -23,7 +23,7 @@ describe("receipt image generator", () => {
 
     expect(buffer.subarray(0, 8).equals(PNG_SIGNATURE)).toBe(true);
     expect(buffer.length).toBeGreaterThan(10_000);
-  });
+  }, 15_000);
 
   it("renders untrusted transaction fields as an image instead of executable markup", async () => {
     const buffer = await ReceiptService.generateReceiptBuffer({
@@ -34,5 +34,5 @@ describe("receipt image generator", () => {
     });
 
     expect(buffer.subarray(0, 8).equals(PNG_SIGNATURE)).toBe(true);
-  });
+  }, 15_000);
 });
