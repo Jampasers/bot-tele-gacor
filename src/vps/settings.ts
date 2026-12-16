@@ -3,11 +3,13 @@ import { BotConfigModel } from "../database/models/index.js";
 export interface VpsInstallerSettings {
   globalPrice: number | null;
   globalWallpaperUrl: string;
+  globalWallpaperFileId: string;
+  globalWallpaperFilename: string;
 }
 
 export async function loadVpsInstallerSettings(): Promise<VpsInstallerSettings> {
   const config = await BotConfigModel.findOne()
-    .select("vpsInstallerPrice vpsGlobalWallpaperUrl")
+    .select("vpsInstallerPrice vpsGlobalWallpaperUrl vpsGlobalWallpaperFileId vpsGlobalWallpaperFilename")
     .lean();
 
   const candidate = config?.vpsInstallerPrice;
@@ -20,7 +22,19 @@ export async function loadVpsInstallerSettings(): Promise<VpsInstallerSettings> 
       ? config.vpsGlobalWallpaperUrl.trim()
       : "";
 
-  return { globalPrice, globalWallpaperUrl };
+  const globalWallpaperFileId = typeof config?.vpsGlobalWallpaperFileId === "string"
+    ? config.vpsGlobalWallpaperFileId.trim()
+    : "";
+  const globalWallpaperFilename = typeof config?.vpsGlobalWallpaperFilename === "string"
+    ? config.vpsGlobalWallpaperFilename.trim()
+    : "";
+
+  return { globalPrice, globalWallpaperUrl, globalWallpaperFileId, globalWallpaperFilename };
+}
+
+export function resolveVpsWallpaperFileId(globalWallpaperFileId: string): string | undefined {
+  const fileId = globalWallpaperFileId.trim();
+  return fileId || undefined;
 }
 
 export function resolveVpsInstallerPrice(imageFallbackPrice: number, globalPrice: number | null): number {
