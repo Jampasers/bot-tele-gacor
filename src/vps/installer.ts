@@ -495,9 +495,10 @@ export async function installVps(orderId: string, report: (progress: number, ste
   await reportStep(96, "rdp_auth", "Checking RDP authentication");
   await rdpAuth(order.sshHost, rdpUsername, rdpPassword);
   await reportStep(98, "rdp_auth", "RDP authentication succeeded");
-  if (image.wallpaperUrl) {
+  const wallpaperUrl = order.wallpaperUrl || image.wallpaperUrl;
+  if (wallpaperUrl) {
     await reportStep(99, "wallpaper", "Applying configured wallpaper");
-    await applyWallpaper(order.sshHost, rdpUsername, rdpPassword, image.wallpaperUrl);
+    await applyWallpaper(order.sshHost, rdpUsername, rdpPassword, wallpaperUrl);
     await reportStep(100, "ready", "RDP and wallpaper checks completed");
   } else {
     await reportStep(100, "ready", "RDP check completed; no wallpaper configured");
