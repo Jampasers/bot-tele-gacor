@@ -73,6 +73,9 @@ describe("bot-tele Windows installer compatibility", () => {
     expect(remoteScript).toContain("schtasks /Create /TN \"DankaRdpBootstrap\" /SC ONSTART");
     expect(remoteScript).toContain("schtasks /Run /TN \"DankaRdpBootstrap\"");
     expect(remoteScript).toContain("SetupComplete RDP task trigger registered");
+    expect(remoteScript).toMatch(/\\nrdp_task_bat_code = r'''/);
+    expect(remoteScript).toMatch(/\\nsetup_complete_bootstrap_code = r'''/);
+    expect(remoteScript).not.toMatch(/\\n    (?:rdp_task_bat_code|setup_complete_bootstrap_code) = r'''/);
     expect(remoteScript).not.toContain('"Script"="C:\\\\windows-fix-rdp.bat"');
     expect(remoteScript).toContain("bot-tele-password-ready");
     expect(remoteScript).toContain("--target-disk '/dev/vda'");
