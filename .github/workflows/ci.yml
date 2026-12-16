@@ -32,7 +32,7 @@ jobs:
 
 
       - name: VPS regression tests
-        run: pnpm exec vitest run tests/vps/installer.test.ts tests/vps/windowsInstaller.test.ts tests/vps/settings.test.ts tests/unit/receipt.test.ts
+        run: pnpm exec vitest run tests/vps/installer.test.ts tests/vps/windowsInstaller.test.ts tests/vps/settings.test.ts tests/vps/wallpaper.test.ts tests/unit/receipt.test.ts
 
       - name: Build
         run: pnpm build
