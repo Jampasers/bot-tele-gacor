@@ -700,7 +700,7 @@ async function applyWallpaperPng(host: string, username: string, password: strin
   const imagePath = join(directory, "wallpaper.png");
   const scriptPath = join(directory, "apply-wallpaper.ps1");
   const script = String.raw`$ErrorActionPreference = "Stop"
-$source = '\\\\tsclient\\wallpaper\\wallpaper.png'
+$source = '\\tsclient\wallpaper\wallpaper.png'
 $targetDirectory = Join-Path $env:SystemRoot "Web\Wallpaper\Danka"
 $target = Join-Path $targetDirectory "wallpaper.png"
 New-Item -ItemType Directory -Force -Path $targetDirectory | Out-Null
