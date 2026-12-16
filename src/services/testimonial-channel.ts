@@ -136,9 +136,9 @@ async function sendReceiptOrText(
       ...receipt,
       brandTitle: username ? "@" + username : undefined,
     });
-    const message = await bot.api.sendDocument(
+    const message = await bot.api.sendPhoto(
       channel,
-      new InputFile(buffer, "struk-" + receipt.orderId + ".svg"),
+      new InputFile(buffer, "struk-" + receipt.orderId + ".png"),
       {
         caption: text,
         parse_mode: "HTML",
