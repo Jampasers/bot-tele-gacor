@@ -31,6 +31,8 @@ const botConfigSchema = new Schema(
     auditLogEnabled: { type: Boolean, default: false },
     auditLogChannel: { type: String, default: "", trim: true },
     auditLogLink: { type: String, default: "", trim: true },
+    vpsInstallerPrice: { type: Number, default: null, min: 1, validate: Number.isSafeInteger },
+    vpsGlobalWallpaperUrl: { type: String, default: "", trim: true },
   },
   { timestamps: true, versionKey: false },
 );
@@ -45,6 +47,8 @@ export interface BotConfigRecord {
   auditLogEnabled: boolean;
   auditLogChannel: string;
   auditLogLink: string;
+  vpsInstallerPrice: number | null;
+  vpsGlobalWallpaperUrl: string;
 }
 
 botConfigSchema.statics.getOrCreate = async function () {
