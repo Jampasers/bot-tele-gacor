@@ -428,7 +428,7 @@ export async function installVps(orderId: string, report: (progress: number, ste
       bootMode: preflight.firmware === "uefi" ? "efi" : "bios",
       imageUrl: selectedImage,
       targetDisk: preflight.rootDisk,
-      installChrome: false,
+      installChrome: order.installChrome === true,
     }, undefined, installerDeps);
   } finally {
     clearInterval(installerHeartbeat);
