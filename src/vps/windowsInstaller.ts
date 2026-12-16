@@ -281,15 +281,11 @@ export function extractInstallerLogUrl(text: string, ip: string): string | undef
 
 /**
  * Upstream file(1) identifies a Microsoft VHD by its "conectix" signature.
- * reinstall.sh accepts VHD as a raw disk payload, but its file-type normalizer
- * does not currently map that Microsoft signature to raw. Apply a guarded,
- * idempotent compatibility patch before invoking reinstall.sh.
- */
-/**
- * Upstream file(1) identifies a Microsoft VHD by its "conectix" signature.
- * reinstall.sh accepts VHD as a raw disk payload, but its file-type normalizer
- * does not currently map that Microsoft signature to raw. Apply a guarded,
- * idempotent compatibility patch before invoking reinstall.sh.
+ * reinstall.sh needs Microsoft virtual disks to stay classified as a VHD
+ * container so the installer can attach them with QEMU and inspect their
+ * partition table before writing the target disk. Do not normalize the
+ * Microsoft Disk Image signature to raw: that would stream the VHD container
+ * itself to /dev/sda and make partx fail on the host disk.
  */
 export interface WindowsInstallInput { ip: string; password: string; username?: string; windowsPassword: string; os: string; orderId: string; bootMode: WindowsBootMode; imageUrl: string; targetDisk?: string; installChrome?: boolean; wallpaperPath?: string; wallpaperBase64?: string; }
 export interface WindowsInstallResult { state: "prepared" | "running" | "failed"; logUrl?: string; errorDetail?: string; bootMode: WindowsBootMode; imageUrl: string; }
@@ -458,10 +454,10 @@ source = installer.read_text(encoding="utf-8")
 anchor = "        -e 's/^Zstandard/zstd/i' " + chr(92)
 if source.count(anchor) != 1:
     raise SystemExit("Expected exactly one Zstandard rule in fix_file_type(); refusing unsafe patch.")
-replacement = anchor + "\\n" + "        -e 's/^Microsoft Disk Image/raw/i' " + chr(92)
+replacement = anchor + "\\n" + "        -e 's/^Microsoft Disk Image/vhd/i' " + chr(92)
 source = source.replace(anchor, replacement, 1)
 installer.write_text(source, encoding="utf-8")
-print("[PATCH] Microsoft VHD signatures normalize to raw before compression suffix detection")
+print("[PATCH] Microsoft Disk Image signatures normalize to vhd before compression suffix detection")
 PY_DANKA_FILE_TYPE
 ${wallpaperScript}
 cat << 'EOF_PATCH_PY' > /root/patch_trans.py
