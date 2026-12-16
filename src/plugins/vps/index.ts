@@ -11,6 +11,7 @@ import type { Queue } from "bullmq";
 import type { QueuePayload } from "../../workers/queues/index.js";
 import { clearVpsSession } from "./input.js";
 import { formatVpsPreflight } from "./ui.js";
+import { loadVpsInstallerSettings, resolveVpsInstallerPrice, resolveVpsWallpaperUrl } from "../../vps/settings.js";
 
 function createVpsJobId(orderId: string): string {
   // A completed BullMQ job may still exist under its old ID. Each explicit
@@ -68,10 +69,12 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
     await ctx.answerCallbackQuery();
     const image = await VpsImageModel.findOne({ _id: ctx.match[1], isActive: true }).lean();
     if (!image) return void await ctx.reply("Image tidak tersedia.");
+    const settings = await loadVpsInstallerSettings();
+    const installerPrice = resolveVpsInstallerPrice(image.price, settings.globalPrice);
     await ctx.reply(
       "🖥️ <b>" + image.name + "</b>\n\n" +
       (image.description ? image.description + "\n\n" : "") +
-      "💰 Harga: <b>Rp" + image.price.toLocaleString("id-ID") + "</b>\n" +
+      "💰 Harga: <b>Rp" + installerPrice.toLocaleString("id-ID") + "</b>\n" +
       "💾 Storage: " + image.minStorageGB + " GB\n" +
       "🧠 RAM: " + image.minRamGB + " GB\n" +
       "⚙️ CPU: " + image.minCpuCores + " core\n\n" +
@@ -171,8 +174,14 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
     const orderId = ctx.session.vpsOrderId;
     if (orderId) {
       const kb = new InlineKeyboard();
-      const images = await VpsImageModel.find({ isActive: true }).sort({ category: 1, name: 1 }).lean();
-      for (const image of images) kb.text(image.name + " · Rp" + image.price.toLocaleString("id-ID"), "vps:swap-image:" + image._id).row();
+      const [images, settings] = await Promise.all([
+        VpsImageModel.find({ isActive: true }).sort({ category: 1, name: 1 }).lean(),
+        loadVpsInstallerSettings(),
+      ]);
+      for (const image of images) {
+        const price = resolveVpsInstallerPrice(image.price, settings.globalPrice);
+        kb.text(image.name + " · Rp" + price.toLocaleString("id-ID"), "vps:swap-image:" + image._id).row();
+      }
       kb.text("💰 Refund ke Saldo", "vps:refund:" + orderId).row().text("❌ Batal", "vps:cancel");
       await ctx.reply("🪟 <b>GANTI IMAGE</b>\n\nPembayaran order tetap dipakai. Pilih image pengganti:", { parse_mode: "HTML", reply_markup: kb });
       return;
@@ -196,7 +205,9 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
         await ctx.reply(formatVpsPreflight(image, result.preflight, failures), { parse_mode: "HTML", reply_markup: optionsKeyboard(String(order._id)) });
         return;
       }
-      const diff = image.price - order.price;
+      const settings = await loadVpsInstallerSettings();
+      const newPrice = resolveVpsInstallerPrice(image.price, settings.globalPrice);
+      const diff = newPrice - order.price;
       if (diff > 0) {
         const user = await UserModel.findOne({ telegramId: String(ctx.from.id) }).lean();
         if (!user || user.balance < diff || !(await chargeVpsBalance(user.telegramId, diff, order.orderNumber + ":upgrade:" + image._id))) {
@@ -211,7 +222,8 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
           imageName: image.name,
           imageUrl: imageForFirmware(image, result.preflight.firmware),
           firmware: result.preflight.firmware,
-          price: image.price,
+          price: newPrice,
+          wallpaperUrl: resolveVpsWallpaperUrl(settings.globalWallpaperUrl, image.wallpaperUrl),
           installChrome: order.installChrome === true,
           status: "PAID",
           currentStep: "queued",
@@ -416,12 +428,15 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
     if (finalFailures.length) {
       return void await ctx.reply(formatVpsPreflight(final.image, final.preflight, finalFailures), { parse_mode: "HTML", reply_markup: optionsKeyboard() });
     }
-    if (user.balance < final.image.price) {
-      return void await ctx.reply("💰 Saldo tidak cukup. Harga install: Rp" + final.image.price.toLocaleString("id-ID") + "\nSaldo: Rp" + user.balance.toLocaleString("id-ID"));
+    const installerSettings = await loadVpsInstallerSettings();
+    const installerPrice = resolveVpsInstallerPrice(final.image.price, installerSettings.globalPrice);
+    const wallpaperUrl = resolveVpsWallpaperUrl(installerSettings.globalWallpaperUrl, final.image.wallpaperUrl);
+    if (user.balance < installerPrice) {
+      return void await ctx.reply("💰 Saldo tidak cukup. Harga install: Rp" + installerPrice.toLocaleString("id-ID") + "\nSaldo: Rp" + user.balance.toLocaleString("id-ID"));
     }
 
     const orderNumber = "VPS-" + randomUUID().replaceAll("-", "").slice(0, 10).toUpperCase();
-    const charged = await chargeVpsBalance(user.telegramId, final.image.price, orderNumber);
+    const charged = await chargeVpsBalance(user.telegramId, installerPrice, orderNumber);
     if (!charged) return void await ctx.reply("Saldo berubah saat proses pembayaran. Silakan coba lagi.");
 
     let order: VpsInstallOrderRecord;
@@ -433,7 +448,7 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
       imageName: final.image.name,
       imageUrl: imageForFirmware(final.image, final.preflight.firmware),
       firmware: final.preflight.firmware,
-      price: final.image.price,
+      price: installerPrice,
       installChrome: (ctx.session as AdminContext["session"] & { vpsInstallChrome?: boolean }).vpsInstallChrome === true,
       sshHost: ctx.session.vpsHost,
       sshPort: ctx.session.vpsPort ?? 22,
@@ -442,11 +457,11 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
       status: finalFailures.length ? "PREFLIGHT_FAILED" : "PAID",
       currentStep: finalFailures.length ? "preflight_failed" : "queued",
       progress: finalFailures.length ? 0 : 1,
-      wallpaperUrl: final.image.wallpaperUrl || undefined,
+      wallpaperUrl,
       logs: finalFailures,
       })) as unknown as VpsInstallOrderRecord;
     } catch (error: unknown) {
-      await refundVpsBalance(user.telegramId, final.image.price, orderNumber + ":create-failed");
+      await refundVpsBalance(user.telegramId, installerPrice, orderNumber + ":create-failed");
       await ctx.reply("❌ Order gagal dibuat. Pembayaran dikembalikan ke saldo.");
       return;
     }
@@ -473,7 +488,10 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
 }
 
 export async function showVpsCatalog(ctx: AdminContext): Promise<void> {
-  const images = await VpsImageModel.find({ isActive: true }).sort({ category: 1, name: 1 }).lean();
+  const [images, settings] = await Promise.all([
+    VpsImageModel.find({ isActive: true }).sort({ category: 1, name: 1 }).lean(),
+    loadVpsInstallerSettings(),
+  ]);
   if (!images.length) {
     await ctx.reply("Belum ada VPS image yang aktif.", { reply_markup: new InlineKeyboard().text("⬅️ Menu", "shop") });
     return;
@@ -487,7 +505,10 @@ export async function showVpsCatalog(ctx: AdminContext): Promise<void> {
   const labels: Record<string, string> = { "windows-server": "🪟 WINDOWS SERVER", "windows-client": "💻 WINDOWS CLIENT", "ghost-spectre": "👻 GHOST SPECTRE", "custom": "🧩 CUSTOM" };
   const kb = new InlineKeyboard();
   for (const [category, list] of groups) {
-    for (const image of list) kb.text(image.name + " · Rp" + image.price.toLocaleString("id-ID"), "vps:image:" + image._id).row();
+    for (const image of list) {
+      const price = resolveVpsInstallerPrice(image.price, settings.globalPrice);
+      kb.text(image.name + " · Rp" + price.toLocaleString("id-ID"), "vps:image:" + image._id).row();
+    }
     if (list.length) kb.text(labels[category] ?? category, "vps:catalog").row();
   }
   await ctx.reply("🖥️ <b>VPS WINDOWS INSTALLER</b>\n\nPilih image. BIOS/UEFI akan ditentukan otomatis setelah SSH terhubung.", { parse_mode: "HTML", reply_markup: kb });
