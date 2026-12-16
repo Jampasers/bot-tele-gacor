@@ -200,12 +200,51 @@ function adminKeyboard(): InlineKeyboard {
 export function registerVpsAdminPanel(bot: Bot<AdminContext>): void {
   bot.callbackQuery("vpsadmin:list", adminOnly, async (ctx) => {
     await ctx.answerCallbackQuery();
-    const images = await VpsImageModel.find().sort({ category: 1, createdAt: 1 }).lean();
-    const text = ["🖥️ <b>VPS IMAGE CONFIG</b>", "━━━━━━━━━━━━━━━━━━━━", "", ...images.map((x) => `${x.isActive ? "🟢" : "🔴"} ${x.name} · Rp${x.price.toLocaleString("id-ID")} · ${x.minStorageGB}GB/${x.minRamGB}GB/${x.minCpuCores}C`), "", "Semua URL, harga, dan requirement diatur dari panel."].join("\n");
+    const [images, settings] = await Promise.all([
+      VpsImageModel.find().sort({ category: 1, createdAt: 1 }).lean(),
+      loadVpsInstallerSettings(),
+    ]);
+    const globalPriceLabel = settings.globalPrice === null
+      ? "Harga global belum diatur; memakai harga fallback per-image."
+      : "Harga global: Rp" + settings.globalPrice.toLocaleString("id-ID") + " (berlaku untuk semua image).";
+    const lines = images.map((x) =>
+      (x.isActive ? "🟢 " : "🔴 ") + x.name + " · " +
+      (settings.globalPrice === null
+        ? "fallback Rp" + x.price.toLocaleString("id-ID")
+        : "global Rp" + settings.globalPrice.toLocaleString("id-ID")) +
+      " · " + x.minStorageGB + "GB/" + x.minRamGB + "GB/" + x.minCpuCores + "C"
+    );
+    const text = [
+      "🖥️ <b>VPS IMAGE CONFIG</b>",
+      "━━━━━━━━━━━━━━━━━━━━",
+      "",
+      globalPriceLabel,
+      "",
+      ...lines,
+      "",
+      "Wallpaper global: " + (settings.globalWallpaperUrl ? "aktif" : "belum diatur; memakai fallback per-image jika tersedia."),
+    ].join("\n");
     const kb = new InlineKeyboard();
     for (const image of images) kb.text(image.name.slice(0, 30), "vpsadmin:image:" + image._id).row();
-    kb.text("➕ Add Image", "vpsadmin:add").text("📋 Orders", "vpsadmin:orders:1").row().text("⬅️ Panel", "panel:home");
+    kb.text("➕ Add Image", "vpsadmin:add").text("⚙️ Global Settings", "vpsadmin:settings").row().text("📋 Orders", "vpsadmin:orders:1").row().text("⬅️ Panel", "panel:home");
     await ctx.reply(text, { parse_mode: "HTML", reply_markup: kb });
+  });
+
+  bot.callbackQuery("vpsadmin:settings", adminOnly, async (ctx) => {
+    await ctx.answerCallbackQuery();
+    await renderVpsGlobalSettings(ctx);
+  });
+
+  bot.callbackQuery("vpsadmin:global-price", adminOnly, async (ctx) => {
+    await ctx.answerCallbackQuery();
+    ctx.session.adminAction = { type: "vps_global_price" };
+    await ctx.reply("💰 Kirim harga installer global dalam Rupiah, contoh <code>25000</code>. Kirim <code>-</code> untuk kembali ke harga fallback per-image.", { parse_mode: "HTML" });
+  });
+
+  bot.callbackQuery("vpsadmin:global-wallpaper", adminOnly, async (ctx) => {
+    await ctx.answerCallbackQuery();
+    ctx.session.adminAction = { type: "vps_global_wallpaper" };
+    await ctx.reply("🖼️ Kirim URL wallpaper global (http/https). Wallpaper ini akan dipakai untuk semua image dan order baru. Kirim <code>-</code> untuk menghapus setting global.", { parse_mode: "HTML" });
   });
 
   bot.callbackQuery("vpsadmin:add", adminOnly, async (ctx) => {
