@@ -700,7 +700,7 @@ del "%~f0"
 EOF_RDP_FIX
     unix2dos "$os_dir/windows-fix-rdp.bat" 2>/dev/null || true
 '''
-    rdp_task_bat_code = r'''    cat << 'EOF_RDP_TASK' > "$os_dir/windows-rdp-register-task.bat"
+rdp_task_bat_code = r'''    cat << 'EOF_RDP_TASK' > "$os_dir/windows-rdp-register-task.bat"
 @echo off
 set "DANKA_LOG=%SystemDrive%\windows-setup.log"
 echo [%date% %time%] Registering SYSTEM RDP startup task.>>"%DANKA_LOG%"
@@ -722,7 +722,7 @@ exit /b 0
 EOF_RDP_TASK
     unix2dos "$os_dir/windows-rdp-register-task.bat" 2>/dev/null || true
 '''
-    setup_complete_bootstrap_code = r'''    setup_complete=$(get_path_in_correct_case "$os_dir/Windows/Setup/Scripts/SetupComplete.cmd")
+setup_complete_bootstrap_code = r'''    setup_complete=$(get_path_in_correct_case "$os_dir/Windows/Setup/Scripts/SetupComplete.cmd")
     mkdir -p "$(dirname "$setup_complete")"
     setup_complete_mod=$(mktemp)
     cat >"$setup_complete_mod" <<'EOF_DANKA_SETUP_TASK'
