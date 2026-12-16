@@ -541,7 +541,14 @@ end_marker = "\n}\n\nget_axx64()"
 if end_marker not in data:
     raise SystemExit("modify_windows end marker not found")
 
-system_gate = r'''    # Keep RDP available from the first Windows boot.
+system_gate = r'''    # Ghost Spectre Superlite is documented as disabling Remote Desktop.
+    # Fail before reboot when the actual RDP server binary was removed instead
+    # of merely disabled; registry tweaks cannot restore a missing component.
+    _danka_termsrv=$(get_path_in_correct_case "$os_dir/Windows/System32/termsrv.dll")
+    if [ ! -f "$_danka_termsrv" ]; then
+        error_and_exit "Windows image does not contain System32/termsrv.dll. This Ghost Spectre variant has removed the RDP server component; use a Ghost Spectre Compact/normal build or restore the Windows RDP component."
+    fi
+    # Keep RDP available from the first Windows boot.
     # The upstream Windows unattend already enables RDP and sets the Administrator
     # password from reinstall.sh, so startup scripts must not be a prerequisite
     # for exposing TCP 3389.
