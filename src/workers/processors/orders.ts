@@ -2,7 +2,7 @@ import { Worker } from "bullmq";
 import { Redis } from "ioredis";
 import { Bot, InlineKeyboard } from "grammy";
 import type { AdminContext } from "../../modules/admin/panel.js";
-import { OrderModel, PaymentModel, FulfillmentModel } from "../../database/models/index.js";
+import { OrderModel, PaymentModel, FulfillmentModel, ProductModel } from "../../database/models/index.js";
 import { StoreProvider, fulfillPaidOrder } from "../../modules/fulfillments/provider.js";
 import { createWorker, type QueuePayload } from "../queues/index.js";
 import { sendTransactionTestimonial } from "../../services/testimonial-channel.js";
@@ -30,7 +30,7 @@ export function startFulfillmentWorker(connection: Redis, bot: Bot<AdminContext>
     const result = await fulfillPaidOrder(payload.orderId, provider);
     if (!result) return;
     const order = await OrderModel.findById(payload.orderId).populate("userId", "telegramId firstName username").lean();
-    const user = order?.userId as unknown as { telegramId?: string } | undefined;
+    const user = order?.userId as unknown as { telegramId?: string; firstName?: string; username?: string } | undefined;
     if (!order || !user?.telegramId) return;
     const resultText = result.join("\n\n");
     const qtyText = order.items.length === 1 && order.items[0]?.quantity > 1
@@ -61,7 +61,9 @@ export function startFulfillmentWorker(connection: Redis, bot: Bot<AdminContext>
       parse_mode: "HTML",
       reply_markup: keyboard,
     });
-    void sendTransactionTestimonial(bot, order).catch((error) => console.error("[testimonial] failed:", error));
+    const productDocs = await ProductModel.find({ _id: { $in: order.items.map((item) => item.productId) } }).select("category").lean();
+    const category = [...new Set(productDocs.map((product) => product.category).filter(Boolean))].join(", ");
+    void sendTransactionTestimonial(bot, { ...order, category, userId: user }).catch((error) => console.error("[testimonial] failed:", error));
   } });
 }
 

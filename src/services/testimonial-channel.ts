@@ -1,8 +1,204 @@
-import { InlineKeyboard, type Bot } from "grammy";
+import { InlineKeyboard, InputFile, type Bot } from "grammy";
 import { BotConfigModel } from "../database/models/index.js";
+import { ReceiptService } from "./receipt.js";
 
-function escapeHtml(value: string): string {
-  return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+export interface BuyerInfo {
+  telegramId: string | number;
+  firstName?: string;
+  username?: string;
+}
+
+export interface DigitalTestimonialData {
+  orderId: string;
+  productName: string;
+  category?: string;
+  quantity: number;
+  totalPrice: number;
+  buyer: BuyerInfo;
+  method?: string;
+  date?: Date;
+}
+
+interface VpsInstallTestimonialInput {
+  orderNumber: string;
+  imageName: string;
+  region?: string;
+  price: number;
+  buyer?: BuyerInfo;
+  date?: Date;
+}
+
+interface TestimonialConfig {
+  testimonialEnabled?: boolean;
+  testimonialChannel?: string;
+  testimonialLink?: string;
+}
+
+const botUsernameCache = new WeakMap<object, string>();
+
+function escapeHtml(value: unknown): string {
+  return String(value ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+}
+
+function formatPrice(amount: number): string {
+  return new Intl.NumberFormat("id-ID", {
+    style: "currency",
+    currency: "IDR",
+    maximumFractionDigits: 0,
+  }).format(amount);
+}
+
+function formatDateWIB(date: Date = new Date()): string {
+  return new Intl.DateTimeFormat("id-ID", {
+    timeZone: "Asia/Jakarta",
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(date) + " WIB";
+}
+
+function maskId(id: string | number): string {
+  const value = String(id).trim();
+  if (value.length <= 4) return value.slice(0, 1) + "***";
+  return value.slice(0, 4) + "*".repeat(Math.min(4, Math.max(2, value.length - 4)));
+}
+
+function formatBuyerHtml(buyer: BuyerInfo): string {
+  const name = escapeHtml(buyer.firstName?.trim() || "Pelanggan");
+  const handle = buyer.username ? " (@" + escapeHtml(buyer.username) + ")" : "";
+  return name + handle + " (ID: <code>" + maskId(buyer.telegramId) + "</code>)";
+}
+
+function formatBuyerPlain(buyer: BuyerInfo): string {
+  const name = buyer.firstName?.trim() || "Pelanggan";
+  const handle = buyer.username ? " (@" + buyer.username + ")" : "";
+  return name + handle + " (" + maskId(buyer.telegramId) + ")";
+}
+
+async function getConfig(): Promise<TestimonialConfig> {
+  return (await BotConfigModel.findOne().lean()) ?? {};
+}
+
+async function getBotUsername(bot: Bot<any>): Promise<string | undefined> {
+  const cached = botUsernameCache.get(bot.api);
+  if (cached) return cached;
+  try {
+    const me = await bot.api.getMe();
+    if (me.username) {
+      botUsernameCache.set(bot.api, me.username);
+      return me.username;
+    }
+  } catch (error) {
+    console.warn("[testimonial] getMe failed:", error instanceof Error ? error.message : String(error));
+  }
+  return undefined;
+}
+
+function testimonialKeyboard(username: string | undefined, destination: "catalog" | "vps"): InlineKeyboard | undefined {
+  if (!username) return undefined;
+  const keyboard = new InlineKeyboard();
+  keyboard.url(
+    destination === "vps" ? "🖥️ Sewa VPS di Bot" : "🛒 Beli di Bot Sekarang",
+    "https://t.me/" + username + "?start=" + destination,
+  );
+  return keyboard;
+}
+
+async function sendReceiptOrText(
+  bot: Bot<any>,
+  channel: string,
+  text: string,
+  receipt: {
+    orderId: string;
+    method?: string;
+    product: string;
+    category?: string;
+    date: string;
+    totalIdr: number;
+    status: string;
+    buyerName: string;
+  },
+  destination: "catalog" | "vps",
+): Promise<number> {
+  const username = await getBotUsername(bot);
+  const keyboard = testimonialKeyboard(username, destination);
+  try {
+    const buffer = await ReceiptService.generateReceiptBuffer({
+      ...receipt,
+      brandTitle: username ? "@" + username : undefined,
+    });
+    const message = await bot.api.sendDocument(
+      channel,
+      new InputFile(buffer, "struk-" + receipt.orderId + ".svg"),
+      {
+        caption: text,
+        parse_mode: "HTML",
+        ...(keyboard ? { reply_markup: keyboard } : {}),
+      },
+    );
+    return message.message_id;
+  } catch (error) {
+    console.warn("[testimonial] receipt upload failed, using text fallback:", error instanceof Error ? error.message : String(error));
+    const message = await bot.api.sendMessage(channel, text, {
+      parse_mode: "HTML",
+      ...(keyboard ? { reply_markup: keyboard } : {}),
+    });
+    return message.message_id;
+  }
+}
+
+export async function sendDigitalPurchaseTestimonial(
+  bot: Bot<any>,
+  data: DigitalTestimonialData,
+  options: { force?: boolean } = {},
+): Promise<{ sent: boolean; messageId?: number; reason?: string }> {
+  const config = await getConfig();
+  const channel = config.testimonialChannel?.trim();
+  if (!channel) return { sent: false, reason: "Channel testimoni belum diatur." };
+  if (!options.force && !config.testimonialEnabled) return { sent: false, reason: "Testimoni otomatis sedang OFF." };
+
+  const quantity = Math.max(1, Math.trunc(data.quantity));
+  const quantityText = quantity > 1 ? " (" + quantity + "x)" : "";
+  const categoryLine = data.category ? "📂 <b>Kategori:</b> " + escapeHtml(data.category) + "\n" : "";
+  const formattedBuyer = formatBuyerHtml(data.buyer);
+  const formattedDate = formatDateWIB(data.date || new Date());
+  const product = escapeHtml(data.productName);
+  const text =
+    "🌟 <b>TESTIMONI PEMBELIAN BERHASIL</b> 🌟\n" +
+    "━━━━━━━━━━━━━━━━━━━━━━━━━━\n" +
+    "👤 <b>Pembeli:</b> " + formattedBuyer + "\n" +
+    "📦 <b>Produk:</b> <b>" + product + quantityText + "</b>\n" +
+    categoryLine +
+    "🔢 <b>Jumlah:</b> " + quantity + " item\n" +
+    "💰 <b>Total Transaksi:</b> <b>" + formatPrice(data.totalPrice) + "</b>\n" +
+    "🆔 <b>Order ID:</b> <code>" + escapeHtml(data.orderId) + "</code>\n" +
+    "📅 <b>Waktu:</b> " + formattedDate + "\n" +
+    "⚡ <b>Status:</b> ✅ <b>Lunas &amp; Terkirim Otomatis</b>\n" +
+    "━━━━━━━━━━━━━━━━━━━━━━━━━━\n" +
+    "<i>✨ Pesanan diproses instan 24/7 oleh sistem bot. Terima kasih telah berbelanja! 🙏</i>";
+
+  try {
+    const messageId = await sendReceiptOrText(bot, channel, text, {
+      orderId: data.orderId,
+      method: data.method || "Saldo / QRIS",
+      product: data.productName + quantityText,
+      category: data.category,
+      date: formattedDate,
+      totalIdr: data.totalPrice,
+      status: "PAID",
+      buyerName: formatBuyerPlain(data.buyer),
+    }, "catalog");
+    return { sent: true, messageId: messageId };
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    console.error("[testimonial] failed:", reason);
+    return { sent: false, reason: reason };
+  }
 }
 
 export async function sendTransactionTestimonial(
@@ -10,102 +206,119 @@ export async function sendTransactionTestimonial(
   order: {
     orderNumber: string;
     total: number;
-    userId: { telegramId?: string } | unknown;
+    createdAt?: Date;
+    category?: string;
+    userId: { telegramId?: string; firstName?: string; username?: string } | unknown;
     items: Array<{ name: string; quantity: number }>;
   },
 ): Promise<void> {
-  const config = await BotConfigModel.findOne().lean();
-  if (!config?.testimonialEnabled || !config.testimonialChannel) return;
-
-  const user = order.userId as { telegramId?: string };
-  const items = order.items.map((item) => `• ${escapeHtml(item.name)} × ${item.quantity}`).join("\n");
-  const buyer = user?.telegramId ? `<code>${user.telegramId.slice(0, 4)}****</code>` : "<i>Unknown</i>";
-
-  const text =
-    `🌟 <b>TRANSAKSI BERHASIL</b> 🌟\n` +
-    `━━━━━━━━━━━━━━━━━━━━\n` +
-    `🛍️ <b>Produk:</b>\n${items}\n` +
-    `💰 <b>Total:</b> <b>Rp${order.total.toLocaleString("id-ID")}</b>\n` +
-    `🧾 <b>Order:</b> <code>#${escapeHtml(order.orderNumber)}</code>\n` +
-    `👤 <b>Pembeli:</b> ${buyer}\n` +
-    `⚡ <b>Status:</b> ✅ Lunas & Terkirim\n` +
-    `━━━━━━━━━━━━━━━━━━━━\n` +
-    `<i>Terima kasih telah berbelanja 🙏</i>`;
-
-  try {
-    await bot.api.sendMessage(config.testimonialChannel, text, { parse_mode: "HTML" });
-  } catch (error) {
-    console.error("[testimonial] failed:", error);
-  }
-}
-
-
-export interface VpsInstallTestimonialInput {
-  orderNumber: string;
-  imageName: string;
-  region: string;
-  buyerTelegramId?: string;
-}
-
-function testimonialKeyboard(link: string): InlineKeyboard | undefined {
-  if (!/^https?:\/\//i.test(link)) return undefined;
-  return new InlineKeyboard().url("🔗 Lihat Toko", link);
+  const user = order.userId as BuyerInfo | undefined;
+  if (!user?.telegramId) return;
+  const quantity = order.items.reduce((sum, item) => sum + Math.max(0, item.quantity), 0);
+  const productName = order.items
+    .map((item) => item.name + (item.quantity > 1 ? " (x" + item.quantity + ")" : ""))
+    .join("\n• ");
+  const result = await sendDigitalPurchaseTestimonial(bot, {
+    orderId: order.orderNumber,
+    productName: productName,
+    category: order.category || undefined,
+    quantity: quantity,
+    totalPrice: order.total,
+    method: "QRIS OTOMATIS",
+    buyer: {
+      telegramId: user.telegramId,
+      firstName: user.firstName,
+      username: user.username,
+    },
+    date: order.createdAt,
+  });
+  if (!result.sent && result.reason) console.warn("[testimonial] not sent:", result.reason);
 }
 
 export async function sendVpsInstallTestimonial(
   bot: Bot<any>,
   input: VpsInstallTestimonialInput,
 ): Promise<{ sent: boolean; messageId?: number; reason?: string }> {
-  const config = await BotConfigModel.findOne().lean();
-  if (!config?.testimonialEnabled) return { sent: false, reason: "Testimoni otomatis sedang OFF." };
-  if (!config.testimonialChannel) return { sent: false, reason: "Channel testimoni belum diatur." };
+  const config = await getConfig();
+  const channel = config.testimonialChannel?.trim();
+  if (!config.testimonialEnabled) return { sent: false, reason: "Testimoni otomatis sedang OFF." };
+  if (!channel) return { sent: false, reason: "Channel testimoni belum diatur." };
 
-  const buyer = input.buyerTelegramId
-    ? `<code>${escapeHtml(input.buyerTelegramId.slice(0, 4))}****</code>`
-    : "<i>Customer</i>";
+  const buyer = input.buyer ? formatBuyerHtml(input.buyer) : "<i>Pelanggan</i>";
+  const formattedDate = formatDateWIB(input.date || new Date());
+  const safeImage = escapeHtml(input.imageName || "-");
+  const safeRegion = escapeHtml(input.region || "-");
   const text =
-    `🎉 <b>VPS BERHASIL DI-INSTALL</b> 🎉\n` +
-    `━━━━━━━━━━━━━━━━━━━━\n` +
-    `🖥️ <b>Image:</b> ${escapeHtml(input.imageName)}\n` +
-    `🌍 <b>Region:</b> ${escapeHtml(input.region)}\n` +
-    `🧾 <b>Order:</b> <code>#${escapeHtml(input.orderNumber)}</code>\n` +
-    `👤 <b>Pelanggan:</b> ${buyer}\n` +
-    `⚡ <b>Status:</b> ✅ READY · RDP port OPEN\n` +
-    `━━━━━━━━━━━━━━━━━━━━\n` +
-    `<i>Terima kasih telah mempercayakan instalasi VPS kepada kami 🙏</i>`;
+    "🌟 <b>TESTIMONI JASA INSTALL VPS BERHASIL</b> 🌟\n" +
+    "━━━━━━━━━━━━━━━━━━━━━━━━━━\n" +
+    "👤 <b>Pembeli:</b> " + buyer + "\n" +
+    "🏷️ <b>Layanan:</b> <b>Jasa Install OS</b>\n" +
+    "🖥️ <b>Paket Spek:</b> <b>Jasa Install VPS</b>\n" +
+    "📍 <b>Region:</b> <code>" + safeRegion + "</code>\n" +
+    "💿 <b>Sistem Operasi:</b> <code>" + safeImage + "</code>\n" +
+    "💰 <b>Total Transaksi:</b> <b>" + formatPrice(input.price) + "</b>\n" +
+    "💳 <b>Metode Pembayaran:</b> <code>QRIS OTOMATIS</code>\n" +
+    "🆔 <b>Order ID:</b> <code>" + escapeHtml(input.orderNumber) + "</code>\n" +
+    "📅 <b>Waktu:</b> " + formattedDate + "\n" +
+    "⚡ <b>Status:</b> ✅ <b>Selesai &amp; Siap Digunakan</b>\n" +
+    "━━━━━━━━━━━━━━━━━━━━━━━━━━\n" +
+    "<i>✨ Layanan selesai diproses otomatis oleh sistem bot. Terima kasih atas kepercayaannya! 🙏</i>";
 
-  const keyboard = testimonialKeyboard(config.testimonialLink);
-  const message = await bot.api.sendMessage(config.testimonialChannel, text, {
-    parse_mode: "HTML",
-    ...(keyboard ? { reply_markup: keyboard } : {}),
-  });
-  return { sent: true, messageId: message.message_id };
+  try {
+    const messageId = await sendReceiptOrText(bot, channel, text, {
+      orderId: input.orderNumber,
+      method: "QRIS OTOMATIS",
+      product: input.imageName + " — Jasa Install VPS",
+      category: "Jasa Install VPS",
+      date: formattedDate,
+      totalIdr: input.price,
+      status: "SUCCESS",
+      buyerName: input.buyer ? formatBuyerPlain(input.buyer) : "Pelanggan",
+    }, "vps");
+    return { sent: true, messageId: messageId };
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    console.error("[vps-testimonial] failed:", reason);
+    return { sent: false, reason: reason };
+  }
+}
+
+export async function sendTestTestimonial(
+  bot: Bot<any>,
+): Promise<{ success: boolean; channel?: string; messageId?: number; error?: string }> {
+  const config = await getConfig();
+  const channel = config.testimonialChannel?.trim();
+  if (!channel) {
+    return { success: false, error: "Channel testimoni belum diatur. Silakan set channel testimoni terlebih dahulu." };
+  }
+
+  const testOrderId = "TEST-" + Date.now();
+  const result = await sendDigitalPurchaseTestimonial(bot, {
+    orderId: testOrderId,
+    productName: "Netflix Premium UHD (1 Bulan)",
+    category: "Streaming & Hiburan",
+    quantity: 1,
+    totalPrice: 25000,
+    method: "QRIS / Saldo",
+    buyer: {
+      telegramId: "123456789",
+      firstName: "Pelanggan Uji Coba",
+      username: "uji_coba",
+    },
+    date: new Date(),
+  }, { force: true });
+
+  return result.sent
+    ? { success: true, channel: channel, messageId: result.messageId }
+    : { success: false, channel: channel, error: result.reason || "Tidak dapat mengirim pesan uji coba." };
 }
 
 export async function sendVpsInstallTestimonialPreview(
   bot: Bot<any>,
 ): Promise<{ messageId: number; chatId: string }> {
-  const config = await BotConfigModel.findOne().lean();
-  if (!config?.testimonialChannel) {
-    throw new Error("Channel testimoni belum diatur. Atur dulu lewat tombol Set Testimoni.");
+  const result = await sendTestTestimonial(bot);
+  if (!result.success || !result.messageId || !result.channel) {
+    throw new Error(result.error || "Gagal mengirim pesan testimoni uji coba.");
   }
-
-  const text =
-    `🧪 <b>TESTIMONI VPS — PESAN SIMULASI</b>\n` +
-    `━━━━━━━━━━━━━━━━━━━━\n` +
-    `🎉 <b>VPS BERHASIL DI-INSTALL</b>\n` +
-    `🖥️ <b>Image:</b> Windows Server (Contoh)\n` +
-    `🌍 <b>Region:</b> Singapore (Contoh)\n` +
-    `🧾 <b>Order:</b> <code>#TEST-VPS</code>\n` +
-    `👤 <b>Pelanggan:</b> <code>TEST****</code>\n` +
-    `⚡ <b>Status:</b> ✅ READY · RDP port OPEN\n` +
-    `━━━━━━━━━━━━━━━━━━━━\n` +
-    `<i>Ini pesan uji coba dari Admin Panel. Bukan transaksi atau instalasi VPS sungguhan.</i>`;
-
-  const keyboard = testimonialKeyboard(config.testimonialLink);
-  const message = await bot.api.sendMessage(config.testimonialChannel, text, {
-    parse_mode: "HTML",
-    ...(keyboard ? { reply_markup: keyboard } : {}),
-  });
-  return { messageId: message.message_id, chatId: config.testimonialChannel };
+  return { messageId: result.messageId, chatId: result.channel };
 }

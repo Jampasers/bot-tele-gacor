@@ -45,7 +45,7 @@ export function startVpsWorker(connection: Redis, bot: Bot<AdminContext>): Worke
     processor: async (payload) => {
       if (!("vpsInstallOrderId" in payload)) return;
       const orderId = payload.vpsInstallOrderId;
-      const order = await VpsInstallOrderModel.findById(orderId).populate("userId", "telegramId").lean();
+      const order = await VpsInstallOrderModel.findById(orderId).populate("userId", "telegramId firstName username").lean();
       if (!order) return;
 
       // A worker restart can return a stalled BullMQ job to the queue. Resume only
@@ -130,9 +130,9 @@ export function startVpsWorker(connection: Redis, bot: Bot<AdminContext>): Worke
           { _id: orderId },
           { $set: { status: "READY", currentStep: "ready", progress: 100, completedAt: new Date() } },
         );
-        const current = await VpsInstallOrderModel.findById(orderId).select("orderNumber userId imageName sshHost").populate("userId", "telegramId").lean();
+        const current = await VpsInstallOrderModel.findById(orderId).select("orderNumber userId imageName sshHost price completedAt").populate("userId", "telegramId firstName username").lean();
         if (!current) return;
-        const user = current.userId as unknown as { telegramId?: string } | undefined;
+        const user = current.userId as unknown as { telegramId?: string; firstName?: string; username?: string } | undefined;
         if (user?.telegramId) {
           const credentialsBlock = credentials
             ? `\n\n👤 Username: <code>${credentials.rdpUsername}</code>\n🔑 Password: <code>${credentials.rdpPassword}</code>`
@@ -154,7 +154,9 @@ export function startVpsWorker(connection: Redis, bot: Bot<AdminContext>): Worke
             orderNumber: current.orderNumber,
             imageName: current.imageName,
             region: credentials?.rdpRegion ?? "Unknown",
-            buyerTelegramId: user?.telegramId,
+            price: current.price,
+            buyer: user?.telegramId ? { telegramId: user.telegramId, firstName: user.firstName, username: user.username } : undefined,
+            date: current.completedAt,
           });
           if (testimonial.sent) {
             await VpsInstallOrderModel.updateOne(

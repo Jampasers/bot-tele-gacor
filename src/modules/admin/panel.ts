@@ -27,6 +27,7 @@ export type AdminPanelAction =
   | { type: "force_sub_remove"; targetId: string }
   | { type: "force_sub_toggle" }
   | { type: "testimonial_set" }
+  | { type: "testimonial_link_set" }
   | { type: "testimonial_toggle" }
   | { type: "audit_channel_set" }
   | { type: "audit_channel_toggle" }
@@ -140,7 +141,8 @@ async function renderBotSettings(ctx: AdminContext, edit = false): Promise<void>
     targets + "\n\n" +
     "⭐ <b>Testimoni Channel:</b> " + (config.testimonialEnabled ? "🟢 ON" : "🔴 OFF") + "\n" +
     (config.testimonialChannel ? "<code>" + escapeHtml(config.testimonialChannel) + "</code>" : "<i>Belum diatur.</i>") + "\n" +
-    "<i>Auto-post VPS setelah status READY. Tombol test mengirim contoh SIMULASI.</i>\n\n" +
+    "🔗 <b>Link Channel:</b> " + (config.testimonialLink ? "<code>" + escapeHtml(config.testimonialLink) + "</code>" : "<i>Belum diatur.</i>") + "\n" +
+    "<i>Auto-post pembelian digital setelah terkirim dan jasa install VPS setelah READY.</i>\n\n" +
     "🛡️ <b>Audit Log Channel:</b> " + (config.auditLogEnabled ? "🟢 ON" : "🔴 OFF") + "\n" +
     (config.auditLogChannel ? "<code>" + escapeHtml(config.auditLogChannel) + "</code>" : "<i>Belum diatur.</i>");
 
@@ -156,8 +158,9 @@ async function renderBotSettings(ctx: AdminContext, edit = false): Promise<void>
   kb.row()
     .text(config.testimonialEnabled ? "🔴 Matikan Testimoni" : "🟢 Aktifkan Testimoni", "settings:testimonial:toggle")
     .text("✏️ Set Testimoni", "settings:testimonial:set")
+    .text("🔗 Set Link", "settings:testimonial:link")
     .row()
-    .text("🧪 Test Kirim Testimoni VPS", "settings:testimonial:test")
+    .text("🧪 Test Kirim Testimoni", "settings:testimonial:test")
     .row()
     .text(config.auditLogEnabled ? "🔴 Matikan Audit" : "🟢 Aktifkan Audit", "settings:audit:toggle")
     .text("✏️ Set Audit Channel", "settings:audit:set")
@@ -463,6 +466,17 @@ async function handleAction(ctx: AdminContext, input: string): Promise<boolean> 
     const parts = input.split("|").map(v => v.trim());
     if (!parts[0]) { await ctx.reply("Format: <code>CHAT_ID | LINK</code>", { parse_mode: "HTML" }); return true; }
     await BotConfigModel.findOneAndUpdate({}, { $set: { testimonialChannel: parts[0], testimonialLink: parts[1] ?? "" } }, { upsert: true });
+    ctx.session.adminAction = undefined;
+    await renderBotSettings(ctx);
+    return true;
+  }
+  if (action.type === "testimonial_link_set") {
+    const link = input.trim();
+    if (!(link.startsWith("https://") || link.startsWith("http://"))) {
+      await ctx.reply("Link tidak valid. Gunakan URL yang diawali <code>https://</code> atau <code>http://</code>.", { parse_mode: "HTML" });
+      return true;
+    }
+    await BotConfigModel.findOneAndUpdate({}, { $set: { testimonialLink: link } }, { upsert: true });
     ctx.session.adminAction = undefined;
     await renderBotSettings(ctx);
     return true;
@@ -948,13 +962,17 @@ export function registerAdminPanel(bot: Bot<AdminContext>): void {
     await ctx.answerCallbackQuery();
     await ask(ctx, { type: "testimonial_set" }, "⭐ <b>Set Testimoni Channel</b>\n\nFormat: <code>CHAT_ID | LINK</code>");
   });
+  bot.callbackQuery("settings:testimonial:link", adminOnly, async (ctx) => {
+    await ctx.answerCallbackQuery();
+    await ask(ctx, { type: "testimonial_link_set" }, "🔗 <b>Set Link Channel Testimoni</b>\n\nKirim link publik/invite, contoh: <code>https://t.me/testimoni_store</code>.");
+  });
   bot.callbackQuery("settings:testimonial:test", adminOnly, async (ctx) => {
     await ctx.answerCallbackQuery();
     try {
       const result = await sendVpsInstallTestimonialPreview(bot);
       await writeAdminAudit({
         actorId: String(ctx.from?.id ?? "unknown"),
-        action: "TESTIMONIAL_VPS_PREVIEW_SENT",
+        action: "TESTIMONIAL_PREVIEW_SENT",
         resource: "testimonial-channel",
         resourceId: result.chatId,
         metadata: { messageId: result.messageId },
@@ -962,7 +980,7 @@ export function registerAdminPanel(bot: Bot<AdminContext>): void {
         console.error("[testimonial-preview-audit] failed:", auditError);
       });
       await ctx.reply(
-        "✅ Pesan simulasi testimoni VPS berhasil dikirim.\nChannel: <code>" + escapeHtml(result.chatId) +
+        "✅ Pesan simulasi testimoni berhasil dikirim.\nChannel: <code>" + escapeHtml(result.chatId) +
         "</code>\nMessage ID: <code>" + result.messageId + "</code>\n\nPesan ditandai SIMULASI dan tidak membuat order palsu.",
         { parse_mode: "HTML", reply_markup: new InlineKeyboard().text("⚙️ Kembali ke Settings", "panel:settings") },
       );
