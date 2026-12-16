@@ -1159,6 +1159,55 @@ def replace_shell_function(source, function_name, replacement):
     lines[start:end + 1] = replacement_lines
     return "\\n".join(lines) + "\\n"
 
+optimized_update_part = r"""update_part() {
+    sleep 1
+    sync
+    if is_have_cmd partprobe; then
+        partprobe /dev/$xda 2>/dev/null || true
+    fi
+    if is_have_cmd blockdev; then
+        blockdev --rereadpt /dev/$xda 2>/dev/null || true
+    fi
+
+    _danka_partx_ok=false
+    if is_have_cmd partx && partx -u /dev/$xda >/tmp/danka-partx.out 2>/tmp/danka-partx.err; then
+        _danka_partx_ok=true
+    else
+        echo "[PATCH] partx refresh failed; checking GPT fallback." >&2
+        cat /tmp/danka-partx.err >&2 2>/dev/null || true
+        apk add sgdisk >/dev/null 2>&1 || true
+        if is_have_cmd sgdisk; then
+            if ! sgdisk --verify /dev/$xda >/tmp/danka-sgdisk.out 2>&1; then
+                if grep -Eiq "GPT|backup|secondary|mismatch|invalid" /tmp/danka-sgdisk.out; then
+                    echo "[PATCH] Repairing GPT backup header on /dev/$xda"
+                    sgdisk --move-second-header /dev/$xda >/tmp/danka-sgdisk-repair.out 2>&1 || true
+                fi
+            fi
+        fi
+        if is_have_cmd partprobe; then partprobe /dev/$xda 2>/dev/null || true; fi
+        if is_have_cmd blockdev; then blockdev --rereadpt /dev/$xda 2>/dev/null || true; fi
+        if is_have_cmd partx && partx -u /dev/$xda >/tmp/danka-partx-retry.out 2>/tmp/danka-partx-retry.err; then
+            _danka_partx_ok=true
+        fi
+    fi
+
+    ensure_service_stopped mdev
+    retry 5 rm -rf /dev/disk/*
+    mdev -sf 2>/dev/null || true
+    ensure_service_started mdev 2>/dev/null || true
+    sleep 1
+
+    if ! lsblk -nrpo TYPE /dev/$xda 2>/dev/null | grep -q "^part$"; then
+        echo "[PATCH] No visible partitions after refreshing /dev/$xda." >&2
+        sfdisk -d /dev/$xda >&2 2>/dev/null || true
+        parted -s /dev/$xda print >&2 2>/dev/null || true
+        if [ "$_danka_partx_ok" = true ]; then
+            error_and_exit "Partition table refreshed but no partition devices appeared on /dev/$xda."
+        fi
+        error_and_exit "Cannot refresh the Windows image partition table on /dev/$xda after DD. The image may exceed the VPS disk or have an invalid GPT."
+    fi
+}"""
+
 optimized_pipe_extract = r"""pipe_extract() {
     _danka_threads=$(grep -c '^processor' /proc/cpuinfo 2>/dev/null || echo 1)
     case "$_danka_threads" in ''|*[!0-9]*) _danka_threads=1 ;; esac
@@ -1190,6 +1239,7 @@ optimized_pipe_extract = r"""pipe_extract() {
     *) error_and_exit "Not supported img_type_warp: $img_type_warp" ;;
     esac
 }"""
+patched_trans = replace_shell_function(patched_trans, "update_part", optimized_update_part)
 patched_trans = replace_shell_function(patched_trans, "pipe_extract", optimized_pipe_extract)
 
 optimized_dd_raw = r"""dd_raw_with_extract() {
