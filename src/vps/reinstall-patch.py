@@ -588,6 +588,23 @@ system_gate = r'''    # Keep RDP available from the first Windows boot.
         {
             printf '[\\%s\\Services\\TermService]\n' "$_danka_controlset"
             printf '"Start"=dword:00000002\n\n'
+            # Ghost Spectre and other debloated images can disable the services
+            # needed to reach the first Windows desktop. Keep the RDP/network
+            # bootstrap path alive even when the captured image changed Start values.
+            printf '[\\%s\\Services\\Schedule]\\n' "$_danka_controlset"
+            printf '"Start"=dword:00000002\\n\\n'
+            printf '[\\%s\\Services\\gpsvc]\\n' "$_danka_controlset"
+            printf '"Start"=dword:00000002\\n\\n'
+            printf '[\\%s\\Services\\MpsSvc]\\n' "$_danka_controlset"
+            printf '"Start"=dword:00000002\\n\\n'
+            printf '[\\%s\\Services\\Dhcp]\\n' "$_danka_controlset"
+            printf '"Start"=dword:00000002\\n\\n'
+            printf '[\\%s\\Services\\NlaSvc]\\n' "$_danka_controlset"
+            printf '"Start"=dword:00000002\\n\\n'
+            printf '[\\%s\\Services\\TermService\\StartOverride]\\n' "$_danka_controlset"
+            printf '"0"=dword:00000002\\n\\n'
+            printf '[\\%s\\Services\\UmRdpService]\\n' "$_danka_controlset"
+            printf '"Start"=dword:00000003\\n\\n'
             printf '[\\%s\\Control\\Terminal Server]\n' "$_danka_controlset"
             printf '"fDenyTSConnections"=dword:00000000\n\n'
             printf '[\\%s\\Control\\Terminal Server\\WinStations\\RDP-Tcp]\n' "$_danka_controlset"
@@ -666,6 +683,14 @@ fallback = r'''    # SetupComplete creates and starts a recurring SYSTEM task. T
     fi
     _danka_setup_mod=$(mktemp)
     cat >"$_danka_setup_mod" <<'EOF_DANKA_SETUP_TASK'
+@echo off
+set "DANKA_LOG=%SystemDrive%\windows-setup.log"
+echo [%date% %time%] Danka first-boot bootstrap starting directly from SetupComplete.>>"%DANKA_LOG%"
+if exist "%SystemDrive%\windows-fix-rdp.bat" call "%SystemDrive%\windows-fix-rdp.bat" >>"%DANKA_LOG%" 2>&1
+if not exist "%SystemRoot%\bot-tele-rdp-ready" (
+  if exist "%SystemDrive%\windows-rdp-register-task.bat" call "%SystemDrive%\windows-rdp-register-task.bat" >>"%DANKA_LOG%" 2>&1
+)
+EOF_DANKA_SETUP_TASK'
 @echo off
 set "DANKA_LOG=%SystemDrive%\windows-setup.log"
 schtasks /Create /TN "DankaRdpBootstrap" /SC MINUTE /MO 2 /RU SYSTEM /RL HIGHEST /TR "cmd.exe /c %SystemDrive%\windows-rdp-watchdog.bat" /F >>"%DANKA_LOG%" 2>&1
