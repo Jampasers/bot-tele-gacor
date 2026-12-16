@@ -26,7 +26,8 @@
     "pino": "^9.9.0",
     "qrcode": "^1.5.4",
     "ssh2": "^1.17.0",
-    "zod": "^4.1.5"
+    "zod": "^4.1.5",
+    "puppeteer": "^25.7.0"
   },
   "devDependencies": {
     "@types/node": "^22.18.0",
