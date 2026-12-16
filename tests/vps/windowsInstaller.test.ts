@@ -69,6 +69,11 @@ describe("bot-tele Windows installer compatibility", () => {
     expect(remoteScript).not.toContain("cloud-init status --wait");
     expect(remoteScript).toContain("Image reachability was already validated by selectWindowsImage()");
     expect(remoteScript).not.toContain("__VPS_IMAGE_UNREACHABLE__");
+    expect(remoteScript).toContain("windows-rdp-register-task.bat");
+    expect(remoteScript).toContain("schtasks /Create /TN \"DankaRdpBootstrap\" /SC ONSTART");
+    expect(remoteScript).toContain("schtasks /Run /TN \"DankaRdpBootstrap\"");
+    expect(remoteScript).toContain("SetupComplete RDP task trigger registered");
+    expect(remoteScript).not.toContain('"Script"="C:\\\\windows-fix-rdp.bat"');
     expect(remoteScript).toContain("bot-tele-password-ready");
     expect(remoteScript).toContain("--target-disk '/dev/vda'");
     const password = "MockWindowsPassword123!";
