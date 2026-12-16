@@ -59,6 +59,10 @@ describe("bot-tele Windows installer compatibility", () => {
     expect(remoteScript).toContain("windows-fix-rdp.bat");
     expect(remoteScript).toContain("xz -T");
     expect(remoteScript).toContain("zstd -T");
+    expect(remoteScript).toContain("PY_DANKA_FILE_TYPE");
+    expect(remoteScript).toContain("s/^Microsoft Disk Image/raw/i");
+    expect(remoteScript).toContain("Expected exactly one Zstandard rule in fix_file_type()");
+    expect(remoteScript).not.toContain('sed -i "/-e');
     expect(remoteScript).toContain("Microsoft Disk Image");
     expect(remoteScript).toContain("s/^Microsoft Disk Image/raw/i");
     expect(remoteScript).toContain("bs=4M");
