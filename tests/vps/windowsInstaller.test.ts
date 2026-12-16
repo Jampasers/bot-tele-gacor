@@ -65,6 +65,10 @@ describe("bot-tele Windows installer compatibility", () => {
     expect(remoteScript).toContain("[DANKA_TIMING] image_stream_write_finished");
     expect(remoteScript).toContain("LocalGPO");
     expect(remoteScript).toContain('"SyncForegroundPolicy"=dword:00000000');
+    expect(remoteScript).toContain("Cloud-init was already covered by VPS preflight");
+    expect(remoteScript).not.toContain("cloud-init status --wait");
+    expect(remoteScript).toContain("Image reachability was already validated by selectWindowsImage()");
+    expect(remoteScript).not.toContain("__VPS_IMAGE_UNREACHABLE__");
     expect(remoteScript).toContain("bot-tele-password-ready");
     expect(remoteScript).toContain("--target-disk '/dev/vda'");
     const password = "MockWindowsPassword123!";
