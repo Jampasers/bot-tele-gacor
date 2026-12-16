@@ -486,22 +486,29 @@ export async function installVps(orderId: string, report: (progress: number, ste
     ? formatDigitalOceanRegion(preflight.region)
     : await detectIpRegion(order.sshHost);
 
-  const rdpProbeAvailable = process.env.DANKA_RDP_AUTH_PROBE === "1" && await ensureXfreerdp();
-  if (!rdpProbeAvailable) {
-    await reportStep(100, "ready", "RDP port is open; authentication probe skipped because xfreerdp is unavailable on the worker");
-    return { rdpUsername, rdpPassword, rdpRegion, timeline: finishTimeline() };
+  const wallpaperUrl = order.wallpaperUrl || image.wallpaperUrl;
+  const rdpAuthProbeEnabled = process.env.DANKA_RDP_AUTH_PROBE === "1";
+  const needsXfreerdp = rdpAuthProbeEnabled || Boolean(wallpaperUrl);
+  const xfreerdpAvailable = needsXfreerdp && await ensureXfreerdp();
+
+  if (rdpAuthProbeEnabled && xfreerdpAvailable) {
+    await reportStep(96, "rdp_auth", "Checking RDP authentication");
+    await rdpAuth(order.sshHost, rdpUsername, rdpPassword);
+    await reportStep(98, "rdp_auth", "RDP authentication succeeded");
   }
 
-  await reportStep(96, "rdp_auth", "Checking RDP authentication");
-  await rdpAuth(order.sshHost, rdpUsername, rdpPassword);
-  await reportStep(98, "rdp_auth", "RDP authentication succeeded");
-  const wallpaperUrl = order.wallpaperUrl || image.wallpaperUrl;
-  if (wallpaperUrl) {
-    await reportStep(99, "wallpaper", "Applying configured wallpaper");
+  if (wallpaperUrl && xfreerdpAvailable) {
+    await reportStep(99, "wallpaper", "Applying configured global/image wallpaper");
     await applyWallpaper(order.sshHost, rdpUsername, rdpPassword, wallpaperUrl);
-    await reportStep(100, "ready", "RDP and wallpaper checks completed");
+    await reportStep(100, "ready", "RDP ready and wallpaper applied");
+  } else if (wallpaperUrl) {
+    await reportStep(100, "ready", "RDP port is open; wallpaper skipped because xfreerdp is unavailable on the worker");
+  } else if (rdpAuthProbeEnabled && !xfreerdpAvailable) {
+    await reportStep(100, "ready", "RDP port is open; authentication probe skipped because xfreerdp is unavailable on the worker");
+  } else if (rdpAuthProbeEnabled) {
+    await reportStep(100, "ready", "RDP authentication succeeded; no wallpaper configured");
   } else {
-    await reportStep(100, "ready", "RDP check completed; no wallpaper configured");
+    await reportStep(100, "ready", "RDP port is open; authentication probe disabled and no wallpaper configured");
   }
 
   return { rdpUsername, rdpPassword, rdpRegion, timeline: finishTimeline() };
