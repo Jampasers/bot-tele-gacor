@@ -99,13 +99,17 @@ async function getBotUsername(bot: Bot<any>): Promise<string | undefined> {
   return undefined;
 }
 
-function testimonialKeyboard(username: string | undefined, destination: "catalog" | "vps"): InlineKeyboard | undefined {
+function testimonialKeyboard(username: string | undefined, destination: "catalog" | "vps" | "home"): InlineKeyboard | undefined {
   if (!username) return undefined;
   const keyboard = new InlineKeyboard();
-  keyboard.url(
-    destination === "vps" ? "🖥️ Sewa VPS di Bot" : "🛒 Beli di Bot Sekarang",
-    "https://t.me/" + username + "?start=" + destination,
-  );
+  if (destination === "home") {
+    keyboard.url("🛒 Kunjungi Bot", "https://t.me/" + username);
+  } else {
+    keyboard.url(
+      destination === "vps" ? "🖥️ Sewa VPS di Bot" : "🛒 Beli di Bot Sekarang",
+      "https://t.me/" + username + "?start=" + destination,
+    );
+  }
   return keyboard;
 }
 
@@ -123,7 +127,7 @@ async function sendReceiptOrText(
     status: string;
     buyerName: string;
   },
-  destination: "catalog" | "vps",
+  destination: "catalog" | "vps" | "home",
 ): Promise<number> {
   const username = await getBotUsername(bot);
   const keyboard = testimonialKeyboard(username, destination);
@@ -289,28 +293,44 @@ export async function sendTestTestimonial(
   const config = await getConfig();
   const channel = config.testimonialChannel?.trim();
   if (!channel) {
-    return { success: false, error: "Channel testimoni belum diatur. Silakan set channel testimoni terlebih dahulu." };
+    return {
+      success: false,
+      error: "Channel testimoni belum diatur. Silakan atur username atau ID channel terlebih dahulu.",
+    };
   }
 
+  const formattedDate = formatDateWIB(new Date());
   const testOrderId = "TEST-" + Date.now();
-  const result = await sendDigitalPurchaseTestimonial(bot, {
-    orderId: testOrderId,
-    productName: "Netflix Premium UHD (1 Bulan)",
-    category: "Streaming & Hiburan",
-    quantity: 1,
-    totalPrice: 25000,
-    method: "QRIS / Saldo",
-    buyer: {
-      telegramId: "123456789",
-      firstName: "Pelanggan Uji Coba",
-      username: "uji_coba",
-    },
-    date: new Date(),
-  }, { force: true });
+  const text =
+    "🧪 <b>UJI COBA TESTIMONI TRANSAKSI</b> 🧪\n" +
+    "━━━━━━━━━━━━━━━━━━━━━━━━━━\n" +
+    "👤 <b>Pembeli:</b> Pelanggan Uji Coba (ID: <code>1234****</code>)\n" +
+    "📦 <b>Produk:</b> <b>Netflix Premium UHD (1 Bulan)</b>\n" +
+    "📂 <b>Kategori:</b> Streaming &amp; Hiburan\n" +
+    "🔢 <b>Jumlah:</b> 1 item\n" +
+    "💰 <b>Total Transaksi:</b> <b>Rp 25.000</b>\n" +
+    "🆔 <b>Order ID:</b> <code>" + testOrderId + "</code>\n" +
+    "📅 <b>Waktu:</b> " + formattedDate + "\n" +
+    "⚡ <b>Status:</b> ✅ <b>Lunas &amp; Terkirim Otomatis</b>\n" +
+    "━━━━━━━━━━━━━━━━━━━━━━━━━━\n" +
+    "<i>ℹ️ Ini adalah pesan tes struk &amp; konfigurasi dari Admin Panel bot.</i>";
 
-  return result.sent
-    ? { success: true, channel: channel, messageId: result.messageId }
-    : { success: false, channel: channel, error: result.reason || "Tidak dapat mengirim pesan uji coba." };
+  try {
+    const messageId = await sendReceiptOrText(bot, channel, text, {
+      orderId: testOrderId,
+      method: "QRIS / Saldo",
+      product: "Netflix Premium UHD (1 Bulan) (x1)",
+      category: "Streaming & Hiburan",
+      date: formattedDate,
+      totalIdr: 25000,
+      status: "PAID",
+      buyerName: "Pelanggan Uji Coba (1234****)",
+    }, "home");
+    return { success: true, channel: channel, messageId: messageId };
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    return { success: false, channel: channel, error: reason };
+  }
 }
 
 export async function sendVpsInstallTestimonialPreview(
