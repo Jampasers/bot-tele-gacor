@@ -37,7 +37,9 @@ export type AdminPanelAction =
   | { type: "vps_price"; imageId: string }
   | { type: "vps_req"; imageId: string }
   | { type: "vps_postinstall"; imageId: string }
-  | { type: "vps_advanced"; imageId: string };
+  | { type: "vps_advanced"; imageId: string }
+  | { type: "vps_global_price" }
+  | { type: "vps_global_wallpaper" };
 
 export interface AdminSession {
   userAction?:
