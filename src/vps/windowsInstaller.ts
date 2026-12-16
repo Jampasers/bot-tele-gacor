@@ -448,6 +448,11 @@ sed -i "/^confhome=/s|/main$|/$COMMIT|" /root/reinstall.sh
 sed -i "/^confhome_cn=/s|/main$|/$COMMIT|" /root/reinstall.sh
 sed -i 's/command curl --insecure /command curl /' /root/reinstall.sh
 chmod 700 /root/reinstall.sh
+# Danka compatibility: newer Alpine/file can identify a valid VHD payload as
+# "Microsoft Disk Image..." after Zstandard is unpacked. reinstall.sh expects
+# that inner container to normalize to raw. Patch the pinned installer before
+# it performs test_url validation, then continue with the normal trans patch.
+sed -i "/-e 's\\/^Zstandard\\/zstd\\/i'/a\\            -e 's\\/^Microsoft Disk Image\\/raw\\/i' \\\\" /root/reinstall.sh
 ${wallpaperScript}
 cat << 'EOF_PATCH_PY' > /root/patch_trans.py
 import hashlib
