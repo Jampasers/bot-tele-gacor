@@ -4,6 +4,7 @@ import { Bot, InlineKeyboard } from "grammy";
 import type { AdminContext } from "../../modules/admin/panel.js";
 import { VpsInstallOrderModel } from "../../database/models/index.js";
 import { installVps } from "../../vps/installer.js";
+import { downloadTelegramPng } from "../../vps/wallpaper.js";
 import { sendVpsInstallTestimonial } from "../../services/testimonial-channel.js";
 import { createWorker, type QueuePayload } from "../queues/index.js";
 
@@ -73,6 +74,17 @@ export function startVpsWorker(connection: Redis, bot: Bot<AdminContext>): Worke
       let telegramProgressQueue: Promise<void> = Promise.resolve();
 
       try {
+        let wallpaperPng: Buffer | undefined;
+        let wallpaperPngError: string | undefined;
+        if (order.wallpaperFileId) {
+          try {
+            wallpaperPng = await downloadTelegramPng(order.wallpaperFileId, process.env.BOT_TOKEN ?? "");
+          } catch (wallpaperError: unknown) {
+            wallpaperPngError = wallpaperError instanceof Error ? wallpaperError.message : String(wallpaperError);
+            console.warn("[vps-wallpaper] uploaded PNG could not be downloaded; installation will continue without wallpaper:", wallpaperPngError);
+          }
+        }
+
         const timeline: Array<{ step: string; durationMs: number }> = [];
         let activeTimelineStep = "starting";
         let activeTimelineStartedAt = installStartedAt;
@@ -124,7 +136,7 @@ export function startVpsWorker(connection: Redis, bot: Bot<AdminContext>): Worke
             { _id: orderId },
             { $set: { currentStep: step, progress }, $push: { logs: log } },
           ).catch(() => undefined);
-        });
+        }, { wallpaperPng, wallpaperPngError });
 
         await VpsInstallOrderModel.updateOne(
           { _id: orderId },
