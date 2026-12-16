@@ -418,10 +418,7 @@ if ! mkdir "$state" 2>/dev/null; then
   else echo __VPS_RUNNING__; exit 0; fi
 fi
 trap 'touch "$state/failed"' EXIT
-if command -v cloud-init >/dev/null 2>&1; then
-  if command -v timeout >/dev/null 2>&1; then timeout 20s cloud-init status --wait || true;
-  else cloud-init status --wait || true; fi
-fi
+# Cloud-init was already covered by VPS preflight; do not block installer preparation here.
 for i in $(seq 1 30); do
   if fuser /var/lib/dpkg/lock-frontend >/dev/null 2>&1 || fuser /var/lib/apt/lists/lock >/dev/null 2>&1; then
     sleep 2
@@ -429,14 +426,7 @@ for i in $(seq 1 30); do
     break
   fi
 done
-set +e
-curl --silent --show-error --location --fail --connect-timeout 15 --max-time 30 --range 0-0 --max-filesize 1048576 ${quote(imageUrl)} --output /dev/null
-image_check_rc=$?
-set -e
-if [ "$image_check_rc" -ne 0 ] && [ "$image_check_rc" -ne 63 ]; then
-  echo __VPS_IMAGE_UNREACHABLE__
-  exit 1
-fi
+# Image reachability was already validated by selectWindowsImage() immediately before this step.
 ${input.installChrome === true ? `
 CHROME_MSI_URL='https://dl.google.com/dl/chrome/install/googlechromestandaloneenterprise64.msi'
 rm -f /root/google-chrome-enterprise.msi
