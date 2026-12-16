@@ -20,6 +20,33 @@ export async function handleVpsAdminAction(ctx: AdminContext, input: string): Pr
   const action = ctx.session.adminAction as VpsAdminAction | undefined;
   if (!action || !action.type.startsWith("vps_")) return false;
 
+  if (action.type === "vps_global_price") {
+    const raw = input.trim();
+    const price = raw === "-" ? null : Number(raw);
+    if (raw !== "-" && (!Number.isSafeInteger(price) || price < 1)) {
+      await ctx.reply("Harga global harus integer Rupiah > 0. Kirim <code>-</code> untuk kembali memakai harga fallback per-image.", { parse_mode: "HTML" });
+      return true;
+    }
+    await BotConfigModel.updateOne({}, { $set: { vpsInstallerPrice: price } }, { upsert: true });
+    ctx.session.adminAction = undefined;
+    await writeAdminAudit({ actorId: String(ctx.from?.id ?? "unknown"), action: "VPS_GLOBAL_PRICE_UPDATE", resource: "vps-settings", resourceId: "global", metadata: { globalPrice: price } });
+    await renderVpsGlobalSettings(ctx);
+    return true;
+  }
+
+  if (action.type === "vps_global_wallpaper") {
+    const url = input.trim();
+    if (url !== "-" && (!/^https?:\/\//i.test(url) || url.length > 2048)) {
+      await ctx.reply("URL wallpaper harus http/https (maksimal 2048 karakter). Kirim <code>-</code> untuk menghapus wallpaper global.", { parse_mode: "HTML" });
+      return true;
+    }
+    const wallpaperUrl = url === "-" ? "" : url;
+    await BotConfigModel.updateOne({}, { $set: { vpsGlobalWallpaperUrl: wallpaperUrl } }, { upsert: true });
+    ctx.session.adminAction = undefined;
+    await writeAdminAudit({ actorId: String(ctx.from?.id ?? "unknown"), action: "VPS_GLOBAL_WALLPAPER_UPDATE", resource: "vps-settings", resourceId: "global", metadata: { wallpaperConfigured: Boolean(wallpaperUrl) } });
+    await renderVpsGlobalSettings(ctx);
+    return true;
+  }
   if (action.type === "vps_add") {
     const p = input.split("|").map((v) => v.trim());
     if (p.length < 8) {
