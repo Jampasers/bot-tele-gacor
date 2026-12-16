@@ -1,6 +1,7 @@
 import { InlineKeyboard, type Bot } from "grammy";
 import { BotConfigModel, VpsImageModel, VpsInstallOrderModel } from "../../database/models/index.js";
 import { loadVpsInstallerSettings, resolveVpsInstallerPrice } from "../../vps/settings.js";
+import { downloadTelegramPng, MAX_GLOBAL_WALLPAPER_BYTES } from "../../vps/wallpaper.js";
 import { adminOnly, writeAdminAudit } from "../../modules/admin/auth.js";
 import { encryptSecret } from "../../vps/crypto.js";
 import type { AdminContext } from "../../modules/admin/panel.js";
@@ -35,15 +36,13 @@ export async function handleVpsAdminAction(ctx: AdminContext, input: string): Pr
   }
 
   if (action.type === "vps_global_wallpaper") {
-    const url = input.trim();
-    if (url !== "-" && (!/^https?:\/\//i.test(url) || url.length > 2048)) {
-      await ctx.reply("URL wallpaper harus http/https (maksimal 2048 karakter). Kirim <code>-</code> untuk menghapus wallpaper global.", { parse_mode: "HTML" });
+    if (input.trim() !== "-") {
+      await ctx.reply("Wallpaper global hanya menerima file PNG. Kirim sebagai <b>File/Document</b>, bukan foto biasa. Maksimal 10 MB. Kirim <code>-</code> untuk menghapus wallpaper global.", { parse_mode: "HTML" });
       return true;
     }
-    const wallpaperUrl = url === "-" ? "" : url;
-    await BotConfigModel.updateOne({}, { $set: { vpsGlobalWallpaperUrl: wallpaperUrl } }, { upsert: true });
+    await BotConfigModel.updateOne({}, { $set: { vpsGlobalWallpaperUrl: "", vpsGlobalWallpaperFileId: "", vpsGlobalWallpaperFilename: "" } }, { upsert: true });
     ctx.session.adminAction = undefined;
-    await writeAdminAudit({ actorId: String(ctx.from?.id ?? "unknown"), action: "VPS_GLOBAL_WALLPAPER_UPDATE", resource: "vps-settings", resourceId: "global", metadata: { wallpaperConfigured: Boolean(wallpaperUrl) } });
+    await writeAdminAudit({ actorId: String(ctx.from?.id ?? "unknown"), action: "VPS_GLOBAL_WALLPAPER_CLEAR", resource: "vps-settings", resourceId: "global", metadata: { wallpaperConfigured: false } });
     await renderVpsGlobalSettings(ctx);
     return true;
   }
@@ -171,7 +170,9 @@ async function renderVpsGlobalSettings(ctx: AdminContext): Promise<void> {
   const price = settings.globalPrice === null
     ? "Belum diatur (masih memakai harga fallback per-image)."
     : "Rp" + settings.globalPrice.toLocaleString("id-ID");
-  const wallpaper = settings.globalWallpaperUrl || "Belum diatur (memakai wallpaper fallback per-image jika tersedia).";
+  const wallpaper = settings.globalWallpaperFilename
+    ? "PNG upload: " + settings.globalWallpaperFilename
+    : settings.globalWallpaperUrl || "Belum diatur (memakai wallpaper fallback per-image jika tersedia).";
   const kb = new InlineKeyboard()
     .text("💰 Atur Harga Global", "vpsadmin:global-price")
     .row()
@@ -183,7 +184,7 @@ async function renderVpsGlobalSettings(ctx: AdminContext): Promise<void> {
     "💰 Harga installer: " + price + "\n" +
     "🖼️ Wallpaper global: " + wallpaper + "\n\n" +
     "Harga global berlaku untuk semua image dan order baru. Order yang sudah dibayar tetap memakai harga saat order dibuat.\n" +
-    "Wallpaper global dipakai untuk semua order baru; jika belum diatur, installer memakai wallpaper fallback milik image.",
+    "Upload wallpaper hanya menerima PNG (maks. 10 MB) sebagai File/Document, bukan foto biasa. Wallpaper global dipakai untuk semua order baru; jika belum diatur, installer memakai wallpaper fallback milik image.",
     { reply_markup: kb },
   );
 }
@@ -244,7 +245,7 @@ export function registerVpsAdminPanel(bot: Bot<AdminContext>): void {
   bot.callbackQuery("vpsadmin:global-wallpaper", adminOnly, async (ctx) => {
     await ctx.answerCallbackQuery();
     ctx.session.adminAction = { type: "vps_global_wallpaper" };
-    await ctx.reply("🖼️ Kirim URL wallpaper global (http/https). Wallpaper ini akan dipakai untuk semua image dan order baru. Kirim <code>-</code> untuk menghapus setting global.", { parse_mode: "HTML" });
+    await ctx.reply("🖼️ Upload wallpaper global sebagai <b>File/Document PNG</b> (maksimal 10 MB). Jangan kirim sebagai foto biasa karena Telegram dapat mengubah formatnya. PNG ini dipakai untuk semua order baru. Kirim <code>-</code> sebagai teks untuk menghapus wallpaper global.", { parse_mode: "HTML" });
   });
 
   bot.callbackQuery("vpsadmin:add", adminOnly, async (ctx) => {
@@ -324,6 +325,53 @@ export function registerVpsAdminPanel(bot: Bot<AdminContext>): void {
     await ctx.reply("⚙️ Kirim requirement: <code>storageGB | ramGB | cpuCores</code>", { parse_mode: "HTML" });
   });
 
+  bot.on("message:document", adminOnly, async (ctx, next) => {
+    if (ctx.session.adminAction?.type !== "vps_global_wallpaper") return next();
+    const document = ctx.message.document;
+    const filename = document.file_name?.trim() ?? "";
+    if (document.mime_type !== "image/png" || !/\.png$/i.test(filename)) {
+      await ctx.reply("❌ File ditolak. Upload gambar PNG dengan mengirimnya sebagai File/Document (bukan Photo).");
+      return;
+    }
+    if (typeof document.file_size === "number" && document.file_size > MAX_GLOBAL_WALLPAPER_BYTES) {
+      await ctx.reply("❌ Ukuran PNG maksimal 10 MB.");
+      return;
+    }
+
+    await ctx.reply("⏳ Memeriksa file PNG...");
+    let png: Buffer;
+    try {
+      png = await downloadTelegramPng(document.file_id, process.env.BOT_TOKEN ?? "");
+    } catch (error: unknown) {
+      await ctx.reply("❌ PNG tidak valid atau gagal diunduh: " + (error instanceof Error ? error.message : String(error)));
+      return;
+    }
+
+    const safeFilename = filename.replace(/[\\r\\n\\t]/g, "_").slice(0, 120) || "wallpaper.png";
+    await BotConfigModel.updateOne({}, {
+      $set: {
+        vpsGlobalWallpaperUrl: "",
+        vpsGlobalWallpaperFileId: document.file_id,
+        vpsGlobalWallpaperFilename: safeFilename,
+      },
+    }, { upsert: true });
+    ctx.session.adminAction = undefined;
+    await writeAdminAudit({
+      actorId: String(ctx.from?.id ?? "unknown"),
+      action: "VPS_GLOBAL_WALLPAPER_UPLOAD",
+      resource: "vps-settings",
+      resourceId: "global",
+      metadata: { filename: safeFilename, bytes: png.length, mimeType: "image/png" },
+    });
+    await ctx.reply("✅ Wallpaper PNG global berhasil diperbarui (" + (png.length / 1024).toFixed(1) + " KB).", {
+      reply_markup: new InlineKeyboard().text("⚙️ Global Settings", "vpsadmin:settings").text("🖥️ VPS Images", "vpsadmin:list"),
+    });
+  });
+
+  bot.on("message:photo", adminOnly, async (ctx, next) => {
+    if (ctx.session.adminAction?.type !== "vps_global_wallpaper") return next();
+    await ctx.reply("❌ Kirim PNG sebagai <b>File/Document</b>, bukan Photo. Pilih opsi Send as File di Telegram.", { parse_mode: "HTML" });
+  });
   bot.callbackQuery(/^vpsadmin:orders:(\d+)$/i, adminOnly, async (ctx) => {
     await ctx.answerCallbackQuery();
     const page = Math.max(1, Number(ctx.match[1]));
