@@ -8,6 +8,7 @@ const vpsInstallOrderSchema = new Schema({
   imageUrl: { type: String, required: true },
   firmware: { type: String, enum: ["bios", "uefi"], required: true },
   price: { type: Number, required: true, min: 1 },
+  installChrome: { type: Boolean, default: false },
   sshHost: { type: String, required: true },
   sshPort: { type: Number, required: true, min: 1, max: 65535, default: 22 },
   sshUsername: { type: String, required: true },
@@ -35,6 +36,7 @@ export interface VpsInstallOrderRecord {
   imageUrl: string;
   firmware: "bios" | "uefi";
   price: number;
+  installChrome: boolean;
   sshHost: string;
   sshPort: number;
   sshUsername: string;
