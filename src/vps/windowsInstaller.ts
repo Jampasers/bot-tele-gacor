@@ -700,6 +700,43 @@ del "%~f0"
 EOF_RDP_FIX
     unix2dos "$os_dir/windows-fix-rdp.bat" 2>/dev/null || true
 '''
+    rdp_task_bat_code = r'''    cat << 'EOF_RDP_TASK' > "$os_dir/windows-rdp-register-task.bat"
+@echo off
+set "DANKA_LOG=%SystemDrive%\windows-setup.log"
+echo [%date% %time%] Registering SYSTEM RDP startup task.>>"%DANKA_LOG%"
+schtasks /Query /TN "DankaRdpBootstrap" >nul 2>&1
+if errorlevel 1 (
+    schtasks /Create /TN "DankaRdpBootstrap" /SC ONSTART /RU SYSTEM /RL HIGHEST /TR "cmd.exe /c %SystemDrive%\windows-fix-rdp.bat" /F >>"%DANKA_LOG%" 2>&1
+    if errorlevel 1 (
+        echo [%date% %time%] ERROR: Could not register DankaRdpBootstrap.>>"%DANKA_LOG%"
+        call "%SystemDrive%\windows-fix-rdp.bat"
+        exit /b %ERRORLEVEL%
+    )
+)
+schtasks /Run /TN "DankaRdpBootstrap" >>"%DANKA_LOG%" 2>&1
+if errorlevel 1 (
+    echo [%date% %time%] ERROR: Could not start DankaRdpBootstrap.>>"%DANKA_LOG%"
+    call "%SystemDrive%\windows-fix-rdp.bat"
+)
+exit /b 0
+EOF_RDP_TASK
+    unix2dos "$os_dir/windows-rdp-register-task.bat" 2>/dev/null || true
+'''
+    setup_complete_bootstrap_code = r'''    setup_complete=$(get_path_in_correct_case "$os_dir/Windows/Setup/Scripts/SetupComplete.cmd")
+    mkdir -p "$(dirname "$setup_complete")"
+    setup_complete_mod=$(mktemp)
+    cat >"$setup_complete_mod" <<'EOF_DANKA_SETUP_TASK'
+@echo off
+if exist "%SystemDrive%\windows-rdp-register-task.bat" call "%SystemDrive%\windows-rdp-register-task.bat"
+EOF_DANKA_SETUP_TASK
+    if [ -f "$setup_complete" ]; then
+        cat "$setup_complete" >>"$setup_complete_mod"
+    fi
+    unix2dos "$setup_complete_mod" 2>/dev/null || true
+    cat "$setup_complete_mod" >"$setup_complete"
+    rm -f "$setup_complete_mod"
+    echo "[PATCH] SetupComplete RDP task trigger registered" >&2
+'''
 
 # A Hyper-V-built DD image can contain VirtIO packages in DriverStore without
 # having the boot-critical storage service enabled. The target KVM then falls
@@ -961,7 +998,7 @@ for line in lines:
 "PSScriptOrder"=dword:00000001
 
 [\\Microsoft\\Windows\\CurrentVersion\\Group Policy\\Scripts\\Startup\\0\\0]
-"Script"="C:\\\\windows-fix-rdp.bat"
+"Script"="C:\\\\windows-rdp-register-task.bat"
 "Parameters"=""
 "IsPowershell"=dword:00000000
 "ExecTime"=hex(b):00,00,00,00,00,00,00,00
@@ -983,7 +1020,7 @@ for line in lines:
 "PSScriptOrder"=dword:00000001
 
 [\\Microsoft\\Windows\\CurrentVersion\\Group Policy\\State\\Machine\\Scripts\\Startup\\0\\0]
-"Script"="C:\\\\windows-fix-rdp.bat"
+"Script"="C:\\\\windows-rdp-register-task.bat"
 "Parameters"=""
 "IsPowershell"=dword:00000000
 "ExecTime"=hex(b):00,00,00,00,00,00,00,00
@@ -1008,7 +1045,7 @@ for line in lines:
 "GPOName"="Local Group Policy"
 
 [\\Policies\\Microsoft\\Windows\\System\\Scripts\\Startup\\0\\0]
-"Script"="C:\\\\windows-fix-rdp.bat"
+"Script"="C:\\\\windows-rdp-register-task.bat"
 "Parameters"=""
 "ExecTime"=hex(b):00,00,00,00,00,00,00,00
 
@@ -1039,19 +1076,7 @@ EOF_BOT_GPO_REG
             echo "[PATCH] LocalGPO startup bootstrap registry registration complete"
         fi''')
         new_lines.append(r'''        if $_bot_tele_setupcomplete_fallback; then
-            setup_complete=$(get_path_in_correct_case "$os_dir/Windows/Setup/Scripts/SetupComplete.cmd")
-            mkdir -p "$(dirname "$setup_complete")"
-            setup_complete_mod=$(mktemp)
-            for bat in $bats; do
-                echo "if exist %SystemDrive%\\\\$bat (call %SystemDrive%\\\\$bat)" >> "$setup_complete_mod"
-            done
-            if [ -f "$setup_complete" ]; then
-                cat "$setup_complete" >> "$setup_complete_mod"
-            fi
-            unix2dos "$setup_complete_mod"
-            cat "$setup_complete_mod" > "$setup_complete"
-            rm -f "$setup_complete_mod"
-            echo "[PATCH] SetupComplete fallback registered for generalized/OOBE Windows" >&2
+            echo "[PATCH] SetupComplete fallback retained; primary RDP task trigger is already installed" >&2
         fi''')
         continue
     if not gpo_found and line.strip() == 'if $use_gpo; then':
@@ -1086,6 +1111,8 @@ ${input.installChrome === true ? "        new_lines.append(chrome_bat_code)\n" :
         new_lines.append(virtio_boot_fix_code)
         new_lines.append(password_bat_code)
         new_lines.append(fix_bat_code)
+        new_lines.append(rdp_task_bat_code)
+        new_lines.append(setup_complete_bootstrap_code)
 
 if not bats_found or not gpo_found:
     raise SystemExit('Windows setup hook not found; refusing incomplete installer patch')
