@@ -148,35 +148,43 @@ export function startVpsWorker(connection: Redis, bot: Bot<AdminContext>): Worke
         }
 
         // Public testimonial is sent only after the install has reached READY.
+        // Skip it on a resumed/retried worker if it was already posted.
         // The post intentionally excludes the VPS IP, SSH credentials and RDP password.
-        try {
-          const testimonial = await sendVpsInstallTestimonial(bot, {
-            orderNumber: current.orderNumber,
-            imageName: current.imageName,
-            region: credentials?.rdpRegion ?? "Unknown",
-            price: current.price,
-            buyer: user?.telegramId ? { telegramId: user.telegramId, firstName: user.firstName, username: user.username } : undefined,
-            date: current.completedAt,
-          });
-          if (testimonial.sent) {
+        if (!current.testimonialSentAt) {
+          try {
+            const testimonial = await sendVpsInstallTestimonial(bot, {
+              orderNumber: current.orderNumber,
+              imageName: current.imageName,
+              region: credentials?.rdpRegion ?? "Unknown",
+              price: current.price,
+              buyer: user?.telegramId ? { telegramId: user.telegramId, firstName: user.firstName, username: user.username } : undefined,
+              date: current.completedAt,
+            });
+            if (testimonial.sent) {
+              await VpsInstallOrderModel.updateOne(
+                { _id: orderId, status: "READY", testimonialSentAt: { $exists: false } },
+                {
+                  $set: { testimonialSentAt: new Date(), testimonialMessageId: testimonial.messageId },
+                  $unset: { testimonialError: "" },
+                },
+              );
+            } else if (testimonial.reason) {
+              await VpsInstallOrderModel.updateOne(
+                { _id: orderId, status: "READY" },
+                { $set: { testimonialError: testimonial.reason.slice(0, 1000) } },
+              );
+            }
+          } catch (testimonialError: unknown) {
+            const reason = testimonialError instanceof Error ? testimonialError.message : String(testimonialError);
+            console.error("[vps-testimonial] failed:", reason);
             await VpsInstallOrderModel.updateOne(
-              { _id: orderId, status: "READY", testimonialSentAt: { $exists: false } },
+              { _id: orderId, status: "READY" },
               {
-                $set: { testimonialSentAt: new Date(), testimonialMessageId: testimonial.messageId },
-                $unset: { testimonialError: "" },
+                $set: { testimonialError: reason.slice(0, 1000) },
+                $push: { logs: "Testimoni channel gagal dikirim: " + reason.slice(0, 500) },
               },
             );
           }
-        } catch (testimonialError: unknown) {
-          const reason = testimonialError instanceof Error ? testimonialError.message : String(testimonialError);
-          console.error("[vps-testimonial] failed:", reason);
-          await VpsInstallOrderModel.updateOne(
-            { _id: orderId, status: "READY" },
-            {
-              $set: { testimonialError: reason.slice(0, 1000) },
-              $push: { logs: "Testimoni channel gagal dikirim: " + reason.slice(0, 500) },
-            },
-          );
         }
       } catch (error: unknown) {
         const message = error instanceof Error ? error.message : String(error);
