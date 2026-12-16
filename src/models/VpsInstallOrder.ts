@@ -19,6 +19,8 @@ const vpsInstallOrderSchema = new Schema({
   logs: { type: [String], default: [] },
   failureReason: String,
   wallpaperUrl: String,
+  wallpaperFileId: String,
+  wallpaperFilename: String,
   paymentReference: { type: String, unique: true, sparse: true },
   paidAt: Date,
   completedAt: Date,
@@ -47,6 +49,8 @@ export interface VpsInstallOrderRecord {
   logs: string[];
   failureReason?: string;
   wallpaperUrl?: string;
+  wallpaperFileId?: string;
+  wallpaperFilename?: string;
   paymentReference?: string;
   paidAt?: Date;
   completedAt?: Date;
