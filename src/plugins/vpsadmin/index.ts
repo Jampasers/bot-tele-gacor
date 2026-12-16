@@ -257,16 +257,21 @@ export function registerVpsAdminPanel(bot: Bot<AdminContext>): void {
     await ctx.answerCallbackQuery();
     const image = await VpsImageModel.findById(ctx.match[1]).lean();
     if (!image) return void await ctx.reply("Image tidak ditemukan.");
+    const settings = await loadVpsInstallerSettings();
+    const effectivePrice = resolveVpsInstallerPrice(image.price, settings.globalPrice);
     const text = [
       "🖥️ <b>VPS IMAGE</b>", "", "Nama: <b>" + image.name + "</b>", "Category: " + image.category,
-      "Harga: Rp" + image.price.toLocaleString("id-ID"), "Storage: " + image.minStorageGB + " GB", "RAM: " + image.minRamGB + " GB", "CPU: " + image.minCpuCores + " core",
+      "Harga jual: Rp" + effectivePrice.toLocaleString("id-ID") + (settings.globalPrice === null ? " (fallback)" : " (GLOBAL)"),
+      "Harga fallback image: Rp" + image.price.toLocaleString("id-ID"),
+      "Wallpaper image fallback: " + (image.wallpaperUrl || "—"),
+      "Storage: " + image.minStorageGB + " GB", "RAM: " + image.minRamGB + " GB", "CPU: " + image.minCpuCores + " core",
       "BIOS: " + (image.biosUrl || "—"), "UEFI: " + (image.uefiUrl || "—"), "Status: " + (image.isActive ? "ON" : "OFF"),
     ].join("\n");
     const kb = new InlineKeyboard()
-      .text("✏️ Edit", "vpsadmin:edit:" + image._id).text("💰 Price", "vpsadmin:price:" + image._id).row()
+      .text("✏️ Edit", "vpsadmin:edit:" + image._id).text("💰 Harga Fallback", "vpsadmin:price:" + image._id).row()
       .text("🔗 BIOS URL", "vpsadmin:url:bios:" + image._id).text("🔗 UEFI URL", "vpsadmin:url:uefi:" + image._id).row()
       .text("⚙️ Requirements", "vpsadmin:req:" + image._id).row()
-      .text("🖥️ RDP + Wallpaper", "vpsadmin:postinstall:" + image._id).row()
+      .text("🖥️ RDP + Wallpaper Fallback", "vpsadmin:postinstall:" + image._id).row()
       .text("🧩 Advanced", "vpsadmin:advanced:" + image._id).row()
       .text(image.isActive ? "🔴 Disable" : "🟢 Enable", "vpsadmin:toggle:" + image._id).row()
       .text("⬅️ Images", "vpsadmin:list");
