@@ -1,4 +1,7 @@
 import { lookup } from "node:dns/promises";
+import { mkdtemp, writeFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { spawn } from "node:child_process";
 import net from "node:net";
 import { VpsImageModel, VpsInstallOrderModel } from "../database/models/index.js";
@@ -285,7 +288,12 @@ export function checkImageCompatibility(image: { minStorageGB: number; minRamGB:
 
 const REINSTALL_COMMIT = "6a0a2c9b3c678728fe63bc8bbb0ab82c86717830";
 
-export async function installVps(orderId: string, report: (progress: number, step: string, log: string) => Promise<void>): Promise<{ rdpUsername: string; rdpPassword: string; rdpRegion: string; timeline: VpsInstallTimelineItem[] } | null> {
+export interface VpsInstallOptions {
+  wallpaperPng?: Buffer;
+  wallpaperPngError?: string;
+}
+
+export async function installVps(orderId: string, report: (progress: number, step: string, log: string) => Promise<void>, options: VpsInstallOptions = {}): Promise<{ rdpUsername: string; rdpPassword: string; rdpRegion: string; timeline: VpsInstallTimelineItem[] } | null> {
   const order = await VpsInstallOrderModel.findById(orderId).select("+sshPasswordEncrypted").lean();
   if (!order) throw new Error("VPS install order not found");
   const image = await VpsImageModel.findById(order.imageId).select("+rdpPasswordEncrypted").lean();
@@ -486,9 +494,11 @@ export async function installVps(orderId: string, report: (progress: number, ste
     ? formatDigitalOceanRegion(preflight.region)
     : await detectIpRegion(order.sshHost);
 
-  const wallpaperUrl = order.wallpaperUrl || image.wallpaperUrl;
+  const wallpaperFileConfigured = Boolean(order.wallpaperFileId);
+  const wallpaperUrl = wallpaperFileConfigured ? "" : (order.wallpaperUrl || image.wallpaperUrl);
+  const wallpaperPng = options.wallpaperPng;
   const rdpAuthProbeEnabled = process.env.DANKA_RDP_AUTH_PROBE === "1";
-  const needsXfreerdp = rdpAuthProbeEnabled || Boolean(wallpaperUrl);
+  const needsXfreerdp = rdpAuthProbeEnabled || Boolean(wallpaperUrl) || Boolean(wallpaperPng);
   const xfreerdpAvailable = needsXfreerdp && await ensureXfreerdp();
 
   if (rdpAuthProbeEnabled && xfreerdpAvailable) {
@@ -497,7 +507,15 @@ export async function installVps(orderId: string, report: (progress: number, ste
     await reportStep(98, "rdp_auth", "RDP authentication succeeded");
   }
 
-  if (wallpaperUrl && xfreerdpAvailable) {
+  if (wallpaperFileConfigured && wallpaperPng && xfreerdpAvailable) {
+    await reportStep(99, "wallpaper", "Transferring uploaded PNG wallpaper over RDP drive redirection");
+    await applyWallpaperPng(order.sshHost, rdpUsername, rdpPassword, wallpaperPng);
+    await reportStep(100, "ready", "RDP ready and uploaded PNG wallpaper applied");
+  } else if (wallpaperFileConfigured && options.wallpaperPngError) {
+    await reportStep(100, "ready", "RDP port is open; uploaded PNG wallpaper skipped: " + options.wallpaperPngError.slice(0, 300));
+  } else if (wallpaperFileConfigured) {
+    await reportStep(100, "ready", "RDP port is open; uploaded PNG wallpaper skipped because xfreerdp is unavailable on the worker");
+  } else if (wallpaperUrl && xfreerdpAvailable) {
     await reportStep(99, "wallpaper", "Applying configured global/image wallpaper");
     await applyWallpaper(order.sshHost, rdpUsername, rdpPassword, wallpaperUrl);
     await reportStep(100, "ready", "RDP ready and wallpaper applied");
@@ -676,6 +694,48 @@ async function rdpAuth(host: string, username: string, password: string): Promis
   }
 }
 
+
+async function applyWallpaperPng(host: string, username: string, password: string, png: Buffer): Promise<void> {
+  const directory = await mkdtemp(join(tmpdir(), "danka-wallpaper-"));
+  const imagePath = join(directory, "wallpaper.png");
+  const scriptPath = join(directory, "apply-wallpaper.ps1");
+  const script = String.raw`$ErrorActionPreference = "Stop"
+$source = '"\\tsclient\wallpaper\wallpaper.png"'
+$targetDirectory = Join-Path $env:SystemRoot "Web\Wallpaper\Danka"
+$target = Join-Path $targetDirectory "wallpaper.png"
+New-Item -ItemType Directory -Force -Path $targetDirectory | Out-Null
+Copy-Item -LiteralPath $source -Destination $target -Force
+Set-ItemProperty -LiteralPath "HKCU:\Control Panel\Desktop" -Name Wallpaper -Value $target
+Set-ItemProperty -LiteralPath "HKCU:\Control Panel\Desktop" -Name WallpaperStyle -Value "10"
+Set-ItemProperty -LiteralPath "HKCU:\Control Panel\Desktop" -Name TileWallpaper -Value "0"
+Add-Type -TypeDefinition @'
+using System.Runtime.InteropServices;
+public class DankaWallpaperPng {
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern bool SystemParametersInfo(int action, int param, string value, int flags);
+}
+'@
+[DankaWallpaperPng]::SystemParametersInfo(0x0014, 0, $target, 3) | Out-Null
+`;
+  try {
+    await writeFile(imagePath, png, { flag: "wx" });
+    await writeFile(scriptPath, script, { encoding: "utf8", flag: "wx" });
+    const command = 'powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "\\\\tsclient\\wallpaper\\apply-wallpaper.ps1"';
+    const args = [
+      "/v:" + host + ":3389",
+      "/u:" + username,
+      "/cert:ignore",
+      "/from-stdin:force",
+      "/drive:wallpaper," + directory,
+      "/app:program:cmd.exe,cmd:" + command,
+    ];
+    await runProcess("xfreerdp", args, password + "\n");
+  } catch {
+    throw new Error("PNG wallpaper transfer or application failed through RDP drive redirection");
+  } finally {
+    await rm(directory, { recursive: true, force: true }).catch(() => undefined);
+  }
+}
 async function applyWallpaper(host: string, username: string, password: string, wallpaperUrl: string): Promise<void> {
   const safeUrl = wallpaperUrl.replaceAll("'", "''");
   const command = `powershell.exe -NoProfile -NonInteractive -Command "$u='${safeUrl}';$p='C:\\Windows\\Web\\Wallpaper\\Danka\\wallpaper.jpg';New-Item -ItemType Directory -Force -Path (Split-Path $p) | Out-Null;Invoke-WebRequest -UseBasicParsing -Uri $u -OutFile $p;Set-ItemProperty -Path 'HKCU:\\Control Panel\\Desktop' -Name Wallpaper -Value $p;RUNDLL32.EXE user32.dll,UpdatePerUserSystemParameters 1,True"`;
