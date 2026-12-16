@@ -4,3 +4,4 @@ allowBuilds:
   msgpackr-extract: true
   ssh2: true
   cpu-features: false
+  puppeteer: true
