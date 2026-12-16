@@ -458,7 +458,7 @@ source = installer.read_text(encoding="utf-8")
 anchor = "        -e 's/^Zstandard/zstd/i' " + chr(92)
 if source.count(anchor) != 1:
     raise SystemExit("Expected exactly one Zstandard rule in fix_file_type(); refusing unsafe patch.")
-replacement = anchor + "\n" + "        -e 's/^Microsoft Disk Image/raw/i' " + chr(92)
+replacement = anchor + "\\n" + "        -e 's/^Microsoft Disk Image/raw/i' " + chr(92)
 source = source.replace(anchor, replacement, 1)
 installer.write_text(source, encoding="utf-8")
 print("[PATCH] Microsoft VHD signatures normalize to raw before compression suffix detection")
