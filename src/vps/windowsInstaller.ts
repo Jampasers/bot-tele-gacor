@@ -1243,40 +1243,101 @@ patched_trans = replace_shell_function(patched_trans, "update_part", optimized_u
 patched_trans = replace_shell_function(patched_trans, "pipe_extract", optimized_pipe_extract)
 
 optimized_dd_raw = r"""dd_raw_with_extract() {
-    info "dd raw"
-    apk add wget
+    info "dd raw / VHD conversion"
+    apk add wget qemu-img zstd
 
     _danka_dd_started=$(date +%s)
     echo "[DANKA_TIMING] image_stream_write_started=$_danka_dd_started"
 
-    # Keep the image streaming into the target disk; do not buffer it in RAM.
-    # A larger block size can reduce small writes. pipefail catches failed streams.
-    if ! (set -o pipefail; wget "$img" -O- | pipe_extract | dd of=/dev/$xda bs=4M) 2>/tmp/dd_stderr; then
-        if grep -iq 'No space' /tmp/dd_stderr; then
-            apk add parted
-            disk_size=$(get_disk_size /dev/$xda)
-            disk_end=$((disk_size - 1))
-            if last_part_end=$(parted -sf /dev/$xda 'unit b print' ---pretend-input-tty |
-                del_empty_lines | tail -1 | awk '{print $3}' | sed 's/B//' | grep .); then
-                echo "Last part end: $last_part_end"
-                echo "Disk end:      $disk_end"
-                if [ "$last_part_end" -le "$disk_end" ]; then
-                    echo "Safely ignore no space error."
+    # Windows GS catalog entries are VHD/VHDX containers compressed with Zstandard.
+    # They must be presented to the installer as a virtual disk and converted to
+    # raw sectors before partition probing. DD'ing the VHD container itself leaves
+    # the target without a usable partition table when the VHD is dynamic.
+    case "$img" in
+        *.vhd.zst|*.vhdx.zst|*.vhd|*.vhdx)
+            _danka_vhd_path="/installer/danka-windows-source.vdisk"
+            rm -f "$_danka_vhd_path"
+            echo "[PATCH] Windows virtual-disk source detected: $img"
+            echo "[PATCH] Decompressing VHD/VHDX to installer staging storage"
+            if ! (set -o pipefail; wget "$img" -O- | pipe_extract >"$_danka_vhd_path") 2>/tmp/danka-vhd-decompress.err; then
+                cat /tmp/danka-vhd-decompress.err >&2 2>/dev/null || true
+                rm -f "$_danka_vhd_path"
+                error_and_exit "Failed to download/decompress the Windows VHD/VHDX source. The installer staging partition may not have enough free space."
+            fi
+
+            if [ ! -s "$_danka_vhd_path" ]; then
+                rm -f "$_danka_vhd_path"
+                error_and_exit "The Windows VHD/VHDX source decompressed to an empty file."
+            fi
+
+            _danka_qemu_info=$(qemu-img info --output=json "$_danka_vhd_path" 2>/tmp/danka-qemu-info.err) || {
+                cat /tmp/danka-qemu-info.err >&2 2>/dev/null || true
+                rm -f "$_danka_vhd_path"
+                error_and_exit "QEMU could not open the Windows VHD/VHDX container."
+            }
+
+            _danka_image_format=$(printf '%s\n' "$_danka_qemu_info" | sed -n 's/^[[:space:]]*"format":[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)
+            _danka_virtual_bytes=$(printf '%s\n' "$_danka_qemu_info" | sed -n 's/^[[:space:]]*"virtual-size":[[:space:]]*\([0-9][0-9]*\).*/\1/p' | head -n 1)
+            case "$_danka_image_format" in
+                vpc) _danka_expected_ext="vhd" ;;
+                vhdx) _danka_expected_ext="vhdx" ;;
+                *) rm -f "$_danka_vhd_path"; error_and_exit "Unsupported Windows virtual-disk format detected by QEMU: $_danka_image_format" ;;
+            esac
+
+            case "$_danka_virtual_bytes" in
+                ''|*[!0-9]*) rm -f "$_danka_vhd_path"; error_and_exit "QEMU did not report a valid Windows virtual-disk size." ;;
+            esac
+            _danka_target_bytes=$(blockdev --getsize64 "/dev/$xda" 2>/dev/null || echo 0)
+            case "$_danka_target_bytes" in
+                ''|*[!0-9]*) rm -f "$_danka_vhd_path"; error_and_exit "Cannot determine target disk size for Windows VHD conversion." ;;
+            esac
+            if [ "$_danka_virtual_bytes" -gt "$_danka_target_bytes" ]; then
+                rm -f "$_danka_vhd_path"
+                error_and_exit "Windows virtual disk is larger than the VPS target disk."
+            fi
+
+            echo "[PATCH] QEMU format=$_danka_image_format virtual_size=$_danka_virtual_bytes target_size=$_danka_target_bytes"
+            echo "[PATCH] Converting virtual disk to raw sectors on /dev/$xda"
+            if ! qemu-img convert -p -W -f "$_danka_image_format" -O raw "$_danka_vhd_path" "/dev/$xda" 2>/tmp/danka-vhd-convert.err; then
+                cat /tmp/danka-vhd-convert.err >&2 2>/dev/null || true
+                rm -f "$_danka_vhd_path"
+                error_and_exit "QEMU failed to convert the Windows VHD/VHDX onto the VPS target disk."
+            fi
+            rm -f "$_danka_vhd_path"
+            sync
+            echo "[PATCH] Windows VHD/VHDX conversion complete"
+            ;;
+        *)
+            # Non-container images keep the original streaming DD path.
+            if ! (set -o pipefail; wget "$img" -O- | pipe_extract | dd of=/dev/$xda bs=4M) 2>/tmp/dd_stderr; then
+                if grep -iq 'No space' /tmp/dd_stderr; then
+                    apk add parted
+                    disk_size=$(get_disk_size /dev/$xda)
+                    disk_end=$((disk_size - 1))
+                    if last_part_end=$(parted -sf /dev/$xda 'unit b print' ---pretend-input-tty |
+                        del_empty_lines | tail -1 | awk '{print $3}' | sed 's/B//' | grep .); then
+                        echo "Last part end: $last_part_end"
+                        echo "Disk end:      $disk_end"
+                        if [ "$last_part_end" -le "$disk_end" ]; then
+                            echo "Safely ignore no space error."
+                        else
+                            error_and_exit "$(cat /tmp/dd_stderr)"
+                        fi
+                    else
+                        error_and_exit "$(cat /tmp/dd_stderr)"
+                    fi
                 else
                     error_and_exit "$(cat /tmp/dd_stderr)"
                 fi
-            else
-                error_and_exit "$(cat /tmp/dd_stderr)"
             fi
-        else
-            error_and_exit "$(cat /tmp/dd_stderr)"
-        fi
-    fi
+            ;;
+    esac
 
     _danka_dd_finished=$(date +%s)
     _danka_dd_elapsed=$((_danka_dd_finished - _danka_dd_started))
     echo "[DANKA_TIMING] image_stream_write_finished=$_danka_dd_finished elapsed_seconds=$_danka_dd_elapsed"
 }"""
+
 patched_trans = replace_shell_function(patched_trans, "dd_raw_with_extract", optimized_dd_raw)
 
 reboot_tail = '# swapoff -a\\n# umount ?\\nsync\\nreboot\\n'
