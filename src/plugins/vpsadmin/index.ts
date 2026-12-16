@@ -166,8 +166,35 @@ export async function handleVpsAdminAction(ctx: AdminContext, input: string): Pr
   return false;
 }
 
+async function renderVpsGlobalSettings(ctx: AdminContext): Promise<void> {
+  const settings = await loadVpsInstallerSettings();
+  const price = settings.globalPrice === null
+    ? "Belum diatur (masih memakai harga fallback per-image)."
+    : "Rp" + settings.globalPrice.toLocaleString("id-ID");
+  const wallpaper = settings.globalWallpaperUrl || "Belum diatur (memakai wallpaper fallback per-image jika tersedia).";
+  const kb = new InlineKeyboard()
+    .text("💰 Atur Harga Global", "vpsadmin:global-price")
+    .row()
+    .text("🖼️ Atur Wallpaper Global", "vpsadmin:global-wallpaper")
+    .row()
+    .text("⬅️ VPS Images", "vpsadmin:list");
+  await ctx.reply(
+    "⚙️ VPS INSTALLER GLOBAL SETTINGS\n\n" +
+    "💰 Harga installer: " + price + "\n" +
+    "🖼️ Wallpaper global: " + wallpaper + "\n\n" +
+    "Harga global berlaku untuk semua image dan order baru. Order yang sudah dibayar tetap memakai harga saat order dibuat.\n" +
+    "Wallpaper global dipakai untuk semua order baru; jika belum diatur, installer memakai wallpaper fallback milik image.",
+    { reply_markup: kb },
+  );
+}
+
 function adminKeyboard(): InlineKeyboard {
-  return new InlineKeyboard().text("➕ Add Image", "vpsadmin:add").text("📋 Orders", "vpsadmin:orders:1").row().text("⬅️ Admin Panel", "panel:home");
+  return new InlineKeyboard()
+    .text("➕ Add Image", "vpsadmin:add")
+    .text("⚙️ Global Settings", "vpsadmin:settings")
+    .row()
+    .text("📋 Orders", "vpsadmin:orders:1")
+    .text("⬅️ Admin Panel", "panel:home");
 }
 
 export function registerVpsAdminPanel(bot: Bot<AdminContext>): void {
