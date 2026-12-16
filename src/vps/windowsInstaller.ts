@@ -457,7 +457,7 @@ if source.count(anchor) != 1:
 replacement = anchor + "\\n" + "        -e 's/^Microsoft Disk Image/raw/i' " + chr(92)
 source = source.replace(anchor, replacement, 1)
 installer.write_text(source, encoding="utf-8")
-print("[PATCH] Microsoft Disk Image signatures normalize to vhd before compression suffix detection")
+print("[PATCH] Microsoft Disk Image signatures normalize to raw for DD compatibility; Windows VHD/VHDX containers are converted before writing")
 PY_DANKA_FILE_TYPE
 ${wallpaperScript}
 cat << 'EOF_PATCH_PY' > /root/patch_trans.py
