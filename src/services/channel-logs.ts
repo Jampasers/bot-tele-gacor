@@ -5,10 +5,6 @@ function escapeHtml(value: string): string {
   return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 }
 
-function formatPrice(amount: number): string {
-  return new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", maximumFractionDigits: 0 }).format(amount);
-}
-
 export interface ForceSubResult {
   isMember: boolean;
   channelName: string;
@@ -36,26 +32,6 @@ export async function checkForceSub(bot: Bot<any>, userId: number | string): Pro
     console.error("[force-sub] getChatMember failed:", message);
     return { isMember: false, channelName: target.name, channelLink: target.link, channelId: target.chatId, error: message };
   }
-}
-
-export async function sendTestimonial(
-  bot: Bot<any>,
-  data: { orderId: string; productName: string; quantity: number; total: number; buyer: { telegramId: string; firstName?: string; username?: string } },
-): Promise<void> {
-  const config = await BotConfigModel.findOne().lean();
-  if (!config?.testimonialEnabled || !config.testimonialChannel) return;
-  const text =
-    `🌟 <b>TRANSAKSI BERHASIL</b> 🌟\n` +
-    `━━━━━━━━━━━━━━━━━━━━\n` +
-    `🛍️ <b>Produk:</b>\n• ${escapeHtml(data.productName)} × ${data.quantity}\n` +
-    `💰 <b>Total:</b> <b>${formatPrice(data.total)}</b>\n` +
-    `🧾 <b>Order:</b> <code>#${escapeHtml(data.orderId)}</code>\n` +
-    `👤 <b>Pembeli:</b> <code>${escapeHtml(data.buyer.telegramId.slice(0, 4))}****</code>\n` +
-    `⚡ <b>Status:</b> ✅ Lunas & Terkirim\n` +
-    `━━━━━━━━━━━━━━━━━━━━\n` +
-    `<i>Terima kasih telah berbelanja 🙏</i>`;
-  try { await bot.api.sendMessage(config.testimonialChannel, text, { parse_mode: "HTML" }); }
-  catch (error) { console.error("[testimonial] failed:", error); }
 }
 
 export async function sendAuditChannelLog(
