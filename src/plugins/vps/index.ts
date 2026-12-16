@@ -43,6 +43,17 @@ function optionsKeyboard(orderId?: string): InlineKeyboard {
   return kb;
 }
 
+function checkoutKeyboard(ctx: AdminContext): InlineKeyboard {
+  const selected = (ctx.session as AdminContext["session"] & { vpsInstallChrome?: boolean }).vpsInstallChrome === true;
+  return new InlineKeyboard()
+    .text(selected ? "✅ Chrome (Gratis)" : "➕ Chrome (Gratis)", "vps:toggle-chrome")
+    .row()
+    .text("💳 Bayar & Install", "vps:pay")
+    .row()
+    .text("🪟 Ganti Image", "vps:change-image")
+    .text("🖥️ Ganti VPS", "vps:change-vps");
+}
+
 export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayload>): void {
   bot.command("vps", async (ctx) => {
     await showVpsCatalog(ctx);
@@ -72,6 +83,7 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
   bot.callbackQuery(/^vps:start:([a-f\d]{24})$/i, async (ctx) => {
     await ctx.answerCallbackQuery();
     ctx.session.vpsImageId = ctx.match[1];
+    (ctx.session as AdminContext["session"] & { vpsInstallChrome?: boolean }).vpsInstallChrome = false;
 
     // Saat user mengganti image, reuse koneksi VPS yang sudah diisi sebelumnya.
     if (ctx.session.vpsHost && ctx.session.vpsUsername && ctx.session.vpsPassword !== undefined) {
@@ -85,11 +97,7 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
           parse_mode: "HTML",
           reply_markup: failures.length
             ? optionsKeyboard(ctx.session.vpsOrderId)
-            : new InlineKeyboard()
-                .text("💳 Bayar & Install", "vps:pay")
-                .row()
-                .text("🪟 Ganti Image", "vps:change-image")
-                .text("🖥️ Ganti VPS", "vps:change-vps"),
+            : checkoutKeyboard(ctx),
         });
       } catch (error: unknown) {
         ctx.session.vpsAction = "choose_ip";
@@ -120,6 +128,7 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
     }
     ctx.session.vpsOrderId = String(order._id);
     ctx.session.vpsImageId = String(order.imageId);
+    (ctx.session as AdminContext["session"] & { vpsInstallChrome?: boolean }).vpsInstallChrome = order.installChrome === true;
     ctx.session.vpsHost = undefined;
     ctx.session.vpsPort = undefined;
     ctx.session.vpsUsername = undefined;
@@ -148,6 +157,7 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
     }
     ctx.session.vpsOrderId = String(order._id);
     ctx.session.vpsImageId = String(order.imageId);
+    (ctx.session as AdminContext["session"] & { vpsInstallChrome?: boolean }).vpsInstallChrome = order.installChrome === true;
     ctx.session.vpsHost = undefined;
     ctx.session.vpsPort = undefined;
     ctx.session.vpsUsername = undefined;
@@ -202,6 +212,7 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
           imageUrl: imageForFirmware(image, result.preflight.firmware),
           firmware: result.preflight.firmware,
           price: image.price,
+          installChrome: order.installChrome === true,
           status: "PAID",
           currentStep: "queued",
           progress: 1,
@@ -321,7 +332,7 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
         }
         await ctx.reply(formatVpsPreflight(result.image, result.preflight, failures), {
           parse_mode: "HTML",
-          reply_markup: failures.length ? optionsKeyboard() : new InlineKeyboard().text("💳 Bayar & Install", "vps:pay").row().text("🪟 Ganti Image", "vps:change-image").text("🖥️ Ganti VPS", "vps:change-vps"),
+          reply_markup: failures.length ? optionsKeyboard() : checkoutKeyboard(ctx),
         });
       } catch (error: unknown) {
         ctx.session.vpsAction = "choose_ip";
@@ -339,6 +350,19 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
     }
 
     await next();
+  });
+
+  bot.callbackQuery("vps:toggle-chrome", async (ctx) => {
+    await ctx.answerCallbackQuery();
+    if (!ctx.session.vpsImageId || !ctx.session.vpsHost || !ctx.session.vpsUsername || ctx.session.vpsPassword === undefined) {
+      return void await ctx.reply("Sesi installer tidak lengkap. Mulai ulang.");
+    }
+    const session = ctx.session as AdminContext["session"] & { vpsInstallChrome?: boolean };
+    session.vpsInstallChrome = session.vpsInstallChrome !== true;
+    await ctx.reply(
+      session.vpsInstallChrome ? "✅ Chrome dipilih — gratis, tanpa biaya tambahan." : "☑️ Chrome dibatalkan.",
+      { reply_markup: checkoutKeyboard(ctx) },
+    );
   });
 
   bot.callbackQuery("vps:pay", async (ctx) => {
@@ -410,6 +434,7 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
       imageUrl: imageForFirmware(final.image, final.preflight.firmware),
       firmware: final.preflight.firmware,
       price: final.image.price,
+      installChrome: (ctx.session as AdminContext["session"] & { vpsInstallChrome?: boolean }).vpsInstallChrome === true,
       sshHost: ctx.session.vpsHost,
       sshPort: ctx.session.vpsPort ?? 22,
       sshUsername: ctx.session.vpsUsername,
