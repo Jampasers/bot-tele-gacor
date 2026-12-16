@@ -23,13 +23,13 @@ export async function handleVpsAdminAction(ctx: AdminContext, input: string): Pr
   if (action.type === "vps_global_price") {
     const raw = input.trim();
     const price = raw === "-" ? null : Number(raw);
-    if (raw !== "-" && (!Number.isSafeInteger(price) || price < 1)) {
+    if (price !== null && (!Number.isSafeInteger(price) || price < 1)) {
       await ctx.reply("Harga global harus integer Rupiah > 0. Kirim <code>-</code> untuk kembali memakai harga fallback per-image.", { parse_mode: "HTML" });
       return true;
     }
     await BotConfigModel.updateOne({}, { $set: { vpsInstallerPrice: price } }, { upsert: true });
     ctx.session.adminAction = undefined;
-    await writeAdminAudit({ actorId: String(ctx.from?.id ?? "unknown"), action: "VPS_GLOBAL_PRICE_UPDATE", resource: "vps-settings", resourceId: "global", metadata: { globalPrice: price } });
+    await writeAdminAudit({ actorId: String(ctx.from?.id ?? "unknown"), action: "VPS_GLOBAL_PRICE_UPDATE", resource: "vps-settings", resourceId: "global", metadata: { globalPrice: price === null ? "per-image-fallback" : price } });
     await renderVpsGlobalSettings(ctx);
     return true;
   }
