@@ -250,7 +250,7 @@ export function registerVpsAdminPanel(bot: Bot<AdminContext>): void {
   bot.callbackQuery("vpsadmin:add", adminOnly, async (ctx) => {
     await ctx.answerCallbackQuery();
     ctx.session.adminAction = { type: "vps_add" };
-    await ctx.reply("➕ <b>ADD VPS IMAGE</b>\n\n<code>category | nama | harga | storageGB | ramGB | cpu | biosURL | uefiURL | deskripsi</code>", { parse_mode: "HTML", reply_markup: new InlineKeyboard().text("❌ Cancel", "vpsadmin:list") });
+    await ctx.reply("➕ <b>ADD VPS IMAGE</b>\n\n<code>category | nama | hargaFallback | storageGB | ramGB | cpu | biosURL | uefiURL | deskripsi</code>\n\nHarga fallback hanya dipakai kalau harga global belum diatur.", { parse_mode: "HTML", reply_markup: new InlineKeyboard().text("❌ Cancel", "vpsadmin:list") });
   });
 
   bot.callbackQuery(/^vpsadmin:image:([a-f\d]{24})$/i, adminOnly, async (ctx) => {
@@ -286,7 +286,7 @@ export function registerVpsAdminPanel(bot: Bot<AdminContext>): void {
   bot.callbackQuery(/^vpsadmin:edit:([a-f\d]{24})$/i, adminOnly, async (ctx) => {
     await ctx.answerCallbackQuery();
     ctx.session.adminAction = { type: "vps_edit", imageId: ctx.match[1] };
-    await ctx.reply("✏️ <b>EDIT VPS IMAGE</b>\n\n<code>nama | harga | storageGB | ramGB | cpu | biosURL | uefiURL | deskripsi</code>", { parse_mode: "HTML" });
+    await ctx.reply("✏️ <b>EDIT VPS IMAGE</b>\n\n<code>nama | hargaFallback | storageGB | ramGB | cpu | biosURL | uefiURL | deskripsi</code>", { parse_mode: "HTML" });
   });
 
   bot.callbackQuery(/^vpsadmin:url:(bios|uefi):([a-f\d]{24})$/i, adminOnly, async (ctx) => {
@@ -298,13 +298,13 @@ export function registerVpsAdminPanel(bot: Bot<AdminContext>): void {
   bot.callbackQuery(/^vpsadmin:price:([a-f\d]{24})$/i, adminOnly, async (ctx) => {
     await ctx.answerCallbackQuery();
     ctx.session.adminAction = { type: "vps_price", imageId: ctx.match[1] };
-    await ctx.reply("💰 Kirim harga baru dalam Rupiah.");
+    await ctx.reply("💰 Kirim harga fallback image. Harga global tetap dipakai selama sudah diatur.");
   });
 
   bot.callbackQuery(/^vpsadmin:postinstall:([a-f\d]{24})$/i, adminOnly, async (ctx) => {
     await ctx.answerCallbackQuery();
     ctx.session.adminAction = { type: "vps_postinstall", imageId: ctx.match[1] };
-    await ctx.reply("🖥️ <b>RDP + WALLPAPER</b>\n\n<code>rdpUsername | rdpPassword | wallpaperURL</code>\n\nPassword tidak akan masuk audit log.", { parse_mode: "HTML" });
+    await ctx.reply("🖥️ <b>RDP + WALLPAPER FALLBACK</b>\n\n<code>rdpUsername | rdpPassword | wallpaperURL</code>\n\nWallpaper per-image hanya dipakai jika wallpaper global belum diatur. Password tidak akan masuk audit log.", { parse_mode: "HTML" });
   });
 
   bot.callbackQuery(/^vpsadmin:advanced:([a-f\d]{24})$/i, adminOnly, async (ctx) => {
