@@ -88,6 +88,8 @@ describe("bot-tele Windows installer compatibility", () => {
     expect(remoteScript).toContain("[\\%s\\Services\\TermService\\StartOverride]");
     expect(remoteScript).toContain('"0"=dword:00000002');
     expect(remoteScript).toContain("Danka first-boot bootstrap starting directly from SetupComplete.");
+    expect(remoteScript).toContain("System32/termsrv.dll");
+    expect(remoteScript).toContain("Ghost Spectre Compact/normal build");
     expect(remoteScript).toContain('if exist "%SystemDrive%\\windows-fix-rdp.bat" call "%SystemDrive%\\windows-fix-rdp.bat"');
     expect(remoteScript).toMatch(/\nrdp_task_bat_code = r'''/);
     expect(remoteScript).toMatch(/\nsetup_complete_bootstrap_code = r'''/);
