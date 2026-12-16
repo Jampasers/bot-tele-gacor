@@ -223,7 +223,7 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
           imageUrl: imageForFirmware(image, result.preflight.firmware),
           firmware: result.preflight.firmware,
           price: newPrice,
-          wallpaperUrl: resolveVpsWallpaperUrl(settings.globalWallpaperUrl, image.wallpaperUrl),
+          wallpaperUrl: resolveVpsWallpaperUrl(settings.globalWallpaperUrl, image.wallpaperUrl) ?? "",
           installChrome: order.installChrome === true,
           status: "PAID",
           currentStep: "queued",
