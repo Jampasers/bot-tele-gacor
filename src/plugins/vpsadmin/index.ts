@@ -347,7 +347,7 @@ export function registerVpsAdminPanel(bot: Bot<AdminContext>): void {
       return;
     }
 
-    const safeFilename = filename.replace(/[\\r\\n\\t]/g, "_").slice(0, 120) || "wallpaper.png";
+    const safeFilename = filename.replaceAll("\r", "_").replaceAll("\n", "_").replaceAll("\t", "_").slice(0, 120) || "wallpaper.png";
     await BotConfigModel.updateOne({}, {
       $set: {
         vpsGlobalWallpaperUrl: "",
