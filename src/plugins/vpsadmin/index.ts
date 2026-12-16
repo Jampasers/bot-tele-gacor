@@ -1,5 +1,6 @@
 import { InlineKeyboard, type Bot } from "grammy";
-import { VpsImageModel, VpsInstallOrderModel } from "../../database/models/index.js";
+import { BotConfigModel, VpsImageModel, VpsInstallOrderModel } from "../../database/models/index.js";
+import { loadVpsInstallerSettings, resolveVpsInstallerPrice } from "../../vps/settings.js";
 import { adminOnly, writeAdminAudit } from "../../modules/admin/auth.js";
 import { encryptSecret } from "../../vps/crypto.js";
 import type { AdminContext } from "../../modules/admin/panel.js";
@@ -11,7 +12,9 @@ type VpsAdminAction =
   | { type: "vps_price"; imageId: string }
   | { type: "vps_req"; imageId: string }
   | { type: "vps_postinstall"; imageId: string }
-  | { type: "vps_advanced"; imageId: string };
+  | { type: "vps_advanced"; imageId: string }
+  | { type: "vps_global_price" }
+  | { type: "vps_global_wallpaper" };
 
 export async function handleVpsAdminAction(ctx: AdminContext, input: string): Promise<boolean> {
   const action = ctx.session.adminAction as VpsAdminAction | undefined;
