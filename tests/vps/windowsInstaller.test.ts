@@ -59,6 +59,8 @@ describe("bot-tele Windows installer compatibility", () => {
     expect(remoteScript).toContain("windows-fix-rdp.bat");
     expect(remoteScript).toContain("xz -T");
     expect(remoteScript).toContain("zstd -T");
+    expect(remoteScript).toContain("Microsoft Disk Image");
+    expect(remoteScript).toContain("s/^Microsoft Disk Image/raw/i");
     expect(remoteScript).toContain("bs=4M");
     expect(remoteScript).toContain("set -o pipefail");
     expect(remoteScript).toContain('return "\\n".join(lines) + "\\n"');
