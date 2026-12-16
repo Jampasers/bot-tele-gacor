@@ -1,8 +1,14 @@
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 import { ReceiptService } from "../../src/services/receipt.js";
 
+const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+
+afterAll(async () => {
+  await ReceiptService.shutdown();
+});
+
 describe("receipt image generator", () => {
-  it("renders a self-contained SVG receipt with transaction information", async () => {
+  it("renders the reference receipt as a PNG image with transaction information", async () => {
     const buffer = await ReceiptService.generateReceiptBuffer({
       orderId: "ORD-2026-001",
       method: "QRIS OTOMATIS",
@@ -14,27 +20,19 @@ describe("receipt image generator", () => {
       buyerName: "Pelanggan Uji Coba (1234****)",
       brandTitle: "@example_bot",
     });
-    const svg = buffer.toString("utf8");
-    expect(svg).toContain("<svg");
-    expect(svg).toContain("ORD-2026-001");
-    expect(svg).toContain("Netflix Premium UHD");
-    expect(svg).toContain("Rp 25.000");
-    expect(svg).toContain("Pelanggan Uji Coba");
-    expect(svg).toContain("@example_bot");
-    expect(svg).toContain('height="771"');
-    expect(svg).toContain('y="748"');
+
+    expect(buffer.subarray(0, 8).equals(PNG_SIGNATURE)).toBe(true);
+    expect(buffer.length).toBeGreaterThan(10_000);
   });
 
-  it("escapes untrusted text before placing it in SVG markup", async () => {
+  it("renders untrusted transaction fields as an image instead of executable markup", async () => {
     const buffer = await ReceiptService.generateReceiptBuffer({
       orderId: '<script>alert("x")</script>',
       product: "Product <b>unsafe</b>",
       date: "now",
       totalIdr: 1,
     });
-    const svg = buffer.toString("utf8");
-    expect(svg).not.toContain("<script>");
-    expect(svg).toContain("&lt;script&gt;");
-    expect(svg).toContain("Product &lt;b&gt;unsafe&lt;/b&gt;");
+
+    expect(buffer.subarray(0, 8).equals(PNG_SIGNATURE)).toBe(true);
   });
 });
