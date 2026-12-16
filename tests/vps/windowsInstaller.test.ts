@@ -61,7 +61,7 @@ describe("bot-tele Windows installer compatibility", () => {
     expect(remoteScript).toContain("zstd -T");
     expect(remoteScript).toContain("PY_DANKA_FILE_TYPE");
     expect(remoteScript).toContain('replacement = anchor + "\\n"');
-    expect(remoteScript).toContain("s/^Microsoft Disk Image/raw/i");
+    expect(remoteScript).toContain("s/^Microsoft Disk Image/vhd/i");
     expect(remoteScript).toContain("Expected exactly one Zstandard rule in fix_file_type()");
     expect(remoteScript).not.toContain('sed -i "/-e');
     expect(remoteScript).toContain("Microsoft Disk Image");
