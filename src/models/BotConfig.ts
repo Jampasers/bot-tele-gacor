@@ -33,6 +33,8 @@ const botConfigSchema = new Schema(
     auditLogLink: { type: String, default: "", trim: true },
     vpsInstallerPrice: { type: Number, default: null, min: 1, validate: Number.isSafeInteger },
     vpsGlobalWallpaperUrl: { type: String, default: "", trim: true },
+    vpsGlobalWallpaperFileId: { type: String, default: "", trim: true },
+    vpsGlobalWallpaperFilename: { type: String, default: "", trim: true },
   },
   { timestamps: true, versionKey: false },
 );
@@ -49,6 +51,8 @@ export interface BotConfigRecord {
   auditLogLink: string;
   vpsInstallerPrice: number | null;
   vpsGlobalWallpaperUrl: string;
+  vpsGlobalWallpaperFileId: string;
+  vpsGlobalWallpaperFilename: string;
 }
 
 botConfigSchema.statics.getOrCreate = async function () {
