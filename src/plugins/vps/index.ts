@@ -11,7 +11,7 @@ import type { Queue } from "bullmq";
 import type { QueuePayload } from "../../workers/queues/index.js";
 import { clearVpsSession } from "./input.js";
 import { formatVpsPreflight } from "./ui.js";
-import { loadVpsInstallerSettings, resolveVpsInstallerPrice, resolveVpsWallpaperUrl } from "../../vps/settings.js";
+import { loadVpsInstallerSettings, resolveVpsInstallerPrice, resolveVpsWallpaperUrl, resolveVpsWallpaperFileId } from "../../vps/settings.js";
 
 function createVpsJobId(orderId: string): string {
   // A completed BullMQ job may still exist under its old ID. Each explicit
@@ -207,6 +207,7 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
       }
       const settings = await loadVpsInstallerSettings();
       const newPrice = resolveVpsInstallerPrice(image.price, settings.globalPrice);
+      const wallpaperFileId = resolveVpsWallpaperFileId(settings.globalWallpaperFileId);
       const diff = newPrice - order.price;
       if (diff > 0) {
         const user = await UserModel.findOne({ telegramId: String(ctx.from.id) }).lean();
@@ -223,7 +224,9 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
           imageUrl: imageForFirmware(image, result.preflight.firmware),
           firmware: result.preflight.firmware,
           price: newPrice,
-          wallpaperUrl: resolveVpsWallpaperUrl(settings.globalWallpaperUrl, image.wallpaperUrl) ?? "",
+          wallpaperUrl: wallpaperFileId ? "" : (resolveVpsWallpaperUrl(settings.globalWallpaperUrl, image.wallpaperUrl) ?? ""),
+          wallpaperFileId: wallpaperFileId ?? "",
+          wallpaperFilename: wallpaperFileId ? settings.globalWallpaperFilename : "",
           installChrome: order.installChrome === true,
           status: "PAID",
           currentStep: "queued",
@@ -430,7 +433,8 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
     }
     const installerSettings = await loadVpsInstallerSettings();
     const installerPrice = resolveVpsInstallerPrice(final.image.price, installerSettings.globalPrice);
-    const wallpaperUrl = resolveVpsWallpaperUrl(installerSettings.globalWallpaperUrl, final.image.wallpaperUrl);
+    const wallpaperFileId = resolveVpsWallpaperFileId(installerSettings.globalWallpaperFileId);
+    const wallpaperUrl = wallpaperFileId ? undefined : resolveVpsWallpaperUrl(installerSettings.globalWallpaperUrl, final.image.wallpaperUrl);
     if (user.balance < installerPrice) {
       return void await ctx.reply("💰 Saldo tidak cukup. Harga install: Rp" + installerPrice.toLocaleString("id-ID") + "\nSaldo: Rp" + user.balance.toLocaleString("id-ID"));
     }
@@ -458,6 +462,8 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
       currentStep: finalFailures.length ? "preflight_failed" : "queued",
       progress: finalFailures.length ? 0 : 1,
       wallpaperUrl,
+      wallpaperFileId,
+      wallpaperFilename: wallpaperFileId ? installerSettings.globalWallpaperFilename : undefined,
       logs: finalFailures,
       })) as unknown as VpsInstallOrderRecord;
     } catch (error: unknown) {
