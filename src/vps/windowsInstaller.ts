@@ -35,7 +35,7 @@ export const OS_CATALOG: Readonly<Record<string, VpsOs>> = Object.freeze({
 const runtimeOs = new Map<string, VpsOs>();
 export function registerOs(os: VpsOs): void { if (/^[a-z0-9][a-z0-9_-]{1,31}$/.test(os.key)) runtimeOs.set(os.key, os); }
 export function getOs(key: string): VpsOs | undefined { return runtimeOs.get(key) ?? (Object.hasOwn(OS_CATALOG, key) ? OS_CATALOG[key] : undefined); }
-export const INSTALLER_COMMIT = "6a0a2c9b3c678728fe63bc8bbb0ab82c86717830";
+export const INSTALLER_COMMIT = "b28a76a0cbe90c94910c0f9153143c6cc5b3530e";
 
 export function generatePassword(): string {
     const sets = ["ABCDEFGHJKLMNPQRSTUVWXYZ", "abcdefghijkmnpqrstuvwxyz", "23456789", "!@#%+_-="];
