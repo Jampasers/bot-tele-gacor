@@ -286,7 +286,7 @@ export function checkImageCompatibility(image: { minStorageGB: number; minRamGB:
   return failures;
 }
 
-const REINSTALL_COMMIT = "6a0a2c9b3c678728fe63bc8bbb0ab82c86717830";
+const REINSTALL_COMMIT = "b28a76a0cbe90c94910c0f9153143c6cc5b3530e";
 
 export interface VpsInstallOptions {
   wallpaperPng?: Buffer;
