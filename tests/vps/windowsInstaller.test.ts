@@ -67,7 +67,7 @@ describe("bot-tele Windows installer compatibility", () => {
     expect(remoteScript).toContain("s/^Microsoft Disk Image/raw/i");
     expect(remoteScript).toContain("*.vhd.zst|*.vhdx.zst|*.vhd|*.vhdx");
     expect(remoteScript).toContain("qemu-img info --output=json");
-    expect(remoteScript).toContain("qemu-img convert -p -W -f");
+    expect(remoteScript).toContain("qemu-img convert -p -W -S 4M -m 2 -f");
     expect(remoteScript).toContain('_danka_vhd_path="/reinstall-tmp/danka-windows-source.vdisk"');
     expect(remoteScript).toContain('wget "$img" -O "$_danka_vhd_zst"');
     expect(remoteScript).toContain('zstd -T1 -M128MiB -d -c');
