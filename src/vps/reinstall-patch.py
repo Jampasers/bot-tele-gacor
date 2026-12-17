@@ -789,14 +789,15 @@ if data.count(cloud_size_original_anchor) != 1:
     raise SystemExit("Cloud-image staging-size anchor changed unexpectedly after helper injection")
 data = data.replace(cloud_size_original_anchor, cloud_size_condition, 1)
 
-late_size_anchor = '    elif is_use_cloud_image; then
+late_size_anchor = '    elif is_use_cloud_image ||
+        { [ "$distro" = dd ] && [ "$img_type" = qemu ]; }; then
         installer_part_size="$(get_cloud_image_part_size)"
 '
 if data.count(late_size_anchor) != 1:
     raise SystemExit("Unable to locate the unique cloud-image staging-size call")
 data = data.replace(
     late_size_anchor,
-    '    elif is_use_cloud_image; then\n        [ -n "$installer_part_size" ] || installer_part_size="$(get_cloud_image_part_size)"\n',
+    '    elif is_use_cloud_image ||\n        { [ "$distro" = dd ] && [ "$img_type" = qemu ]; }; then\n        [ -n "$installer_part_size" ] || installer_part_size="$(get_cloud_image_part_size)"\n',
     1,
 )
 
@@ -817,7 +818,8 @@ if data.count(create_part_anchor) != 1:
     raise SystemExit("Unable to locate create_part pre-wipe section")
 data = data.replace(create_part_anchor, create_part_prefix, 1)
 
-mode_anchor = '    if [ "$distro" = "dd" ] && [ "$img_type" = "qemu" ]; then
+mode_anchor = '    elif is_use_cloud_image ||
+        { [ "$distro" = dd ] && [ "$img_type" = qemu ]; }; then
 '
 if data.count(mode_anchor) != 1:
     raise SystemExit("Unable to locate DD QEMU mode selection")
@@ -829,8 +831,10 @@ vhd_mode = '''    if [ "$distro" = "dd" ] && { [ "$img_type" = "vhd" ] || [ "$im
 data = data.replace(mode_anchor, vhd_mode + mode_anchor, 1)
 
 raw_case_anchor = (
-    "        raw)\n"
-    "            # 暂时没用到 raw 格式的云镜像\n"
+    "            raw)\n"
+    "                dd_raw_with_extract\n"
+    "                ;;\n"
+    "            qemu)\n"
 )
 if data.count(raw_case_anchor) != 1:
     raise SystemExit("Unable to locate cloud-image DD dispatch")
