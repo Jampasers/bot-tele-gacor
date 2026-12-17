@@ -1249,22 +1249,61 @@ optimized_dd_raw = r"""dd_raw_with_extract() {
     _danka_dd_started=$(date +%s)
     echo "[DANKA_TIMING] image_stream_write_started=$_danka_dd_started"
 
-    # Windows GS catalog entries are VHD/VHDX containers compressed with Zstandard.
-    # They must be presented to the installer as a virtual disk and converted to
-    # raw sectors before partition probing. DD'ing the VHD container itself leaves
-    # the target without a usable partition table when the VHD is dynamic.
     case "$img" in
         *.vhd.zst|*.vhdx.zst|*.vhd|*.vhdx)
-            _danka_vhd_path="/reinstall-tmp/danka-windows-source.vdisk"
-            mkdir -p "$(dirname "$_danka_vhd_path")"
-            rm -f "$_danka_vhd_path"
+            _danka_vhd_dir="/reinstall-tmp"
+            mkdir -p "$_danka_vhd_dir"
+            _danka_vhd_zst="$_danka_vhd_dir/danka-windows-source.vdisk.zst"
+            _danka_vhd_path="$_danka_vhd_dir/danka-windows-source.vdisk"
+            rm -f "$_danka_vhd_zst" "$_danka_vhd_path"
+
             echo "[PATCH] Windows virtual-disk source detected: $img"
-            echo "[PATCH] Decompressing VHD/VHDX to installer staging storage"
-            if ! (set -o pipefail; wget "$img" -O- | pipe_extract >"$_danka_vhd_path") 2>/tmp/danka-vhd-decompress.err; then
-                cat /tmp/danka-vhd-decompress.err >&2 2>/dev/null || true
-                rm -f "$_danka_vhd_path"
-                error_and_exit "Failed to download/decompress the Windows VHD/VHDX source. The installer staging partition may not have enough free space."
+            echo "[PATCH] Downloading compressed VHD/VHDX to installer staging storage"
+            if ! wget --retry-4 --timeout=20 "$img" -O "$_danka_vhd_zst"; then
+                rm -f "$_danka_vhd_zst" "$_danka_vhd_path"
+                error_and_exit "Failed to download the Windows VHD/VHDX source."
             fi
+
+            _danka_zst_bytes=$(stat -c %s "$_danka_vhd_zst" 2>/dev/null || echo 0)
+            case "$_danka_zst_bytes" in
+                ''|*[!0-9]*) rm -f "$_danka_vhd_zst"; error_and_exit "Cannot determine downloaded Windows VHD/VHDX size." ;;
+            esac
+            if [ "$_danka_zst_bytes" -le 0 ]; then
+                rm -f "$_danka_vhd_zst"
+                error_and_exit "Downloaded Windows VHD/VHDX source is empty."
+            fi
+
+            _danka_vhd_uncompressed_bytes=$(zstd -lv "$_danka_vhd_zst" 2>/tmp/danka-zstd-info.err |
+                sed -n 's/^[[:space:]]*Decompressed Size:[[:space:]]*\([0-9][0-9,]*\).*/\1/p' |
+                tr -d ',' | head -n 1)
+            case "$_danka_vhd_uncompressed_bytes" in
+                ''|*[!0-9]*) 
+                    cat /tmp/danka-zstd-info.err >&2 2>/dev/null || true
+                    rm -f "$_danka_vhd_zst"
+                    error_and_exit "Cannot determine the decompressed Windows VHD/VHDX size from Zstandard metadata."
+                    ;;
+            esac
+
+            _danka_free_bytes=$(df -Pk "$_danka_vhd_dir" | awk 'NR==2 {print $4 * 1024}')
+            case "$_danka_free_bytes" in
+                ''|*[!0-9]*) rm -f "$_danka_vhd_zst"; error_and_exit "Cannot determine free space on installer staging storage." ;;
+            esac
+            # Keep room for the compressed source and a safety margin while
+            # materializing the decompressed virtual disk.
+            _danka_required_bytes=$((_danka_vhd_uncompressed_bytes + 268435456))
+            if [ "$_danka_free_bytes" -lt "$_danka_required_bytes" ]; then
+                rm -f "$_danka_vhd_zst"
+                error_and_exit "Installer staging storage is too small for the decompressed Windows VHD/VHDX. Required at least $_danka_required_bytes bytes, available $_danka_free_bytes bytes."
+            fi
+
+            echo "[PATCH] VHD compressed=$_danka_zst_bytes decompressed=$_danka_vhd_uncompressed_bytes free=$_danka_free_bytes"
+            echo "[PATCH] Decompressing VHD/VHDX with bounded memory"
+            if ! zstd -T1 -M128MiB -d -c "$_danka_vhd_zst" >"$_danka_vhd_path" 2>/tmp/danka-vhd-decompress.err; then
+                cat /tmp/danka-vhd-decompress.err >&2 2>/dev/null || true
+                rm -f "$_danka_vhd_zst" "$_danka_vhd_path"
+                error_and_exit "Failed to decompress the Windows VHD/VHDX source. The Zstandard frame may require more memory than this installer allows."
+            fi
+            rm -f "$_danka_vhd_zst"
 
             if [ ! -s "$_danka_vhd_path" ]; then
                 rm -f "$_danka_vhd_path"
@@ -1309,7 +1348,6 @@ optimized_dd_raw = r"""dd_raw_with_extract() {
             echo "[PATCH] Windows VHD/VHDX conversion complete"
             ;;
         *)
-            # Non-container images keep the original streaming DD path.
             if ! (set -o pipefail; wget "$img" -O- | pipe_extract | dd of=/dev/$xda bs=4M) 2>/tmp/dd_stderr; then
                 if grep -iq 'No space' /tmp/dd_stderr; then
                     apk add parted
@@ -1338,6 +1376,7 @@ optimized_dd_raw = r"""dd_raw_with_extract() {
     _danka_dd_elapsed=$((_danka_dd_finished - _danka_dd_started))
     echo "[DANKA_TIMING] image_stream_write_finished=$_danka_dd_finished elapsed_seconds=$_danka_dd_elapsed"
 }"""
+
 
 patched_trans = replace_shell_function(patched_trans, "dd_raw_with_extract", optimized_dd_raw)
 
