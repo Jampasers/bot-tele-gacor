@@ -125,6 +125,7 @@ describe("bot-tele Windows installer compatibility", () => {
         remoteScript = input.stdin ?? "";
         return { code: 0, output: "__VPS_REBOOT_SCHEDULED__" };
       },
+      tcp: async () => false,
     });
     expect(result).toBe("scheduled");
     expect(remoteScript).toContain("test -f");
