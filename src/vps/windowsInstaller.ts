@@ -1338,7 +1338,7 @@ optimized_dd_raw = r"""dd_raw_with_extract() {
 
             echo "[PATCH] QEMU format=$_danka_image_format virtual_size=$_danka_virtual_bytes target_size=$_danka_target_bytes"
             echo "[PATCH] Converting virtual disk to raw sectors on /dev/$xda"
-            if ! qemu-img convert -p -W -f "$_danka_image_format" -O raw "$_danka_vhd_path" "/dev/$xda" 2>/tmp/danka-vhd-convert.err; then
+            if ! qemu-img convert -p -W -S 4M -m 2 -f "$_danka_image_format" -O raw "$_danka_vhd_path" "/dev/$xda" 2>/tmp/danka-vhd-convert.err; then
                 cat /tmp/danka-vhd-convert.err >&2 2>/dev/null || true
                 rm -f "$_danka_vhd_path"
                 error_and_exit "QEMU failed to convert the Windows VHD/VHDX onto the VPS target disk."
