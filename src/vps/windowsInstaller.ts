@@ -1274,7 +1274,7 @@ optimized_dd_raw = r"""dd_raw_with_extract() {
             fi
 
             _danka_vhd_uncompressed_bytes=$(zstd -lv "$_danka_vhd_zst" 2>/tmp/danka-zstd-info.err |
-                sed -n 's/^[[:space:]]*Decompressed Size:[[:space:]]*\([0-9][0-9,]*\).*/\1/p' |
+                sed -n 's/^[[:space:]]*Decompressed Size:[[:space:]]*\([0-9][0-9,]*\).*/\\1/p' |
                 tr -d ',' | head -n 1)
             case "$_danka_vhd_uncompressed_bytes" in
                 ''|*[!0-9]*) 
