@@ -1259,7 +1259,7 @@ optimized_dd_raw = r"""dd_raw_with_extract() {
 
             echo "[PATCH] Windows virtual-disk source detected: $img"
             echo "[PATCH] Downloading compressed VHD/VHDX to installer staging storage"
-            if ! wget --retry-4 --timeout=20 "$img" -O "$_danka_vhd_zst"; then
+            if ! wget "$img" -O "$_danka_vhd_zst"; then
                 rm -f "$_danka_vhd_zst" "$_danka_vhd_path"
                 error_and_exit "Failed to download the Windows VHD/VHDX source."
             fi
