@@ -1474,12 +1474,33 @@ if ! mkdir "$state/reboot-requested" 2>/dev/null; then
   if [ -f "$state/reboot-failed" ]; then echo __VPS_REBOOT_FAILED__; else echo __VPS_REBOOT_ALREADY__; fi
   exit 0
 fi
-if (sleep 2 && reboot) >/dev/null 2>&1 & then echo __VPS_REBOOT_SCHEDULED__;
-elif shutdown -r +1; then echo __VPS_REBOOT_SCHEDULED__;
-else touch "$state/reboot-failed"; echo __VPS_REBOOT_FAILED__; exit 1; fi
+
+# Report scheduled only after a real reboot command has been queued.
+nohup sh -c '
+  sleep 2
+  sync
+  if command -v systemctl >/dev/null 2>&1; then
+    systemctl reboot
+  elif [ -x /sbin/reboot ]; then
+    /sbin/reboot
+  else
+    reboot
+  fi
+' >/tmp/bot-tele-reboot.log 2>&1 &
+echo $! >"$state/reboot-pid"
+echo __VPS_REBOOT_SCHEDULED__
 `;
     const result = await (deps.ssh ?? executeSsh)({ ip: input.ip, password: input.password, username: input.username ?? "root", command: input.username && input.username !== "root" ? "sudo -n bash -s" : "bash -s", stdin: script, timeoutMs: 20_000, mutation: true }, signal);
-    if (result.code === 0 && result.output.includes("__VPS_REBOOT_SCHEDULED__")) return "scheduled";
+    if (result.code === 0 && result.output.includes("__VPS_REBOOT_SCHEDULED__")) {
+        const deadline = Date.now() + 20_000;
+        while (Date.now() < deadline) {
+            if (signal?.aborted) throw new InstallerError("cancelled");
+            await new Promise((resolve) => setTimeout(resolve, 2_000));
+            const tcp = await (deps.tcp ?? checkTcpPort)(input.ip, 22, signal);
+            if (!tcp) return "scheduled";
+        }
+        return "failed";
+    }
     if (result.code === 0 && result.output.includes("__VPS_REBOOT_ALREADY__")) return "already_scheduled";
     return "failed";
 }
