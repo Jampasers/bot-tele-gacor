@@ -1255,7 +1255,7 @@ optimized_dd_raw = r"""dd_raw_with_extract() {
     # the target without a usable partition table when the VHD is dynamic.
     case "$img" in
         *.vhd.zst|*.vhdx.zst|*.vhd|*.vhdx)
-            _danka_vhd_path="${tmp:-/reinstall-tmp}/danka-windows-source.vdisk"
+            _danka_vhd_path="/reinstall-tmp/danka-windows-source.vdisk"
             mkdir -p "$(dirname "$_danka_vhd_path")"
             rm -f "$_danka_vhd_path"
             echo "[PATCH] Windows virtual-disk source detected: $img"
