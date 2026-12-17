@@ -1276,8 +1276,8 @@ optimized_dd_raw = r"""dd_raw_with_extract() {
                 error_and_exit "QEMU could not open the Windows VHD/VHDX container."
             }
 
-            _danka_image_format=$(printf '%s\n' "$_danka_qemu_info" | sed -n 's/^[[:space:]]*"format":[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)
-            _danka_virtual_bytes=$(printf '%s\n' "$_danka_qemu_info" | sed -n 's/^[[:space:]]*"virtual-size":[[:space:]]*\([0-9][0-9]*\).*/\1/p' | head -n 1)
+            _danka_image_format=$(printf '%s\n' "$_danka_qemu_info" | sed -n 's/^[[:space:]]*"format":[[:space:]]*"\([^"]*\)".*/\\1/p' | head -n 1)
+            _danka_virtual_bytes=$(printf '%s\n' "$_danka_qemu_info" | sed -n 's/^[[:space:]]*"virtual-size":[[:space:]]*\([0-9][0-9]*\).*/\\1/p' | head -n 1)
             case "$_danka_image_format" in
                 vpc) _danka_expected_ext="vhd" ;;
                 vhdx) _danka_expected_ext="vhdx" ;;
