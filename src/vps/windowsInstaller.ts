@@ -609,7 +609,11 @@ fi
 echo "[PATCH] Chrome package preloaded (${chromeAssetName}): $chrome_size bytes"
 ` : ""}
 COMMIT=${quote(INSTALLER_COMMIT)}
-curl --connect-timeout 20 --max-time 180 -fLo /root/reinstall.sh "https://raw.githubusercontent.com/bin456789/reinstall/$COMMIT/reinstall.sh"
+if ! curl --connect-timeout 20 --max-time 180 -fLo /root/reinstall.sh "https://raw.githubusercontent.com/bin456789/reinstall/$COMMIT/reinstall.sh"; then
+    echo "[PATCH] Pinned reinstall commit $COMMIT is unavailable; falling back to upstream main"
+    COMMIT=main
+    curl --connect-timeout 20 --max-time 180 -fLo /root/reinstall.sh "https://raw.githubusercontent.com/bin456789/reinstall/main/reinstall.sh"
+fi
 sed -i "/^confhome=/s|/main$|/$COMMIT|" /root/reinstall.sh
 sed -i "/^confhome_cn=/s|/main$|/$COMMIT|" /root/reinstall.sh
 sed -i 's/command curl --insecure /command curl /' /root/reinstall.sh
