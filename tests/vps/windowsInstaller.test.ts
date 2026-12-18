@@ -78,6 +78,12 @@ describe("bot-tele Windows installer compatibility", () => {
     expect(remoteScript).not.toMatch(/\n    (?:rdp_task_bat_code|setup_complete_bootstrap_code) = r'''/);
     expect(remoteScript).not.toContain('"Script"="C:\\\\windows-fix-rdp.bat"');
     expect(remoteScript).toContain("bot-tele-password-ready");
+    expect(remoteScript).toContain("bot-tele RDP service is running; continuing first-boot setup");
+    expect(remoteScript).not.toContain("BOT_TELE_WAIT_SETUP");
+    expect(remoteScript).toContain("BOT_TELE_RDP_TRY");
+    expect(remoteScript.indexOf("fDenyTSConnections") < remoteScript.indexOf("windows-set-admin-password.bat")).toBe(true);
+    expect(remoteScript).toContain("sc config TermService start= auto");
+    expect(remoteScript).toContain('netsh advfirewall firewall add rule name="Allow-RDP-TCP"');
     expect(remoteScript).toContain("--target-disk '/dev/vda'");
     const password = "MockWindowsPassword123!";
     expect(remoteScript).toContain("--password '" + password + "'");
