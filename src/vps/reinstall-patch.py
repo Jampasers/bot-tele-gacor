@@ -214,6 +214,12 @@ try:
 except (ET.ParseError, OSError, ValueError):
     root = ET.Element(tag("unattend"))
 
+def set_value(parent, name, value):
+    for child in list(parent):
+        if child.tag == tag(name):
+            parent.remove(child)
+    ET.SubElement(parent, tag(name)).text = value
+
 specialize = None
 for node in root.findall(tag("settings")):
     if node.get("pass") == "specialize":
@@ -239,7 +245,7 @@ set_value(specialize_international, "InputLocale", "0409:00000409")
 set_value(specialize_international, "SystemLocale", "en-US")
 set_value(specialize_international, "UILanguage", "en-US")
 set_value(specialize_international, "UILanguageFallback", "en-US")
-set_value(specialize_international, "UserLocale", "id-ID")
+set_value(specialize_international, "UserLocale", "en-US")
 
 settings = None
 for node in root.findall(tag("settings")):
@@ -261,17 +267,12 @@ def get_component(name):
         "versionScope": "nonSxS",
     })
 
-def set_value(parent, name, value):
-    for child in list(parent):
-        if child.tag == tag(name):
-            parent.remove(child)
-    ET.SubElement(parent, tag(name)).text = value
-
 international = get_component("Microsoft-Windows-International-Core")
 set_value(international, "InputLocale", "0409:00000409")
 set_value(international, "SystemLocale", "en-US")
 set_value(international, "UILanguage", "en-US")
-set_value(international, "UserLocale", "id-ID")
+set_value(international, "UILanguageFallback", "en-US")
+set_value(international, "UserLocale", "en-US")
 
 shell = get_component("Microsoft-Windows-Shell-Setup")
 oobe = shell.find(tag("OOBE"))
@@ -282,6 +283,7 @@ set_value(oobe, "HideLocalAccountScreen", "true")
 set_value(oobe, "HideWirelessSetupInOOBE", "true")
 set_value(oobe, "HideOEMRegistrationScreen", "true")
 set_value(oobe, "HideOnlineAccountScreens", "true")
+set_value(oobe, "ProtectYourPC", "3")
 set_value(oobe, "SkipMachineOOBE", "true")
 set_value(oobe, "SkipUserOOBE", "true")
 
@@ -293,7 +295,7 @@ nested = os.path.join(os.path.dirname(path), "Unattend", "Unattend.xml")
 if os.path.normcase(nested) != os.path.normcase(path):
     os.makedirs(os.path.dirname(nested), exist_ok=True)
     ET.ElementTree(root).write(nested, encoding="utf-8", xml_declaration=True)
-print("Danka OOBE answer file configured: UI=en-US, keyboard=US, region=id-ID, OOBE=skipped")
+print("Danka OOBE answer file configured: UI=en-US, keyboard=US, region=en-US, OOBE=skipped")
 EOF_DANKA_UNATTEND
     unix2dos "$_danka_unattend" 2>/dev/null || true
 
@@ -304,6 +306,19 @@ EOF_DANKA_UNATTEND
     cat > "$_danka_oobe_xml" <<EOF_DANKA_DIRECT_OOBE
 <?xml version="1.0" encoding="utf-8"?>
 <unattend xmlns="urn:schemas-microsoft-com:unattend">
+  <settings pass="specialize">
+    <component name="Microsoft-Windows-International-Core" processorArchitecture="$_danka_arch" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
+      <InputLocale>0409:00000409</InputLocale>
+      <SystemLocale>en-US</SystemLocale>
+      <UILanguage>en-US</UILanguage>
+      <UILanguageFallback>en-US</UILanguageFallback>
+      <UserLocale>en-US</UserLocale>
+    </component>
+    <component name="Microsoft-Windows-Shell-Setup" processorArchitecture="$_danka_arch" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
+      <ComputerName>*</ComputerName>
+      <TimeZone>UTC</TimeZone>
+    </component>
+  </settings>
   <settings pass="oobeSystem">
     <component name="Microsoft-Windows-International-Core" processorArchitecture="$_danka_arch" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
       <InputLocale>0409:00000409</InputLocale>
@@ -319,9 +334,11 @@ EOF_DANKA_UNATTEND
         <HideOEMRegistrationScreen>true</HideOEMRegistrationScreen>
         <HideOnlineAccountScreens>true</HideOnlineAccountScreens>
         <HideWirelessSetupInOOBE>true</HideWirelessSetupInOOBE>
+        <ProtectYourPC>3</ProtectYourPC>
         <SkipMachineOOBE>true</SkipMachineOOBE>
         <SkipUserOOBE>true</SkipUserOOBE>
       </OOBE>
+      <TimeZone>UTC</TimeZone>
     </component>
   </settings>
 </unattend>
@@ -724,7 +741,12 @@ system_gate = r'''    # Keep RDP available from the first Windows boot.
 "fEnableWddmDriver"=dword:00000000
 "fQueryUserConfigFromLocalMachine"=dword:00000001
 
-[\\Microsoft\\Windows\\CurrentVersion\\Setup\\OOBE]
+[\Microsoft\Windows\CurrentVersion\OOBE]
+"BypassNRO"=dword:00000001
+
+[\Microsoft\Windows\CurrentVersion\Setup]
+
+[\Microsoft\Windows\CurrentVersion\Setup\OOBE]
 "SkipMachineOOBE"=dword:00000001
 "SkipUserOOBE"=dword:00000001
 "HideEULAPage"=dword:00000001
@@ -733,7 +755,9 @@ system_gate = r'''    # Keep RDP available from the first Windows boot.
 "HideWirelessSetupInOOBE"=dword:00000001
 "ProtectYourPC"=dword:00000003
 
-[\\Policies\\Microsoft\\Windows\\OOBE]
+[\Policies\Microsoft\Windows]
+
+[\Policies\Microsoft\Windows\OOBE]
 "HideEULAPage"=dword:00000001
 "HideOEMRegistrationScreen"=dword:00000001
 "HideOnlineAccountScreens"=dword:00000001
@@ -823,9 +847,9 @@ PY_DANKA_ZSTD_SIZE
 }
 '''
 
-cloud_size_original_anchor = 'get_cloud_image_part_size() {
+cloud_size_original_anchor = '''get_cloud_image_part_size() {
     # 7
-'
+'''
 if data.count(cloud_size_original_anchor) != 1:
     raise SystemExit("Unable to locate the unique cloud-image staging-size function")
 data = data.replace(
@@ -858,9 +882,9 @@ if data.count(cloud_size_original_anchor) != 1:
     raise SystemExit("Cloud-image staging-size anchor changed unexpectedly after helper injection")
 data = data.replace(cloud_size_original_anchor, cloud_size_condition, 1)
 
-late_size_anchor = '    elif is_use_cloud_image; then
+late_size_anchor = '''    elif is_use_cloud_image; then
         installer_part_size="$(get_cloud_image_part_size)"
-'
+'''
 if data.count(late_size_anchor) != 1:
     raise SystemExit("Unable to locate the unique cloud-image staging-size call")
 data = data.replace(
@@ -869,10 +893,10 @@ data = data.replace(
     1,
 )
 
-create_part_anchor = 'create_part() {
+create_part_anchor = '''create_part() {
     # 除了 dd 都会用到
     info "Create Part"
-'
+'''
 create_part_prefix = '''create_part() {
     # 除了 dd 都会用到
     info "Create Part"
@@ -886,8 +910,8 @@ if data.count(create_part_anchor) != 1:
     raise SystemExit("Unable to locate create_part pre-wipe section")
 data = data.replace(create_part_anchor, create_part_prefix, 1)
 
-mode_anchor = '    if [ "$distro" = "dd" ] && [ "$img_type" = "qemu" ]; then
-'
+mode_anchor = '''    if [ "$distro" = "dd" ] && [ "$img_type" = "qemu" ]; then
+'''
 if data.count(mode_anchor) != 1:
     raise SystemExit("Unable to locate DD QEMU mode selection")
 vhd_mode = '''    if [ "$distro" = "dd" ] && { [ "$img_type" = "vhd" ] || [ "$img_type" = "vhdx" ]; }; then

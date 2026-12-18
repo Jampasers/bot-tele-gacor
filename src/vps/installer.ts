@@ -393,6 +393,7 @@ export async function installVps(orderId: string, report: (progress: number, ste
           target.password ?? "",
           installerPassword,
           Buffer.from(installerPassword, "utf8").toString("base64"),
+          Buffer.from(`${installerPassword}AdministratorPassword`, "utf16le").toString("base64"),
         ]).slice(-8_000);
         const exitCode = getRemoteCommandExitCode(message);
         if (exitCode !== undefined) return { code: exitCode, output: message };

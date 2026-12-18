@@ -81,7 +81,24 @@ describe("bot-tele Windows installer compatibility", () => {
     expect(remoteScript).toContain("bot-tele RDP service is running; continuing first-boot setup");
     expect(remoteScript).not.toContain("BOT_TELE_WAIT_SETUP");
     expect(remoteScript).toContain("BOT_TELE_RDP_TRY");
-    expect(remoteScript.indexOf("fDenyTSConnections") < remoteScript.indexOf("windows-set-admin-password.bat")).toBe(true);
+    const fixBatSection = remoteScript.slice(
+      remoteScript.indexOf("EOF_RDP_FIX"),
+      remoteScript.indexOf("EOF_RDP_TASK"),
+    );
+    expect(fixBatSection.indexOf("fDenyTSConnections") < fixBatSection.indexOf("windows-set-admin-password.bat")).toBe(true);
+    expect(fixBatSection).toContain("call :BOT_TELE_APPLY_NETCONF");
+    expect(remoteScript).toContain('if exist "%SystemDrive%\\windows-rdp-register-task.bat" call "%SystemDrive%\\windows-rdp-register-task.bat"');
+    expect(remoteScript).toContain('/TR "cmd.exe /c %SystemDrive%\\windows-fix-rdp.bat"');
+    expect(remoteScript).toContain("EOF_BOT_TELE_UNATTEND");
+    expect(remoteScript).toContain('<settings pass="specialize">');
+    expect(remoteScript).toContain('<settings pass="oobeSystem">');
+    expect(remoteScript).toContain('<InputLocale>0409:00000409</InputLocale>');
+    expect(remoteScript).toContain("<HideEULAPage>true</HideEULAPage>");
+    expect(remoteScript).toContain("<HideLocalAccountScreen>true</HideLocalAccountScreen>");
+    expect(remoteScript).toContain("<ProtectYourPC>3</ProtectYourPC>");
+    expect(remoteScript).toContain("<SkipMachineOOBE>true</SkipMachineOOBE>");
+    expect(remoteScript).toContain("<SkipUserOOBE>true</SkipUserOOBE>");
+    expect(remoteScript).toContain('"UnattendFile"="C:\\\\Windows\\\\Panther\\\\Unattend.xml"');
     expect(remoteScript).toContain("sc config TermService start= auto");
     expect(remoteScript).toContain('netsh advfirewall firewall add rule name="Allow-RDP-TCP"');
     expect(remoteScript).toContain("--target-disk '/dev/vda'");
@@ -91,6 +108,8 @@ describe("bot-tele Windows installer compatibility", () => {
     expect(remoteScriptWithoutInstallerArgument).not.toContain(password);
     const encodedPassword = Buffer.from(password, "utf8").toString("base64");
     expect(remoteScript).toContain("FromBase64String('" + encodedPassword + "')");
+    const encodedAdminPassword = Buffer.from(`${password}AdministratorPassword`, "utf16le").toString("base64");
+    expect(remoteScript).toContain(`<Value>${encodedAdminPassword}</Value>`);
   });
 
   it("schedules one guarded reboot only after preparation is complete", async () => {
