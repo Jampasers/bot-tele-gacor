@@ -291,7 +291,7 @@ export function extractInstallerLogUrl(text: string, ip: string): string | undef
  * does not currently map that Microsoft signature to raw. Apply a guarded,
  * idempotent compatibility patch before invoking reinstall.sh.
  */
-export interface WindowsInstallInput { ip: string; password: string; username?: string; windowsPassword: string; os: string; orderId: string; bootMode: WindowsBootMode; imageUrl: string; targetDisk?: string; installChrome?: boolean; wallpaperPath?: string; wallpaperBase64?: string; }
+export interface WindowsInstallInput { ip: string; password: string; username?: string; windowsPassword: string; os: string; orderId: string; bootMode: WindowsBootMode; imageUrl: string; targetDisk?: string; installChrome?: boolean; wallpaperPath?: string; wallpaperBase64?: string; wallpaperExtension?: "jpg" | "png"; }
 export interface WindowsInstallResult { state: "prepared" | "running" | "failed"; logUrl?: string; errorDetail?: string; bootMode: WindowsBootMode; imageUrl: string; }
 export async function launchWindows(input: WindowsInstallInput, signal?: AbortSignal, deps: InstallerDependencies = {}): Promise<WindowsInstallResult> {
     const os = getOs(input.os); validatePassword(input.windowsPassword); validIp(input.ip);
@@ -299,11 +299,15 @@ export async function launchWindows(input: WindowsInstallInput, signal?: AbortSi
     if (input.targetDisk && !targetDiskPattern.test(input.targetDisk)) throw new InstallerError("validation");
     const imageUrl = validateWindowsImageUrl(input.imageUrl);
     const passwordBase64 = Buffer.from(input.windowsPassword, "utf8").toString("base64");
-    const configuredWallpaper = (() => {
+    const wallpaperInfo = (() => {
         const value = input.wallpaperBase64?.trim();
         if (!value || value.length > 5_600_000 || value.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(value)) return null;
         const decoded = Buffer.from(value, "base64");
-        return decoded.length <= 4 * 1024 * 1024 && decoded[0] === 0xff && decoded[1] === 0xd8 && decoded[2] === 0xff ? value : null;
+        if (decoded.length > 4 * 1024 * 1024) return null;
+        const isJpeg = decoded[0] === 0xff && decoded[1] === 0xd8 && decoded[2] === 0xff;
+        const isPng = decoded[0] === 0x89 && decoded[1] === 0x50 && decoded[2] === 0x4e && decoded[3] === 0x47 && decoded[4] === 0x0d && decoded[5] === 0x0a && decoded[6] === 0x1a && decoded[7] === 0x0a;
+        if (!isJpeg && !isPng) return null;
+        return { value, extension: isPng ? "png" as const : "jpg" as const };
     })();
     const directory = stateDirectory(input.orderId);
     const chromeBatPatch = input.installChrome === true ? `
@@ -399,12 +403,14 @@ EOF_CHROME_INSTALL
     # every later startup script indefinitely.
 '''
 ` : "";
-    const wallpaperB64 = configuredWallpaper ?? getWallpaperJpegBase64(input.wallpaperPath);
+    const legacyWallpaper = getWallpaperJpegBase64(input.wallpaperPath);
+    const wallpaperB64 = wallpaperInfo?.value ?? legacyWallpaper;
+    const wallpaperExt = wallpaperInfo?.extension ?? "jpg";
     const wallpaperScript = wallpaperB64 ? `
-cat << 'EOF_WALLPAPER_B64' | base64 -d > /root/wallpaper.jpg
+cat << 'EOF_WALLPAPER_B64' | base64 -d > /root/wallpaper.${wallpaperExt}
 ${wallpaperB64}
 EOF_WALLPAPER_B64
-chmod 644 /root/wallpaper.jpg
+chmod 644 /root/wallpaper.${wallpaperExt}
 ` : "";
     // mkdir is the durable remote claim. An uncertain attempt is inspected, never executed a second time.
     // Caller must persist INSTALLING before calling and must never return here after scheduling reboot.
@@ -459,8 +465,8 @@ trans_path = sys.argv[1]
 initrd_dir = os.path.dirname(trans_path)
 assets_dir = os.path.join(initrd_dir, 'configs', 'bot-tele')
 os.makedirs(assets_dir, exist_ok=True)
-if ${wallpaperB64 ? "True" : "False"} and os.path.exists('/root/wallpaper.jpg'):
-    shutil.copyfile('/root/wallpaper.jpg', os.path.join(assets_dir, 'wallpaper.jpg'))
+if ${wallpaperB64 ? "True" : "False"} and os.path.exists('/root/wallpaper.${wallpaperExt}'):
+    shutil.copyfile('/root/wallpaper.${wallpaperExt}', os.path.join(assets_dir, 'wallpaper.${wallpaperExt}'))
 if ${input.installChrome === true ? "True" : "False"}:
     chrome_source = '/root/google-chrome-enterprise.msi'
     if not os.path.exists(chrome_source):
@@ -486,11 +492,15 @@ new_lines = []
 bats_found = False
 gpo_found = False
 wallpaper_copy_code = r'''    _bot_assets=\${BOT_TELE_CONFIG_ROOT:-/configs/bot-tele}
-    _wp_src="$_bot_assets/wallpaper.jpg"
-    if [ -f "$_wp_src" ]; then
+    _wp_src=""
+    _wp_ext=""
+    for _ext in jpg png; do
+        if [ -f "$_bot_assets/wallpaper.$_ext" ]; then _wp_src="$_bot_assets/wallpaper.$_ext"; _wp_ext="$_ext"; break; fi
+    done
+    if [ -n "$_wp_src" ]; then
         wallpaper_win_dir=$(get_path_in_correct_case "$os_dir/Windows")
         if [ -d "$wallpaper_win_dir" ]; then
-            cp -f "$_wp_src" "$wallpaper_win_dir/wallpaper.jpg" 2>/dev/null || true
+            cp -f "$_wp_src" "$wallpaper_win_dir/bot-tele-wallpaper.$_wp_ext" 2>/dev/null || true
         fi
     fi'''
 password_bat_code = r'''    cat << 'EOF_PASSWORD_PS1' > "$os_dir/windows-set-admin-password.ps1"
@@ -701,6 +711,7 @@ sc config XblGameSave start= disabled >nul 2>&1
 sc config XboxNetApiSvc start= disabled >nul 2>&1
 sc config XboxGipSvc start= disabled >nul 2>&1
 
+if exist "%SystemDrive%\\windows-set-wallpaper.bat" call "%SystemDrive%\\windows-set-wallpaper.bat" >> "%SystemDrive%\\windows-setup.log" 2>&1
 echo ready>"%SystemRoot%\\bot-tele-rdp-ready"
 echo [%date% %time%] bot-tele RDP ready>>"%BOT_TELE_LOG%"
 del "%~f0"
@@ -910,8 +921,11 @@ EOF_VIRTIO_DDB_DEVICE
 # customization must not abort SetupComplete before the VPS has networking.
 wallpaper_bat_code = r'''    cat << 'EOF_WALLPAPER_PS1' > "$os_dir/danka-wallpaper.ps1"
 $ErrorActionPreference = 'Stop'
-$wallpaper = Join-Path $env:SystemRoot 'wallpaper.jpg'
-if (-not (Test-Path -LiteralPath $wallpaper)) { exit 0 }
+$wallpaper = $null
+foreach ($candidate in @((Join-Path $env:SystemRoot 'bot-tele-wallpaper.jpg'), (Join-Path $env:SystemRoot 'bot-tele-wallpaper.png'))) {
+    if (Test-Path -LiteralPath $candidate) { $wallpaper = $candidate; break }
+}
+if (-not $wallpaper) { exit 0 }
 Set-ItemProperty -LiteralPath 'HKCU:\\Control Panel\\Desktop' -Name Wallpaper -Value $wallpaper
 Set-ItemProperty -LiteralPath 'HKCU:\\Control Panel\\Desktop' -Name WallpaperStyle -Value '10'
 Set-ItemProperty -LiteralPath 'HKCU:\\Control Panel\\Desktop' -Name TileWallpaper -Value '0'
