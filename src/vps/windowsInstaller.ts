@@ -618,28 +618,30 @@ sed -i "/^confhome=/s|/main$|/$COMMIT|" /root/reinstall.sh
 sed -i "/^confhome_cn=/s|/main$|/$COMMIT|" /root/reinstall.sh
 sed -i 's/command curl --insecure /command curl /' /root/reinstall.sh
 chmod 700 /root/reinstall.sh
-${input.os === "windows2016" ? String.raw`
-# Server 2016: reinstall.sh validates the decompressed image type before trans.sh exists.
-# file(1) reports the VHD as "Microsoft"; normalize only this OS to the accepted raw type.
-python3 - <<'EOF_PATCH_2016'
+python3 - <<'EOF_PATCH_MICROSOFT_VHD'
 from pathlib import Path
+
 p = Path('/root/reinstall.sh')
 s = p.read_text(encoding='utf-8')
 
-# Patch the exact rule inside fix_file_type(). Use chr(92) so the generated
-# Python itself cannot lose the shell line-continuation backslash.
 needle = "-e 's/^Zstandard/zstd/i' " + chr(92)
 rule = "-e 's/^Microsoft.*/raw/i' " + chr(92)
+
 if rule not in s:
     if s.count(needle) != 1:
-        raise SystemExit('Server 2016 reinstall.sh type anchor changed; refusing unsafe patch')
+        raise SystemExit('reinstall.sh type-normalization anchor changed; refusing unsafe patch')
     s = s.replace(needle, rule + chr(10) + needle, 1)
     p.write_text(s, encoding='utf-8')
-    print('[PATCH] Windows Server 2016: Microsoft image type normalized to raw')
+    print('[PATCH] Microsoft VHD signature normalized to raw')
 else:
-    print('[PATCH] Windows Server 2016: image type patch already present')
-EOF_PATCH_2016
-` : ""}
+    print('[PATCH] Microsoft VHD signature rule already present')
+
+verify = "-e 's/^Microsoft.*/raw/i' " + chr(92)
+if verify not in p.read_text(encoding='utf-8'):
+    raise SystemExit('Microsoft VHD type rule was not installed in reinstall.sh')
+print('[PATCH] Verified Microsoft VHD type rule in reinstall.sh')
+EOF_PATCH_MICROSOFT_VHD
+
 ${wallpaperScript}
 cat << 'EOF_PATCH_PY' > /root/patch_trans.py
 import hashlib
