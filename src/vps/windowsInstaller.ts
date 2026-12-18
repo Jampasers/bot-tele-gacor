@@ -1577,20 +1577,7 @@ if not bats_found or not gpo_found:
 
 patched_trans = '\\n'.join(new_lines) + '\\n'
 
-# Windows Server 2016 has a Microsoft VHD signature after Zstandard decompression.
-# Upstream file(1) reports it as "microsoft", while reinstall accepts "raw".
-# Keep this compatibility fix isolated to Server 2016; Server 2012 R2 stays unchanged.
-if os.environ.get("DANKA_WINDOWS_OS") == "windows2016":
-    image_format = os.environ.get("DANKA_WINDOWS_IMAGE_FORMAT", "raw")
-    if image_format not in ("raw", "vhdx"):
-        raise SystemExit("Server 2016 image format is invalid")
-    microsoft_vhd_type = f"-e 's/^Microsoft.*/{image_format}/i' \\"
-    zstd_type_rule = "-e 's/^Zstandard/zstd/i' \\\"
-    if patched_trans.count(zstd_type_rule) != 1:
-        raise SystemExit("Server 2016 image-type patch anchor changed; refusing unsafe patch")
-    patched_trans = patched_trans.replace(zstd_type_rule, microsoft_vhd_type + "\\n        " + zstd_type_rule, 1)
-    print("[PATCH] Windows Server 2016: Microsoft VHD signature normalized to raw")
-
+# Image-type compatibility is patched in reinstall.sh before trans.sh is generated.
 # Optimize the raw Windows image stream without buffering the compressed image in RAM.
 # XZ/Zstandard can use at most two decoder threads when the archive contains
 # independent blocks; single-block archives safely fall back to one active worker.
