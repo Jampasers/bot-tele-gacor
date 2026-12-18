@@ -97,16 +97,27 @@ else:
     international_winpe.remove(setup_ui)
 international_winpe.insert(0, setup_ui)
 set_value(setup_ui, "UILanguage", "en-US")
+set_value(setup_ui, "WillShowUI", "Never")
 set_value(international_winpe, "InputLocale", "0409:00000409")
 set_value(international_winpe, "SystemLocale", "en-US")
 set_value(international_winpe, "UILanguage", "en-US")
+set_value(international_winpe, "UILanguageFallback", "en-US")
 set_value(international_winpe, "UserLocale", "id-ID")
+
+specialize = get_settings("specialize")
+international_specialize = get_component(specialize, "Microsoft-Windows-International-Core", architecture)
+set_value(international_specialize, "InputLocale", "0409:00000409")
+set_value(international_specialize, "SystemLocale", "en-US")
+set_value(international_specialize, "UILanguage", "en-US")
+set_value(international_specialize, "UILanguageFallback", "en-US")
+set_value(international_specialize, "UserLocale", "id-ID")
 
 oobe_system = get_settings("oobeSystem")
 international = get_component(oobe_system, "Microsoft-Windows-International-Core", architecture)
 set_value(international, "InputLocale", "0409:00000409")
 set_value(international, "SystemLocale", "en-US")
 set_value(international, "UILanguage", "en-US")
+set_value(international, "UILanguageFallback", "en-US")
 set_value(international, "UserLocale", "id-ID")
 
 shell = get_component(oobe_system, "Microsoft-Windows-Shell-Setup", architecture)
@@ -115,10 +126,10 @@ if oobe is None:
     oobe = ET.SubElement(shell, tag("OOBE"))
 for name in ("HideEULAPage", "HideLocalAccountScreen", "HideWirelessSetupInOOBE", "HideOEMRegistrationScreen", "HideOnlineAccountScreens"):
     set_value(oobe, name, "true")
-# The individual International-Core settings configure the language/region/keyboard pages.
-# Remove legacy SkipMachineOOBE flags; Microsoft recommends configuring each OOBE page directly.
-remove_value(oobe, "SkipMachineOOBE")
-remove_value(oobe, "SkipUserOOBE")
+# This installer is non-interactive. Skip the first-run OOBE flow entirely so
+# Windows cannot stop on language/region/keyboard selection.
+set_value(oobe, "SkipMachineOOBE", "true")
+set_value(oobe, "SkipUserOOBE", "true")
 
 # Keep International-Core before Shell-Setup within the oobeSystem pass.
 oobe_system.remove(international)
@@ -129,16 +140,18 @@ for element, name, expected in (
     (international_winpe, "InputLocale", "0409:00000409"),
     (international_winpe, "SystemLocale", "en-US"),
     (international_winpe, "UILanguage", "en-US"),
+    (international_winpe, "UILanguageFallback", "en-US"),
     (international_winpe, "UserLocale", "id-ID"),
     (international, "InputLocale", "0409:00000409"),
     (international, "SystemLocale", "en-US"),
     (international, "UILanguage", "en-US"),
+    (international, "UILanguageFallback", "en-US"),
     (international, "UserLocale", "id-ID"),
 ):
     assert_value(element, name, expected)
 
 ET.ElementTree(root).write(path, encoding="utf-8", xml_declaration=True)
-print("DANKA_OOBE_PATCH_OK architecture=%s WinPE=en-US/US/id-ID OOBE=en-US/US/id-ID" % architecture)
+print("DANKA_OOBE_PATCH_OK architecture=%s WinPE=en-US/US/id-ID specialize=en-US/US/id-ID OOBE=skipped" % architecture)
 EOF_DANKA_BOOT_OOBE
     unix2dos "$_danka_autounattend" 2>/dev/null || true
 '''
@@ -201,6 +214,33 @@ try:
 except (ET.ParseError, OSError, ValueError):
     root = ET.Element(tag("unattend"))
 
+specialize = None
+for node in root.findall(tag("settings")):
+    if node.get("pass") == "specialize":
+        specialize = node
+        break
+if specialize is None:
+    specialize = ET.SubElement(root, tag("settings"), {"pass": "specialize"})
+
+def get_specialize_component(name):
+    for node in specialize.findall(tag("component")):
+        if node.get("name") == name and node.get("processorArchitecture") == architecture:
+            return node
+    return ET.SubElement(specialize, tag("component"), {
+        "name": name,
+        "processorArchitecture": architecture,
+        "publicKeyToken": "31bf3856ad364e35",
+        "language": "neutral",
+        "versionScope": "nonSxS",
+    })
+
+specialize_international = get_specialize_component("Microsoft-Windows-International-Core")
+set_value(specialize_international, "InputLocale", "0409:00000409")
+set_value(specialize_international, "SystemLocale", "en-US")
+set_value(specialize_international, "UILanguage", "en-US")
+set_value(specialize_international, "UILanguageFallback", "en-US")
+set_value(specialize_international, "UserLocale", "id-ID")
+
 settings = None
 for node in root.findall(tag("settings")):
     if node.get("pass") == "oobeSystem":
@@ -242,10 +282,8 @@ set_value(oobe, "HideLocalAccountScreen", "true")
 set_value(oobe, "HideWirelessSetupInOOBE", "true")
 set_value(oobe, "HideOEMRegistrationScreen", "true")
 set_value(oobe, "HideOnlineAccountScreens", "true")
-for legacy_flag in ("SkipMachineOOBE", "SkipUserOOBE"):
-    for child in list(oobe):
-        if child.tag == tag(legacy_flag):
-            oobe.remove(child)
+set_value(oobe, "SkipMachineOOBE", "true")
+set_value(oobe, "SkipUserOOBE", "true")
 
 os.makedirs(os.path.dirname(path), exist_ok=True)
 ET.ElementTree(root).write(path, encoding="utf-8", xml_declaration=True)
@@ -255,7 +293,7 @@ nested = os.path.join(os.path.dirname(path), "Unattend", "Unattend.xml")
 if os.path.normcase(nested) != os.path.normcase(path):
     os.makedirs(os.path.dirname(nested), exist_ok=True)
     ET.ElementTree(root).write(nested, encoding="utf-8", xml_declaration=True)
-print("Danka OOBE answer file configured: UI=en-US, keyboard=US, region=id-ID")
+print("Danka OOBE answer file configured: UI=en-US, keyboard=US, region=id-ID, OOBE=skipped")
 EOF_DANKA_UNATTEND
     unix2dos "$_danka_unattend" 2>/dev/null || true
 
