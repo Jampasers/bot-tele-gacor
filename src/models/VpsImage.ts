@@ -16,6 +16,8 @@ const vpsImageSchema = new Schema({
   rdpPasswordEncrypted: { type: String, select: false },
   checksum: { type: String, default: "" },
   checksumType: { type: String, enum: ["sha256", "sha512", ""], default: "" },
+  avgInstallDurationMs: { type: Number, default: 0, min: 0 },
+  installDurationCount: { type: Number, default: 0, min: 0 },
   isActive: { type: Boolean, default: true, index: true },
 }, { timestamps: true });
 
@@ -36,6 +38,8 @@ export interface VpsImageRecord {
   rdpPasswordEncrypted?: string;
   checksum: string;
   checksumType: "" | "sha256" | "sha512";
+  avgInstallDurationMs?: number;
+  installDurationCount?: number;
   isActive: boolean;
   createdAt: Date;
   updatedAt: Date;

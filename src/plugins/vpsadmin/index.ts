@@ -2,6 +2,7 @@ import { InputFile, InlineKeyboard, type Bot } from "grammy";
 import { BotConfigModel, VpsImageModel, VpsInstallOrderModel } from "../../database/models/index.js";
 import { loadConfig } from "../../config/env.js";
 import { loadVpsInstallerSettings, resolveVpsInstallerPrice } from "../../vps/settings.js";
+import { formatAverageDurationLabel } from "../../vps/installStats.js";
 import { adminOnly, writeAdminAudit } from "../../modules/admin/auth.js";
 import { encryptSecret } from "../../vps/crypto.js";
 import type { AdminContext } from "../../modules/admin/panel.js";
@@ -218,7 +219,8 @@ export function registerVpsAdminPanel(bot: Bot<AdminContext>): void {
       (settings.globalPrice === null
         ? "fallback Rp" + x.price.toLocaleString("id-ID")
         : "global Rp" + settings.globalPrice.toLocaleString("id-ID")) +
-      " · " + x.minStorageGB + "GB/" + x.minRamGB + "GB/" + x.minCpuCores + "C"
+      " · " + x.minStorageGB + "GB/" + x.minRamGB + "GB/" + x.minCpuCores + "C" +
+      ((x.installDurationCount ?? 0) > 0 ? " · ⏱️ " + formatAverageDurationLabel(x.avgInstallDurationMs, x.installDurationCount) : "")
     );
     const text = [
       "🖥️ <b>VPS IMAGE CONFIG</b>",

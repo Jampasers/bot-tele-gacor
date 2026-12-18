@@ -4,6 +4,7 @@ import { Bot, InlineKeyboard } from "grammy";
 import type { AdminContext } from "../../modules/admin/panel.js";
 import { VpsInstallOrderModel } from "../../database/models/index.js";
 import { installVps } from "../../vps/installer.js";
+import { formatInstallDuration, recordImageInstallDuration } from "../../vps/installStats.js";
 import { sendVpsInstallTestimonial } from "../../services/testimonial-channel.js";
 import { createWorker, type QueuePayload } from "../queues/index.js";
 
@@ -24,16 +25,6 @@ function formatTimeline(timeline: Array<{ step: string; durationMs: number }>): 
   return timeline.length
     ? timeline.map((item) => "• " + (labels[item.step] ?? item.step) + ": " + formatInstallDuration(item.durationMs)).join("\n")
     : "• Tidak ada timeline yang tercatat";
-}
-
-function formatInstallDuration(milliseconds: number): string {
-  const totalSeconds = Math.max(0, Math.floor(milliseconds / 1000));
-  const hours = Math.floor(totalSeconds / 3600);
-  const minutes = Math.floor((totalSeconds % 3600) / 60);
-  const seconds = totalSeconds % 60;
-  if (hours > 0) return hours + " jam " + minutes + " menit " + seconds + " detik";
-  if (minutes > 0) return minutes + " menit " + seconds + " detik";
-  return seconds + " detik";
 }
 
 export function startVpsWorker(connection: Redis, bot: Bot<AdminContext>): Worker<QueuePayload> {
@@ -126,10 +117,14 @@ export function startVpsWorker(connection: Redis, bot: Bot<AdminContext>): Worke
           ).catch(() => undefined);
         });
 
+        const elapsedInstallMs = Math.max(0, Date.now() - installStartedAt);
         await VpsInstallOrderModel.updateOne(
           { _id: orderId },
           { $set: { status: "READY", currentStep: "ready", progress: 100, completedAt: new Date() } },
         );
+        await recordImageInstallDuration(order.imageId, elapsedInstallMs).catch((statsError: unknown) => {
+          console.error("[vps-stats] failed to record average install duration:", statsError);
+        });
         const current = await VpsInstallOrderModel.findById(orderId).select("orderNumber userId imageName sshHost price completedAt").populate("userId", "telegramId firstName username").lean();
         if (!current) return;
         const user = current.userId as unknown as { telegramId?: string; firstName?: string; username?: string } | undefined;
@@ -138,7 +133,7 @@ export function startVpsWorker(connection: Redis, bot: Bot<AdminContext>): Worke
             ? `\n\n👤 Username: <code>${credentials.rdpUsername}</code>\n🔑 Password: <code>${credentials.rdpPassword}</code>`
             : "\n\n⚠️ Kredensial RDP tidak tersedia untuk ditampilkan.";
           timeline.push({ step: activeTimelineStep, durationMs: Math.max(0, Date.now() - activeTimelineStartedAt) });
-          const duration = formatInstallDuration(Date.now() - installStartedAt);
+          const duration = formatInstallDuration(elapsedInstallMs);
           const rdpRegion = credentials?.rdpRegion ?? "Unknown (IP geolocation unavailable)";
           await bot.api.sendMessage(
             Number(user.telegramId),

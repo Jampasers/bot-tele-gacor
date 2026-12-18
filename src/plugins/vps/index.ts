@@ -12,6 +12,7 @@ import type { QueuePayload } from "../../workers/queues/index.js";
 import { clearVpsSession } from "./input.js";
 import { formatVpsPreflight } from "./ui.js";
 import { loadVpsInstallerSettings, resolveVpsInstallerPrice, resolveVpsWallpaperUrl } from "../../vps/settings.js";
+import { formatAverageDurationLabel, formatVpsCatalogAverages } from "../../vps/installStats.js";
 
 function createVpsJobId(orderId: string): string {
   // A completed BullMQ job may still exist under its old ID. Each explicit
@@ -77,7 +78,8 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
       "💰 Harga: <b>Rp" + installerPrice.toLocaleString("id-ID") + "</b>\n" +
       "💾 Storage: " + image.minStorageGB + " GB\n" +
       "🧠 RAM: " + image.minRamGB + " GB\n" +
-      "⚙️ CPU: " + image.minCpuCores + " core\n\n" +
+      "⚙️ CPU: " + image.minCpuCores + " core\n" +
+      "⏱️ Rata-rata selesai: <b>" + formatAverageDurationLabel(image.avgInstallDurationMs, image.installDurationCount) + "</b>\n\n" +
       "Boot mode akan dideteksi otomatis dari VPS.",
       { parse_mode: "HTML", reply_markup: new InlineKeyboard().text("🚀 Mulai Install", "vps:start:" + image._id).row().text("⬅️ Images", "vps:catalog") },
     );
@@ -511,5 +513,11 @@ export async function showVpsCatalog(ctx: AdminContext): Promise<void> {
     }
     if (list.length) kb.text(labels[category] ?? category, "vps:catalog").row();
   }
-  await ctx.reply("🖥️ <b>VPS WINDOWS INSTALLER</b>\n\nPilih image. BIOS/UEFI akan ditentukan otomatis setelah SSH terhubung.", { parse_mode: "HTML", reply_markup: kb });
+  const averagesBlock = formatVpsCatalogAverages(images);
+  await ctx.reply(
+    "🖥️ <b>VPS WINDOWS INSTALLER</b>\n\n" +
+    "Pilih image. BIOS/UEFI akan ditentukan otomatis setelah SSH terhubung." +
+    (averagesBlock ? "\n\n" + averagesBlock : ""),
+    { parse_mode: "HTML", reply_markup: kb },
+  );
 }
