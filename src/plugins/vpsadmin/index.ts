@@ -1,4 +1,4 @@
-import { InlineKeyboard, type Bot } from "grammy";
+import { InputFile, InlineKeyboard, type Bot } from "grammy";
 import { BotConfigModel, VpsImageModel, VpsInstallOrderModel } from "../../database/models/index.js";
 import { loadVpsInstallerSettings, resolveVpsInstallerPrice } from "../../vps/settings.js";
 import { adminOnly, writeAdminAudit } from "../../modules/admin/auth.js";
@@ -176,6 +176,7 @@ async function renderVpsGlobalSettings(ctx: AdminContext): Promise<void> {
     .text("💰 Atur Harga Global", "vpsadmin:global-price")
     .row()
     .text("🖼️ Atur Wallpaper Global", "vpsadmin:global-wallpaper")
+    .text("👁️ Cek Wallpaper", "vpsadmin:preview-wallpaper")
     .row()
     .text("⬅️ VPS Images", "vpsadmin:list");
   await ctx.reply(
@@ -245,6 +246,51 @@ export function registerVpsAdminPanel(bot: Bot<AdminContext>): void {
     await ctx.answerCallbackQuery();
     ctx.session.adminAction = { type: "vps_global_wallpaper" };
     await ctx.reply("🖼️ Kirim URL wallpaper global (http/https). Wallpaper ini akan dipakai untuk semua image dan order baru. Kirim <code>-</code> untuk menghapus setting global.", { parse_mode: "HTML" });
+  });
+
+  bot.callbackQuery("vpsadmin:preview-wallpaper", adminOnly, async (ctx) => {
+    await ctx.answerCallbackQuery();
+    const settings = await loadVpsInstallerSettings();
+    const wallpaperUrl = settings.globalWallpaperUrl;
+    if (!wallpaperUrl) {
+      await ctx.reply("🖼️ Belum ada wallpaper global yang di-set.");
+      return;
+    }
+
+    try {
+      const response = await fetch(wallpaperUrl, { signal: AbortSignal.timeout(15_000) });
+      if (!response.ok) throw new Error("HTTP " + response.status);
+
+      const contentType = response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() ?? "";
+      const bytes = Buffer.from(await response.arrayBuffer());
+      if (!bytes.length || bytes.length > 10 * 1024 * 1024) {
+        throw new Error("Ukuran wallpaper tidak valid.");
+      }
+
+      const extension = contentType === "image/png" ? "png"
+        : contentType === "image/webp" ? "webp"
+        : contentType === "image/jpeg" ? "jpg"
+        : wallpaperUrl.split(/[?#]/)[0]?.toLowerCase().endsWith(".png") ? "png"
+        : wallpaperUrl.split(/[?#]/)[0]?.toLowerCase().endsWith(".webp") ? "webp"
+        : "jpg";
+
+      await ctx.replyWithPhoto(
+        new InputFile(bytes, "vps-wallpaper." + extension),
+        {
+          caption: "🖼️ <b>WALLPAPER GLOBAL</b>\n\nURL: <code>" + wallpaperUrl.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;") + "</code>",
+          parse_mode: "HTML",
+          reply_markup: new InlineKeyboard()
+            .text("🖼️ Ganti Wallpaper", "vpsadmin:global-wallpaper")
+            .text("⚙️ Settings", "vpsadmin:settings"),
+        },
+      );
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      await ctx.reply(
+        "❌ Gagal mengambil wallpaper untuk preview.\n\nURL: " + wallpaperUrl + "\nError: " + detail,
+        { reply_markup: new InlineKeyboard().text("🖼️ Ganti Wallpaper", "vpsadmin:global-wallpaper") },
+      );
+    }
   });
 
   bot.callbackQuery("vpsadmin:add", adminOnly, async (ctx) => {
