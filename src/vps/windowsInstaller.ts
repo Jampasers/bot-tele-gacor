@@ -1553,6 +1553,17 @@ if not bats_found or not gpo_found:
 
 patched_trans = '\\n'.join(new_lines) + '\\n'
 
+# Windows Server 2016 has a Microsoft VHD signature after Zstandard decompression.
+# Upstream file(1) reports it as "microsoft", while reinstall accepts "raw".
+# Keep this compatibility fix isolated to Server 2016; Server 2012 R2 stays unchanged.
+if os.environ.get("DANKA_WINDOWS_OS") == "windows2016":
+    microsoft_vhd_type = "-e 's/^Microsoft.*/raw/i' \\\"
+    zstd_type_rule = "-e 's/^Zstandard/zstd/i' \\\"
+    if patched_trans.count(zstd_type_rule) != 1:
+        raise SystemExit("Server 2016 image-type patch anchor changed; refusing unsafe patch")
+    patched_trans = patched_trans.replace(zstd_type_rule, microsoft_vhd_type + "\\n        " + zstd_type_rule, 1)
+    print("[PATCH] Windows Server 2016: Microsoft VHD signature normalized to raw")
+
 # Optimize the raw Windows image stream without buffering the compressed image in RAM.
 # XZ/Zstandard can use at most two decoder threads when the archive contains
 # independent blocks; single-block archives safely fall back to one active worker.
@@ -1698,7 +1709,7 @@ python3 -c '
 with open("/root/reinstall.sh", "r", encoding="utf-8") as f:
     content = f.read()
 target = "chmod a+x $initrd_dir/trans.sh $initrd_dir/initrd-network.sh"
-replacement = target + "\\n    python3 /root/patch_trans.py \\\"$initrd_dir/trans.sh\\\""
+replacement = target + "\\n    DANKA_WINDOWS_OS=${quote(input.os)} python3 /root/patch_trans.py \\\"$initrd_dir/trans.sh\\\""
 if target in content:
     with open("/root/reinstall.sh", "w", encoding="utf-8") as f:
         f.write(content.replace(target, replacement, 1))
