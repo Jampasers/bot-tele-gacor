@@ -625,13 +625,15 @@ python3 - <<'EOF_PATCH_2016'
 from pathlib import Path
 p = Path('/root/reinstall.sh')
 s = p.read_text(encoding='utf-8')
-needle = "-e 's/Zstandard/zstd/i'"
-rule = "-e 's/^Microsoft.*/raw/i' \\
-"
+
+# Patch the exact rule inside fix_file_type(). Use chr(92) so the generated
+# Python itself cannot lose the shell line-continuation backslash.
+needle = "-e 's/^Zstandard/zstd/i' " + chr(92)
+rule = "-e 's/^Microsoft.*/raw/i' " + chr(92)
 if rule not in s:
     if s.count(needle) != 1:
         raise SystemExit('Server 2016 reinstall.sh type anchor changed; refusing unsafe patch')
-    s = s.replace(needle, rule + needle, 1)
+    s = s.replace(needle, rule + chr(10) + needle, 1)
     p.write_text(s, encoding='utf-8')
     print('[PATCH] Windows Server 2016: Microsoft image type normalized to raw')
 else:
