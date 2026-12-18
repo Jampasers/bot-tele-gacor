@@ -337,12 +337,6 @@ EOF_DANKA_DIRECT_OOBE
     cp -f "$_danka_oobe_xml" "$_danka_panther/Unattend.xml"
     cp -f "$_danka_oobe_xml" "$_danka_panther/Unattend/Unattend.xml"
 
-    cat > "$_danka_panther/UnattendGC.xml" <<'EOF_DANKA_OOBE_GC'
-<?xml version="1.0" encoding="utf-8"?>
-<unattend xmlns="urn:schemas-microsoft-com:unattend">
-</unattend>
-EOF_DANKA_OOBE_GC
-    unix2dos "$_danka_panther/UnattendGC.xml" 2>/dev/null || true
     rm -f "$_danka_oobe_xml"
 
     cat << 'EOF_DANKA_PASSWORD_PS1' > "$os_dir/windows-set-admin-password.ps1"
