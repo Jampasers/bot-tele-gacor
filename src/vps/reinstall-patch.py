@@ -297,6 +297,54 @@ print("Danka OOBE answer file configured: UI=en-US, keyboard=US, region=id-ID, O
 EOF_DANKA_UNATTEND
     unix2dos "$_danka_unattend" 2>/dev/null || true
 
+    # VHD images boot directly into the restored Windows installation instead of
+    # running the ISO/boot.wim Setup flow. Put a minimal, upstream-compatible
+    # answer file in every OOBE/Sysprep location Windows commonly probes.
+    _danka_oobe_xml=$os_dir/Windows/Temp/danka-oobe-unattend.xml
+    cat > "$_danka_oobe_xml" <<EOF_DANKA_DIRECT_OOBE
+<?xml version="1.0" encoding="utf-8"?>
+<unattend xmlns="urn:schemas-microsoft-com:unattend">
+  <settings pass="oobeSystem">
+    <component name="Microsoft-Windows-International-Core" processorArchitecture="$_danka_arch" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
+      <InputLocale>0409:00000409</InputLocale>
+      <SystemLocale>en-US</SystemLocale>
+      <UILanguage>en-US</UILanguage>
+      <UILanguageFallback>en-US</UILanguageFallback>
+      <UserLocale>en-US</UserLocale>
+    </component>
+    <component name="Microsoft-Windows-Shell-Setup" processorArchitecture="$_danka_arch" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
+      <OOBE>
+        <HideEULAPage>true</HideEULAPage>
+        <HideLocalAccountScreen>true</HideLocalAccountScreen>
+        <HideOEMRegistrationScreen>true</HideOEMRegistrationScreen>
+        <HideOnlineAccountScreens>true</HideOnlineAccountScreens>
+        <HideWirelessSetupInOOBE>true</HideWirelessSetupInOOBE>
+        <SkipMachineOOBE>true</SkipMachineOOBE>
+        <SkipUserOOBE>true</SkipUserOOBE>
+      </OOBE>
+    </component>
+  </settings>
+</unattend>
+EOF_DANKA_DIRECT_OOBE
+    unix2dos "$_danka_oobe_xml" 2>/dev/null || true
+
+    _danka_sysprep=$(get_path_in_correct_case "$os_dir/Windows/System32/Sysprep")
+    _danka_panther=$(get_path_in_correct_case "$os_dir/Windows/Panther")
+    mkdir -p "$_danka_sysprep" "$_danka_sysprep/Panther" "$_danka_panther" "$_danka_panther/Unattend"
+
+    cp -f "$_danka_oobe_xml" "$_danka_sysprep/unattend.xml"
+    cp -f "$_danka_oobe_xml" "$_danka_sysprep/Panther/unattend.xml"
+    cp -f "$_danka_oobe_xml" "$_danka_panther/Unattend.xml"
+    cp -f "$_danka_oobe_xml" "$_danka_panther/Unattend/Unattend.xml"
+
+    cat > "$_danka_panther/UnattendGC.xml" <<'EOF_DANKA_OOBE_GC'
+<?xml version="1.0" encoding="utf-8"?>
+<unattend xmlns="urn:schemas-microsoft-com:unattend">
+</unattend>
+EOF_DANKA_OOBE_GC
+    unix2dos "$_danka_panther/UnattendGC.xml" 2>/dev/null || true
+    rm -f "$_danka_oobe_xml"
+
     cat << 'EOF_DANKA_PASSWORD_PS1' > "$os_dir/windows-set-admin-password.ps1"
 $ErrorActionPreference = 'Stop'
 $source = Join-Path $env:SystemRoot 'Temp\danka-admin-password.b64'
