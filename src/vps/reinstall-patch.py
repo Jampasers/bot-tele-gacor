@@ -666,6 +666,8 @@ system_gate = r'''    # Keep RDP available from the first Windows boot.
         echo "[PATCH] Windows SYSTEM control set: $_danka_controlset"
         _danka_system_reg=/tmp/danka-rdp-baseline.reg
         {
+            printf '[\\Setup]\n'
+            printf '"UnattendFile"="C:\\\\Windows\\\\Panther\\\\Unattend.xml"\n\n'
             printf '[\\%s\\Services\\TermService]\n' "$_danka_controlset"
             printf '"Start"=dword:00000002\n\n'
             printf '[\\%s\\Control\\Terminal Server]\n' "$_danka_controlset"
@@ -676,8 +678,12 @@ system_gate = r'''    # Keep RDP available from the first Windows boot.
             printf '"MinEncryptionLevel"=dword:00000003\n'
         } >"$_danka_system_reg"
     else
-        echo "[PATCH] WARNING: No ControlSetNNN keys found in SYSTEM hive; skipping optional offline SYSTEM RDP baseline."
-        _danka_system_reg=
+        echo "[PATCH] WARNING: No ControlSetNNN keys found in SYSTEM hive; keeping mandatory offline UnattendFile pointer."
+        _danka_system_reg=/tmp/danka-rdp-baseline.reg
+        {
+            printf '[\\Setup]\n'
+            printf '"UnattendFile"="C:\\\\Windows\\\\Panther\\\\Unattend.xml"\n'
+        } >"$_danka_system_reg"
     fi
     _danka_software_hive=$(get_path_in_correct_case "$os_dir/Windows/System32/config/SOFTWARE")
     _danka_software_reg=/tmp/danka-rdp-software-baseline.reg
@@ -717,6 +723,21 @@ system_gate = r'''    # Keep RDP available from the first Windows boot.
 "MinEncryptionLevel"=dword:00000003
 "fEnableWddmDriver"=dword:00000000
 "fQueryUserConfigFromLocalMachine"=dword:00000001
+
+[\\Microsoft\\Windows\\CurrentVersion\\Setup\\OOBE]
+"SkipMachineOOBE"=dword:00000001
+"SkipUserOOBE"=dword:00000001
+"HideEULAPage"=dword:00000001
+"HideOEMRegistrationScreen"=dword:00000001
+"HideOnlineAccountScreens"=dword:00000001
+"HideWirelessSetupInOOBE"=dword:00000001
+"ProtectYourPC"=dword:00000003
+
+[\\Policies\\Microsoft\\Windows\\OOBE]
+"HideEULAPage"=dword:00000001
+"HideOEMRegistrationScreen"=dword:00000001
+"HideOnlineAccountScreens"=dword:00000001
+"HideWirelessSetupInOOBE"=dword:00000001
 EOF_DANKA_RDP_SOFTWARE
     apk add hivex-perl >/dev/null
     if [ -n "$_danka_system_reg" ]; then
