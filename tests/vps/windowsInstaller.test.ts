@@ -112,6 +112,69 @@ describe("bot-tele Windows installer compatibility", () => {
     expect(remoteScript).toContain(`<Value>${encodedAdminPassword}</Value>`);
   });
 
+  it("embeds Chrome and wallpaper reliably across Server 2012 R2 and modern Windows", async () => {
+    registerOs({ key: "test-w2012", name: "Windows Server 2012 R2", family: "windows", image: "ubuntu-24-04-x64" });
+    registerOs({ key: "test-w2022", name: "Windows Server 2022", family: "windows", image: "ubuntu-24-04-x64" });
+    const pngBase64 = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]).toString("base64");
+
+    let legacyScript = "";
+    const legacyRes = await launchWindows({
+      ip: "192.0.2.10",
+      password: "source-password",
+      windowsPassword: "MockWindowsPassword123!",
+      os: "test-w2012",
+      orderId: "test-order-chrome-2012",
+      bootMode: "bios",
+      imageUrl: "https://windows.dankastur.com/win2012r2-bios.vhd.zst",
+      installChrome: true,
+      wallpaperBase64: pngBase64,
+      wallpaperExtension: "png",
+    }, undefined, {
+      ssh: async (input) => {
+        legacyScript = input.stdin ?? "";
+        return { code: 0, output: "__VPS_PREPARED__" };
+      },
+    });
+    expect(legacyRes.state).toBe("prepared");
+    expect(legacyScript).toContain("109.0.5414.129_chrome_installer.exe");
+    expect(legacyScript).toContain("SecurityProtocol -bor 3072");
+    expect(legacyScript).toContain("'--system-level','--do-not-launch-chrome'");
+    expect(legacyScript).toContain("DankaChromeRetry");
+    expect(legacyScript).toContain('if exist "%SystemRoot%\\bot-tele-chrome-required" if not exist "%SystemRoot%\\bot-tele-chrome-ready"');
+    expect(legacyScript).not.toContain('"%SystemRoot%\\\\bot-tele-chrome-required"');
+    expect(legacyScript).toContain('call "%SystemDrive%\\windows-install-chrome.bat"');
+    expect(legacyScript).not.toContain('"%SystemDrive%\\\\windows-install-chrome.bat"');
+    const fixSection = legacyScript.slice(legacyScript.indexOf("EOF_RDP_FIX"), legacyScript.indexOf("EOF_RDP_TASK"));
+    expect(fixSection.indexOf("windows-set-wallpaper.bat") < fixSection.indexOf("windows-install-chrome.bat")).toBe(true);
+    expect(legacyScript).toContain("PersonalizationCSP");
+    expect(legacyScript).toContain("DesktopImageStatus");
+    expect(legacyScript).toContain("HKU\\BotTeleUser\\Control Panel\\Desktop");
+    expect(legacyScript).toContain("bot-tele-wallpaper-applied");
+
+    let modernScript = "";
+    const modernRes = await launchWindows({
+      ip: "192.0.2.10",
+      password: "source-password",
+      windowsPassword: "MockWindowsPassword123!",
+      os: "test-w2022",
+      orderId: "test-order-chrome-2022",
+      bootMode: "efi",
+      imageUrl: "https://windows.dankastur.com/2022-uefi.vhdx.zst",
+      installChrome: true,
+      wallpaperUrl: "https://cdn.example.test/wallpaper.jpg",
+    }, undefined, {
+      ssh: async (input) => {
+        modernScript = input.stdin ?? "";
+        return { code: 0, output: "__VPS_PREPARED__" };
+      },
+    });
+    expect(modernRes.state).toBe("prepared");
+    expect(modernScript).toContain("googlechromestandaloneenterprise64.msi");
+    expect(modernScript).toContain("WaitForExit(300000)");
+    expect(modernScript).toContain("https://cdn.example.test/wallpaper.jpg");
+    expect(modernScript).toContain("wallpaper_copy_code");
+  });
+
   it("schedules one guarded reboot only after preparation is complete", async () => {
     let remoteScript = "";
     const result = await scheduleInstallerReboot({

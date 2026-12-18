@@ -407,6 +407,7 @@ export async function installVps(orderId: string, report: (progress: number, ste
     void reportStep(15, "installer_prepare", "Windows installer preparation is still running (" + elapsedMinutes + " min).").catch(() => undefined);
   }, 30_000);
   let launch: Awaited<ReturnType<typeof launchWindows>>;
+  let wallpaperPayload: { base64: string; extension: "jpg" | "png" | "bmp" } | null = null;
   try {
     let selectedImage: string;
     try {
@@ -418,20 +419,39 @@ export async function installVps(orderId: string, report: (progress: number, ste
       const detail = error instanceof Error ? redactInstallerOutput(error.message, [target.password ?? ""]) : "Unknown image check error.";
       throw new Error("VPS_PREFLIGHT_FAILED:Windows image check failed from the VPS: " + detail.slice(0, 600));
     }
-    let wallpaperPayload: { base64: string; extension: "jpg" | "png" } | null = null;
     const wallpaperUrl = order.wallpaperUrl || image.wallpaperUrl;
     if (wallpaperUrl) {
       try {
-        const response = await fetch(wallpaperUrl, { signal: AbortSignal.timeout(15_000) });
+        const response = await fetch(wallpaperUrl, {
+          headers: {
+            "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+            accept: "image/*,*/*;q=0.8",
+          },
+          signal: AbortSignal.timeout(20_000),
+        });
         if (response.ok) {
           const bytes = Buffer.from(await response.arrayBuffer());
-          if (bytes.length <= 4 * 1024 * 1024) {
+          if (bytes.length > 0 && bytes.length <= 8 * 1024 * 1024) {
             const isJpeg = bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
             const isPng = bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47 && bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a;
-            if (isJpeg || isPng) wallpaperPayload = { base64: bytes.toString("base64"), extension: isPng ? "png" : "jpg" };
+            const isBmp = bytes[0] === 0x42 && bytes[1] === 0x4d;
+            if (isJpeg || isPng || isBmp) {
+              wallpaperPayload = {
+                base64: bytes.toString("base64"),
+                extension: isPng ? "png" : isBmp ? "bmp" : "jpg",
+              };
+            } else {
+              console.warn(`[VPS:${orderId}] Wallpaper URL returned unsupported image format (bytes=${bytes.length})`);
+            }
+          } else {
+            console.warn(`[VPS:${orderId}] Wallpaper URL size invalid or >8MB (bytes=${bytes.length})`);
           }
+        } else {
+          console.warn(`[VPS:${orderId}] Wallpaper URL fetch HTTP ${response.status}`);
         }
-      } catch { /* RDP fallback remains available when xfreerdp can reach the URL. */ }
+      } catch (wallpaperError: unknown) {
+        console.warn(`[VPS:${orderId}] Wallpaper pre-fetch failed:`, wallpaperError instanceof Error ? wallpaperError.message : String(wallpaperError));
+      }
     }
     await reportStep(15, "installer_prepare", "Image is reachable. Sending Windows installer preparation script over SSH");
     launch = await launchWindows({
@@ -447,6 +467,7 @@ export async function installVps(orderId: string, report: (progress: number, ste
       installChrome: order.installChrome === true,
       wallpaperBase64: wallpaperPayload?.base64,
       wallpaperExtension: wallpaperPayload?.extension,
+      wallpaperUrl: !wallpaperPayload && wallpaperUrl ? wallpaperUrl : undefined,
     }, undefined, installerDeps);
   } finally {
     clearInterval(installerHeartbeat);
@@ -506,7 +527,7 @@ export async function installVps(orderId: string, report: (progress: number, ste
 
   const wallpaperUrl = order.wallpaperUrl || image.wallpaperUrl;
   const rdpAuthProbeEnabled = process.env.DANKA_RDP_AUTH_PROBE === "1";
-  const needsXfreerdp = rdpAuthProbeEnabled || Boolean(wallpaperUrl);
+  const needsXfreerdp = rdpAuthProbeEnabled || Boolean(wallpaperUrl && !wallpaperPayload);
   const xfreerdpAvailable = needsXfreerdp && await ensureXfreerdp();
 
   if (rdpAuthProbeEnabled && xfreerdpAvailable) {
@@ -515,12 +536,19 @@ export async function installVps(orderId: string, report: (progress: number, ste
     await reportStep(98, "rdp_auth", "RDP authentication succeeded");
   }
 
-  if (wallpaperUrl && xfreerdpAvailable) {
+  if (wallpaperPayload) {
+    await reportStep(100, "ready", "RDP ready and configured wallpaper embedded during Windows setup");
+  } else if (wallpaperUrl && xfreerdpAvailable) {
     await reportStep(99, "wallpaper", "Applying configured global/image wallpaper");
-    await applyWallpaper(order.sshHost, rdpUsername, rdpPassword, wallpaperUrl);
-    await reportStep(100, "ready", "RDP ready and wallpaper applied");
+    try {
+      await applyWallpaper(order.sshHost, rdpUsername, rdpPassword, wallpaperUrl);
+      await reportStep(100, "ready", "RDP ready and wallpaper applied");
+    } catch (wallpaperError: unknown) {
+      console.warn(`[VPS:${orderId}] Post-boot RDP wallpaper fallback failed:`, wallpaperError instanceof Error ? wallpaperError.message : String(wallpaperError));
+      await reportStep(100, "ready", "RDP port is open; wallpaper fallback over RemoteApp was rejected by target host");
+    }
   } else if (wallpaperUrl) {
-    await reportStep(100, "ready", "RDP port is open; wallpaper skipped because xfreerdp is unavailable on the worker");
+    await reportStep(100, "ready", "RDP port is open; wallpaper skipped because pre-fetch failed and xfreerdp is unavailable on the worker");
   } else if (rdpAuthProbeEnabled && !xfreerdpAvailable) {
     await reportStep(100, "ready", "RDP port is open; authentication probe skipped because xfreerdp is unavailable on the worker");
   } else if (rdpAuthProbeEnabled) {
@@ -696,7 +724,7 @@ async function rdpAuth(host: string, username: string, password: string): Promis
 
 async function applyWallpaper(host: string, username: string, password: string, wallpaperUrl: string): Promise<void> {
   const safeUrl = wallpaperUrl.replaceAll("'", "''");
-  const command = `powershell.exe -NoProfile -NonInteractive -Command "$u='${safeUrl}';$p='C:\\Windows\\Web\\Wallpaper\\Danka\\wallpaper.jpg';New-Item -ItemType Directory -Force -Path (Split-Path $p) | Out-Null;Invoke-WebRequest -UseBasicParsing -Uri $u -OutFile $p;Set-ItemProperty -Path 'HKCU:\\Control Panel\\Desktop' -Name Wallpaper -Value $p;RUNDLL32.EXE user32.dll,UpdatePerUserSystemParameters 1,True"`;
+  const command = `powershell.exe -NoProfile -NonInteractive -Command "try{[Net.ServicePointManager]::SecurityProtocol=[Net.ServicePointManager]::SecurityProtocol -bor 3072}catch{};$u='${safeUrl}';$p='C:\\Windows\\Web\\Wallpaper\\Danka\\wallpaper.jpg';New-Item -ItemType Directory -Force -Path (Split-Path $p) | Out-Null;Invoke-WebRequest -UseBasicParsing -Headers @{'User-Agent'='Mozilla/5.0'} -Uri $u -OutFile $p;Set-ItemProperty -Path 'HKCU:\\Control Panel\\Desktop' -Name Wallpaper -Value $p;Set-ItemProperty -Path 'HKCU:\\Control Panel\\Desktop' -Name WallpaperStyle -Value '10';Set-ItemProperty -Path 'HKCU:\\Control Panel\\Desktop' -Name TileWallpaper -Value '0';RUNDLL32.EXE user32.dll,UpdatePerUserSystemParameters 1,True"`;
   try {
     await runProcess("xfreerdp", ["/v:" + host + ":3389", "/u:" + username, "/cert:ignore", "/from-stdin:force", "/app:program:cmd.exe,cmd:" + command], password + "\n");
   } catch {

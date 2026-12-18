@@ -53,6 +53,7 @@ export interface AdminSession {
   vpsPort?: number;
   vpsUsername?: string;
   vpsPassword?: string;
+  vpsInstallChrome?: boolean;
   vpsOrderId?: string;
 }
 

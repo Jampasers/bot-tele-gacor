@@ -291,7 +291,7 @@ export function extractInstallerLogUrl(text: string, ip: string): string | undef
  * does not currently map that Microsoft signature to raw. Apply a guarded,
  * idempotent compatibility patch before invoking reinstall.sh.
  */
-export interface WindowsInstallInput { ip: string; password: string; username?: string; windowsPassword: string; os: string; orderId: string; bootMode: WindowsBootMode; imageUrl: string; targetDisk?: string; installChrome?: boolean; wallpaperPath?: string; wallpaperBase64?: string; wallpaperExtension?: "jpg" | "png"; }
+export interface WindowsInstallInput { ip: string; password: string; username?: string; windowsPassword: string; os: string; orderId: string; bootMode: WindowsBootMode; imageUrl: string; targetDisk?: string; installChrome?: boolean; wallpaperPath?: string; wallpaperBase64?: string; wallpaperExtension?: "jpg" | "png" | "bmp"; wallpaperUrl?: string; }
 export interface WindowsInstallResult { state: "prepared" | "running" | "failed"; logUrl?: string; errorDetail?: string; bootMode: WindowsBootMode; imageUrl: string; }
 export async function launchWindows(input: WindowsInstallInput, signal?: AbortSignal, deps: InstallerDependencies = {}): Promise<WindowsInstallResult> {
     const os = getOs(input.os); validatePassword(input.windowsPassword); validIp(input.ip);
@@ -302,21 +302,34 @@ export async function launchWindows(input: WindowsInstallInput, signal?: AbortSi
     const adminPasswordBase64 = Buffer.from(`${input.windowsPassword}AdministratorPassword`, "utf16le").toString("base64");
     const wallpaperInfo = (() => {
         const value = input.wallpaperBase64?.trim();
-        if (!value || value.length > 5_600_000 || value.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(value)) return null;
+        if (!value || value.length > 11_200_000 || value.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(value)) return null;
         const decoded = Buffer.from(value, "base64");
-        if (decoded.length > 4 * 1024 * 1024) return null;
+        if (decoded.length > 8 * 1024 * 1024) return null;
         const isJpeg = decoded[0] === 0xff && decoded[1] === 0xd8 && decoded[2] === 0xff;
         const isPng = decoded[0] === 0x89 && decoded[1] === 0x50 && decoded[2] === 0x4e && decoded[3] === 0x47 && decoded[4] === 0x0d && decoded[5] === 0x0a && decoded[6] === 0x1a && decoded[7] === 0x0a;
-        if (!isJpeg && !isPng) return null;
-        return { value, extension: isPng ? "png" as const : "jpg" as const };
+        const isBmp = decoded[0] === 0x42 && decoded[1] === 0x4d;
+        if (!isJpeg && !isPng && !isBmp) return null;
+        return { value, extension: isPng ? "png" as const : isBmp ? "bmp" as const : "jpg" as const };
     })();
+    const safeWallpaperUrl = (() => {
+        const raw = input.wallpaperUrl?.trim();
+        if (!raw) return null;
+        try { return validateWindowsImageUrl(raw); } catch { return null; }
+    })();
+    const isLegacyChromeImage = /(?:win(?:dows)?|server)?[-_.]?2012(?:r2)?|Windows Server 2012|Windows [78](?:\.1)?(?![0-9])/i.test(`${os.name} ${imageUrl}`);
+    const chromePreloadUrl = isLegacyChromeImage
+        ? "https://dl.google.com/release2/chrome/juzaykgd5e6nyvk27fwtbrjgoa_109.0.5414.129/109.0.5414.129_chrome_installer.exe"
+        : "https://dl.google.com/dl/chrome/install/googlechromestandaloneenterprise64.msi";
+    const chromeLocalSource = isLegacyChromeImage ? "/root/chrome-109.exe" : "/root/google-chrome-enterprise.msi";
+    const chromeAssetName = isLegacyChromeImage ? "chrome-109.exe" : "google-chrome-enterprise.msi";
+    const chromeManifestName = isLegacyChromeImage ? "chrome-109.exe.sha256" : "google-chrome-enterprise.sha256";
     const directory = stateDirectory(input.orderId);
     const chromeBatPatch = input.installChrome === true ? `
 chrome_bat_code = r'''    _bot_assets=\${BOT_TELE_CONFIG_ROOT:-/configs/bot-tele}
-    _chrome_src="$_bot_assets/google-chrome-enterprise.msi"
-    _chrome_manifest="$_bot_assets/google-chrome-enterprise.sha256"
-    _chrome_dst=$(get_path_in_correct_case "$os_dir/Windows/Temp/google-chrome-enterprise.msi")
-    _chrome_dst_manifest=$(get_path_in_correct_case "$os_dir/Windows/Temp/google-chrome-enterprise.sha256")
+    _chrome_src="$_bot_assets/${chromeAssetName}"
+    _chrome_manifest="$_bot_assets/${chromeManifestName}"
+    _chrome_dst=$(get_path_in_correct_case "$os_dir/Windows/Temp/${chromeAssetName}")
+    _chrome_dst_manifest=$(get_path_in_correct_case "$os_dir/Windows/Temp/${chromeManifestName}")
     if [ ! -f "$_chrome_src" ] || [ ! -f "$_chrome_manifest" ]; then
         error_and_exit "Requested Chrome package is missing from installer initrd."
     fi
@@ -341,77 +354,223 @@ chrome_bat_code = r'''    _bot_assets=\${BOT_TELE_CONFIG_ROOT:-/configs/bot-tele
 
     cat << 'EOF_CHROME_PS1' > "$os_dir/windows-install-chrome.ps1"
 $ErrorActionPreference = 'Stop'
-$isLegacyServer = (Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue).Caption -match 'Server 2012 R2|Server 2012'
+try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072 } catch {
+    try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch {}
+}
+
+$osVer = [Environment]::OSVersion.Version
+$productName = ''
+try {
+    $productName = [string]([Microsoft.Win32.Registry]::GetValue('HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion', 'ProductName', ''))
+} catch {}
+$caption = ''
+try {
+    $caption = [string](Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue).Caption
+} catch {}
+$isLegacyServer = ($osVer.Major -lt 10) -or ($productName -match 'Server 2012|Windows 8|Windows 7|Server 2008') -or ($caption -match 'Server 2012 R2|Server 2012')
+
+$cleanupFiles = @()
 if ($isLegacyServer) {
-    $url = 'https://dl.google.com/release2/chrome/juzaykgd5e6nyvk27fwtbrjgoa_109.0.5414.129/109.0.5414.129_chrome_installer.exe'
     $file = Join-Path $env:WINDIR 'Temp\\chrome-109.exe'
-    Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $file -ErrorAction Stop
-    $proc = Start-Process -FilePath $file -ArgumentList '/silent','/install' -Wait -PassThru
-    if ($proc.ExitCode -ne 0) { throw "Chrome 109 installer failed with exit code $($proc.ExitCode)" }
+    $manifest = Join-Path $env:WINDIR 'Temp\\chrome-109.exe.sha256'
+    $usePreloaded = $false
+    if ((Test-Path -LiteralPath $file) -and ((Get-Item -LiteralPath $file).Length -ge 10485760)) {
+        if (Test-Path -LiteralPath $manifest) {
+            $expectedHash = (Get-Content -LiteralPath $manifest -Raw).Trim().ToLowerInvariant()
+            if ($expectedHash -match '^[0-9a-f]{64}$' -and ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() -eq $expectedHash)) {
+                $usePreloaded = $true
+            }
+        } else {
+            $usePreloaded = $true
+        }
+    }
+    if (-not $usePreloaded) {
+        $url = 'https://dl.google.com/release2/chrome/juzaykgd5e6nyvk27fwtbrjgoa_109.0.5414.129/109.0.5414.129_chrome_installer.exe'
+        $downloaded = $false
+        $lastDownloadErr = $null
+        for ($dlTry = 1; $dlTry -le 4; $dlTry++) {
+            try {
+                Invoke-WebRequest -UseBasicParsing -TimeoutSec 180 -Uri $url -OutFile $file -ErrorAction Stop
+                if ((Test-Path -LiteralPath $file) -and ((Get-Item -LiteralPath $file).Length -ge 10485760)) {
+                    $downloaded = $true
+                    break
+                }
+            } catch {
+                $lastDownloadErr = $_
+            }
+            Start-Sleep -Seconds 5
+        }
+        if (-not $downloaded) {
+            if ($lastDownloadErr) { throw $lastDownloadErr }
+            throw 'Chrome 109 download failed or was incomplete'
+        }
+    }
+    $cleanupFiles += $file
+    if (Test-Path -LiteralPath $manifest) { $cleanupFiles += $manifest }
+    $proc = Start-Process -FilePath $file -ArgumentList '--system-level','--do-not-launch-chrome' -PassThru
+    $null = $proc.Handle
+    if (-not $proc.WaitForExit(300000)) {
+        try { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue } catch {}
+        throw 'Chrome 109 installer timed out after 300 seconds'
+    }
+    if ($proc.ExitCode -ne 0 -and $proc.ExitCode -ne 3010) {
+        throw "Chrome 109 installer failed with exit code $($proc.ExitCode)"
+    }
 } else {
     $outMsi = Join-Path $env:WINDIR 'Temp\\google-chrome-enterprise.msi'
-    if (-not (Test-Path $outMsi)) { throw 'Preloaded Chrome MSI is missing' }
-    if ((Get-Item $outMsi).Length -lt 10485760) { throw 'Preloaded Chrome MSI is incomplete' }
     $manifest = Join-Path $env:WINDIR 'Temp\\google-chrome-enterprise.sha256'
-    if (-not (Test-Path $manifest)) { throw 'Preloaded Chrome MSI checksum manifest is missing' }
-    $expectedHash = (Get-Content -LiteralPath $manifest -Raw).Trim()
-    if ($expectedHash -notmatch '^[0-9a-f]{64}$') { throw 'Preloaded Chrome MSI checksum manifest is invalid' }
-    if ((Get-FileHash -LiteralPath $outMsi -Algorithm SHA256).Hash -ne $expectedHash) { throw 'Preloaded Chrome MSI checksum mismatch' }
+    if (Test-Path -LiteralPath $outMsi) {
+        if ((Get-Item -LiteralPath $outMsi).Length -lt 10485760) { throw 'Preloaded Chrome MSI is incomplete' }
+        if (-not (Test-Path -LiteralPath $manifest)) { throw 'Preloaded Chrome MSI checksum manifest is missing' }
+        $expectedHash = (Get-Content -LiteralPath $manifest -Raw).Trim().ToLowerInvariant()
+        if ($expectedHash -notmatch '^[0-9a-f]{64}$') { throw 'Preloaded Chrome MSI checksum manifest is invalid' }
+        if ((Get-FileHash -LiteralPath $outMsi -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expectedHash) { throw 'Preloaded Chrome MSI checksum mismatch' }
+    } else {
+        $msiUrl = 'https://dl.google.com/dl/chrome/install/googlechromestandaloneenterprise64.msi'
+        Invoke-WebRequest -UseBasicParsing -TimeoutSec 240 -Uri $msiUrl -OutFile $outMsi -ErrorAction Stop
+        if ((Get-Item -LiteralPath $outMsi).Length -lt 10485760) { throw 'Downloaded Chrome MSI is incomplete' }
+    }
+    $cleanupFiles += $outMsi
+    if (Test-Path -LiteralPath $manifest) { $cleanupFiles += $manifest }
+
+    for ($setupWait = 0; $setupWait -lt 15; $setupWait++) {
+        $setupInProg = [Microsoft.Win32.Registry]::GetValue('HKEY_LOCAL_MACHINE\\SYSTEM\\Setup', 'SystemSetupInProgress', 0)
+        if ($setupInProg -ne 1) { break }
+        Start-Sleep -Seconds 3
+    }
+
     Start-Service msiserver -ErrorAction SilentlyContinue
-    $log = Join-Path $env:TEMP 'chrome-msi-install.log'
-    $proc = Start-Process msiexec.exe -ArgumentList "/i \`"$outMsi\`" /qn /norestart /L*V! \`"$log\`"" -PassThru
-    if (-not $proc.WaitForExit(90000)) { try { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue } catch {}; throw 'Chrome MSI timed out after 90 seconds' }
-    if ($proc.ExitCode -ne 0 -and $proc.ExitCode -ne 3010) { throw "Chrome MSI failed with exit code $($proc.ExitCode)" }
+    $log = Join-Path $env:WINDIR 'Temp\\chrome-msi-install.log'
+    $exitCode = -1
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+        Start-Service msiserver -ErrorAction SilentlyContinue
+        $proc = Start-Process msiexec.exe -ArgumentList "/i \`"$outMsi\`" /qn /norestart /L*V \`"$log\`"" -PassThru
+        $null = $proc.Handle
+        if (-not $proc.WaitForExit(300000)) {
+            try { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue } catch {}
+            throw 'Chrome MSI timed out after 300 seconds'
+        }
+        $exitCode = $proc.ExitCode
+        if ($exitCode -eq 0 -or $exitCode -eq 3010) { break }
+        if ($exitCode -eq 1618 -or $exitCode -eq 1601 -or $exitCode -eq 1642) {
+            Start-Sleep -Seconds 10
+            continue
+        }
+        break
+    }
+    if ($exitCode -ne 0 -and $exitCode -ne 3010) {
+        throw "Chrome MSI failed with exit code $exitCode"
+    }
 }
+
 $pf = [Environment]::GetFolderPath('ProgramFiles')
 $pfx = [Environment]::GetFolderPath('ProgramFilesX86')
 $chromePaths = @(
     (Join-Path $pf 'Google\\Chrome\\Application\\chrome.exe'),
     (Join-Path $pfx 'Google\\Chrome\\Application\\chrome.exe')
 )
-$chromeExe = $chromePaths | Where-Object { Test-Path $_ } | Select-Object -First 1
-if (-not $chromeExe) { throw 'Chrome executable was not found after MSI install' }
-
-$desktop = [Environment]::GetFolderPath('CommonDesktopDirectory')
-$link = Join-Path $desktop 'Google Chrome.lnk'
-if (-not (Test-Path $link)) {
+$chromeExe = $chromePaths | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1
+if (-not $chromeExe) {
     try {
-        $wsh = New-Object -ComObject WScript.Shell
-        $sc = $wsh.CreateShortcut($link)
-        $sc.TargetPath = $chromeExe
-        $sc.Save()
+        $appPath = [string]([Microsoft.Win32.Registry]::GetValue('HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\chrome.exe', '', ''))
+        if ($appPath -and (Test-Path -LiteralPath $appPath)) { $chromeExe = $appPath }
     } catch {}
 }
-Set-Content -Path (Join-Path $env:SystemRoot 'bot-tele-chrome-ready') -Value 'ready' -Encoding Ascii
-Remove-Item -Force $outMsi -ErrorAction SilentlyContinue
-Remove-Item -Force $manifest -ErrorAction SilentlyContinue
+if (-not $chromeExe) { throw 'Chrome executable was not found after install' }
+
+foreach ($desktopDir in @(
+    ([Environment]::GetFolderPath('CommonDesktopDirectory')),
+    (Join-Path $env:SystemDrive 'Users\\Administrator\\Desktop')
+)) {
+    if ($desktopDir -and (Test-Path -LiteralPath $desktopDir)) {
+        $link = Join-Path $desktopDir 'Google Chrome.lnk'
+        if (-not (Test-Path -LiteralPath $link)) {
+            try {
+                $wsh = New-Object -ComObject WScript.Shell
+                $sc = $wsh.CreateShortcut($link)
+                $sc.TargetPath = $chromeExe
+                $sc.Save()
+            } catch {}
+        }
+    }
+}
+
+Set-Content -LiteralPath (Join-Path $env:SystemRoot 'bot-tele-chrome-ready') -Value 'ready' -Encoding Ascii
+foreach ($cf in $cleanupFiles) {
+    if ($cf -and (Test-Path -LiteralPath $cf)) {
+        Remove-Item -LiteralPath $cf -Force -ErrorAction SilentlyContinue
+    }
+}
 EOF_CHROME_PS1
     cat << 'EOF_CHROME_INSTALL' > "$os_dir/windows-install-chrome.bat"
 @echo off
-del "%SystemRoot%\\bot-tele-chrome-ready" >nul 2>&1
+setlocal EnableExtensions
+if exist "%SystemRoot%\\bot-tele-chrome-ready" (
+    schtasks /Delete /TN "DankaChromeBootstrap" /F >nul 2>&1
+    schtasks /Delete /TN "DankaChromeRetry" /F >nul 2>&1
+    del "%SystemDrive%\\windows-install-chrome.ps1" >nul 2>&1
+    del "%~f0" >nul 2>&1
+    exit /b 0
+)
+set "CHROME_TRIES_FILE=%SystemRoot%\\Temp\\bot-tele-chrome-tries"
+if not exist "%SystemRoot%\\Temp" mkdir "%SystemRoot%\\Temp" >nul 2>&1
+echo try>>"%CHROME_TRIES_FILE%"
 powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%SystemDrive%\\windows-install-chrome.ps1" >> "%SystemDrive%\\windows-setup.log" 2>&1
-if errorlevel 1 exit /b 1
-if not exist "%SystemRoot%\\bot-tele-chrome-ready" exit /b 1
-del "%SystemDrive%\\windows-install-chrome.ps1" >nul 2>&1
-del "%~f0" >nul 2>&1
-exit /b 0
+if exist "%SystemRoot%\\bot-tele-chrome-ready" (
+    schtasks /Delete /TN "DankaChromeBootstrap" /F >nul 2>&1
+    schtasks /Delete /TN "DankaChromeRetry" /F >nul 2>&1
+    del "%CHROME_TRIES_FILE%" >nul 2>&1
+    del "%SystemDrive%\\windows-install-chrome.ps1" >nul 2>&1
+    del "%~f0" >nul 2>&1
+    exit /b 0
+)
+for /f %%C in ('find /c /v "" ^< "%CHROME_TRIES_FILE%" 2^>nul') do if %%C GEQ 6 (
+    schtasks /Delete /TN "DankaChromeRetry" /F >nul 2>&1
+)
+exit /b 1
 EOF_CHROME_INSTALL
-    printf 'ready' > "$os_dir/Windows/bot-tele-chrome-required"
+    _chrome_win_dir=$(get_path_in_correct_case "$os_dir/Windows")
+    printf 'ready' > "$_chrome_win_dir/bot-tele-chrome-required"
     unix2dos "$os_dir/windows-install-chrome.ps1" 2>/dev/null || true
     unix2dos "$os_dir/windows-install-chrome.bat" 2>/dev/null || true
     # Chrome is intentionally NOT a standalone GPO startup entry. The final
-    # RDP bootstrap invokes it with bounded retries so a stuck MSI cannot block
-    # every later startup script indefinitely.
+    # RDP bootstrap invokes it after RDP/networking are up and schedules retries
+    # if Windows Setup temporarily blocks MSI or downloads.
 '''
 ` : "";
     const legacyWallpaper = getWallpaperJpegBase64(input.wallpaperPath);
     const wallpaperB64 = wallpaperInfo?.value ?? legacyWallpaper;
     const wallpaperExt = wallpaperInfo?.extension ?? "jpg";
+    const hasWallpaperConfig = Boolean(wallpaperB64 || safeWallpaperUrl);
     const wallpaperScript = wallpaperB64 ? `
 cat << 'EOF_WALLPAPER_B64' | base64 -d > /root/wallpaper.${wallpaperExt}
 ${wallpaperB64}
 EOF_WALLPAPER_B64
 chmod 644 /root/wallpaper.${wallpaperExt}
+` : safeWallpaperUrl ? `
+rm -f /root/wallpaper.download /root/wallpaper.jpg /root/wallpaper.png /root/wallpaper.bmp
+if curl --silent --show-error --location --fail --retry 3 --retry-delay 2 --connect-timeout 15 --max-time 60 \\
+  -A 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36' \\
+  -H 'Accept: image/*,*/*;q=0.8' --max-filesize 8388608 -o /root/wallpaper.download ${quote(safeWallpaperUrl)}; then
+  python3 - <<'EOF_WP_DETECT'
+import os
+src = '/root/wallpaper.download'
+if os.path.exists(src) and os.path.getsize(src) <= 8 * 1024 * 1024:
+    with open(src, 'rb') as f:
+        head = f.read(16)
+    ext = None
+    if head.startswith(b'\\xff\\xd8\\xff'):
+        ext = 'jpg'
+    elif head.startswith(b'\\x89PNG\\r\\n\\x1a\\n'):
+        ext = 'png'
+    elif head.startswith(b'BM'):
+        ext = 'bmp'
+    if ext:
+        os.replace(src, f'/root/wallpaper.{ext}')
+        print(f'[PATCH] Wallpaper downloaded on VPS ({ext})')
+EOF_WP_DETECT
+fi
+rm -f /root/wallpaper.download
 ` : "";
     // mkdir is the durable remote claim. An uncertain attempt is inspected, never executed a second time.
     // Caller must persist INSTALLING before calling and must never return here after scheduling reboot.
@@ -435,19 +594,19 @@ for i in $(seq 1 30); do
 done
 # Image reachability was already validated by selectWindowsImage() immediately before this step.
 ${input.installChrome === true ? `
-CHROME_MSI_URL='https://dl.google.com/dl/chrome/install/googlechromestandaloneenterprise64.msi'
-rm -f /root/google-chrome-enterprise.msi
+CHROME_PKG_URL=${quote(chromePreloadUrl)}
+rm -f /root/google-chrome-enterprise.msi /root/chrome-109.exe
 if ! curl --silent --show-error --location --fail --retry 4 --retry-delay 2 --connect-timeout 15 --max-time 180 \\
-  -o /root/google-chrome-enterprise.msi "$CHROME_MSI_URL"; then
+  -o ${quote(chromeLocalSource)} "$CHROME_PKG_URL"; then
   echo __VPS_CHROME_PACKAGE_UNREACHABLE__
   exit 1
 fi
-chrome_size=$(wc -c < /root/google-chrome-enterprise.msi)
+chrome_size=$(wc -c < ${quote(chromeLocalSource)})
 if [ "$chrome_size" -lt 10485760 ]; then
   echo __VPS_CHROME_PACKAGE_INVALID__
   exit 1
 fi
-echo "[PATCH] Chrome MSI preloaded: $chrome_size bytes"
+echo "[PATCH] Chrome package preloaded (${chromeAssetName}): $chrome_size bytes"
 ` : ""}
 COMMIT=${quote(INSTALLER_COMMIT)}
 curl --connect-timeout 20 --max-time 180 -fLo /root/reinstall.sh "https://raw.githubusercontent.com/bin456789/reinstall/$COMMIT/reinstall.sh"
@@ -466,10 +625,14 @@ trans_path = sys.argv[1]
 initrd_dir = os.path.dirname(trans_path)
 assets_dir = os.path.join(initrd_dir, 'configs', 'bot-tele')
 os.makedirs(assets_dir, exist_ok=True)
-if ${wallpaperB64 ? "True" : "False"} and os.path.exists('/root/wallpaper.${wallpaperExt}'):
-    shutil.copyfile('/root/wallpaper.${wallpaperExt}', os.path.join(assets_dir, 'wallpaper.${wallpaperExt}'))
+if ${hasWallpaperConfig ? "True" : "False"}:
+    for wp_ext in ('jpg', 'png', 'bmp'):
+        wp_source = f'/root/wallpaper.{wp_ext}'
+        if os.path.exists(wp_source):
+            shutil.copyfile(wp_source, os.path.join(assets_dir, f'wallpaper.{wp_ext}'))
+            break
 if ${input.installChrome === true ? "True" : "False"}:
-    chrome_source = '/root/google-chrome-enterprise.msi'
+    chrome_source = '${chromeLocalSource}'
     if not os.path.exists(chrome_source):
         raise SystemExit('Requested Chrome package is missing before initrd packing')
     def chrome_sha256(file_path):
@@ -479,11 +642,11 @@ if ${input.installChrome === true ? "True" : "False"}:
                 digest.update(chunk)
         return digest.hexdigest()
     chrome_expected = chrome_sha256(chrome_source)
-    chrome_asset = os.path.join(assets_dir, 'google-chrome-enterprise.msi')
+    chrome_asset = os.path.join(assets_dir, '${chromeAssetName}')
     shutil.copyfile(chrome_source, chrome_asset)
     if chrome_sha256(chrome_asset) != chrome_expected:
         raise SystemExit('Chrome package failed checksum verification before initrd packing')
-    with open(os.path.join(assets_dir, 'google-chrome-enterprise.sha256'), 'w', encoding='ascii', newline='\\n') as manifest:
+    with open(os.path.join(assets_dir, '${chromeManifestName}'), 'w', encoding='ascii', newline='\\n') as manifest:
         manifest.write(chrome_expected + '\\n')
 
 with open(trans_path, 'r', encoding='utf-8') as f:
@@ -495,13 +658,16 @@ gpo_found = False
 wallpaper_copy_code = r'''    _bot_assets=\${BOT_TELE_CONFIG_ROOT:-/configs/bot-tele}
     _wp_src=""
     _wp_ext=""
-    for _ext in jpg png; do
+    for _ext in jpg png bmp; do
         if [ -f "$_bot_assets/wallpaper.$_ext" ]; then _wp_src="$_bot_assets/wallpaper.$_ext"; _wp_ext="$_ext"; break; fi
     done
     if [ -n "$_wp_src" ]; then
         wallpaper_win_dir=$(get_path_in_correct_case "$os_dir/Windows")
         if [ -d "$wallpaper_win_dir" ]; then
             cp -f "$_wp_src" "$wallpaper_win_dir/bot-tele-wallpaper.$_wp_ext" 2>/dev/null || true
+            _wp_danka_dir=$(get_path_in_correct_case "$wallpaper_win_dir/Web/Wallpaper/Danka")
+            mkdir -p "$_wp_danka_dir" 2>/dev/null || true
+            cp -f "$_wp_src" "$_wp_danka_dir/wallpaper.$_wp_ext" 2>/dev/null || true
         fi
     fi'''
 password_bat_code = r'''    cat << 'EOF_PASSWORD_PS1' > "$os_dir/windows-set-admin-password.ps1"
@@ -559,6 +725,8 @@ fix_bat_code = r'''    cat << 'EOF_RDP_FIX' > "$os_dir/windows-fix-rdp.bat"
 @echo off
 setlocal EnableExtensions
 if exist "%SystemRoot%\\bot-tele-rdp-ready" exit /b 0
+powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$c=@(Get-WmiObject Win32_Process -EA SilentlyContinue | Where-Object { $_.Name -ieq 'cmd.exe' -and $_.CommandLine -like '*windows-fix-rdp.bat*' } | Sort-Object CreationDate); if ($c.Count -gt 1) { $me=Get-WmiObject Win32_Process -Filter ('ProcessId='+$PID) -EA SilentlyContinue; if ($me -and $c[0].ProcessId -ne $me.ParentProcessId) { exit 1 } }" >nul 2>&1
+if errorlevel 1 exit /b 0
 set "BOT_TELE_LOG=%SystemDrive%\\windows-setup.log"
 echo [%date% %time%] bot-tele critical bootstrap start>>"%BOT_TELE_LOG%"
 
@@ -655,11 +823,12 @@ if defined ipv6_addr if defined ipv6_gateway (
 exit /b 0
 :BOT_TELE_NETCONF_DONE
 
-rem RDP is already enabled. Password/Chrome are optional setup tasks and must never gate RDP.
+rem RDP is already enabled. Password/Wallpaper/Chrome are applied after netconf.
 if not exist "%SystemRoot%\\bot-tele-password-ready" (
     if exist "%SystemDrive%\\windows-set-admin-password.bat" call "%SystemDrive%\\windows-set-admin-password.bat"
 )
-${input.installChrome === true ? `if exist "%SystemRoot%\\\\bot-tele-chrome-required" if not exist "%SystemRoot%\\\\bot-tele-chrome-ready" (\n    if exist "%SystemDrive%\\\\windows-install-chrome.bat" call "%SystemDrive%\\\\windows-install-chrome.bat"\n)\n` : ""}rem Re-assert the critical RDP settings after customization scripts.
+if exist "%SystemDrive%\\windows-set-wallpaper.bat" call "%SystemDrive%\\windows-set-wallpaper.bat" >> "%BOT_TELE_LOG%" 2>&1
+${input.installChrome === true ? `if exist "%SystemRoot%\\bot-tele-chrome-required" if not exist "%SystemRoot%\\bot-tele-chrome-ready" (\n    if exist "%SystemDrive%\\windows-install-chrome.bat" call "%SystemDrive%\\windows-install-chrome.bat"\n)\n` : ""}rem Re-assert the critical RDP settings after customization scripts.
 reg add "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Terminal Server" /v fDenyTSConnections /t REG_DWORD /d 0 /f >nul 2>&1
 reg add "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Terminal Server\\WinStations\\RDP-Tcp" /v UserAuthentication /t REG_DWORD /d 0 /f >nul 2>&1
 reg add "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Terminal Server\\WinStations\\RDP-Tcp" /v SecurityLayer /t REG_DWORD /d 0 /f >nul 2>&1
@@ -672,6 +841,7 @@ echo [%date% %time%] bot-tele prerequisites ready; enabling RDP>>"%BOT_TELE_LOG%
 rem Nonaktifkan keharusan tekan Ctrl+Alt+Del saat login
 reg add "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System" /v DisableCAD /t REG_DWORD /d 1 /f
 reg add "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon" /v DisableCAD /t REG_DWORD /d 1 /f
+reg add "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows NT\\Terminal Services" /v fDisableWallpaper /t REG_DWORD /d 0 /f >nul 2>&1
 
 
 rem ========================================================
@@ -746,7 +916,14 @@ sc config XblGameSave start= disabled >nul 2>&1
 sc config XboxNetApiSvc start= disabled >nul 2>&1
 sc config XboxGipSvc start= disabled >nul 2>&1
 
-if exist "%SystemDrive%\\windows-set-wallpaper.bat" call "%SystemDrive%\\windows-set-wallpaper.bat" >> "%SystemDrive%\\windows-setup.log" 2>&1
+if exist "%SystemDrive%\\windows-set-wallpaper.bat" call "%SystemDrive%\\windows-set-wallpaper.bat" >> "%BOT_TELE_LOG%" 2>&1
+if exist "%SystemRoot%\\bot-tele-chrome-required" if not exist "%SystemRoot%\\bot-tele-chrome-ready" (
+    if exist "%SystemDrive%\\windows-install-chrome.bat" (
+        echo [%date% %time%] WARNING: Chrome install deferred; scheduling background retry tasks>>"%BOT_TELE_LOG%"
+        schtasks /Create /TN "DankaChromeBootstrap" /SC ONSTART /RU SYSTEM /RL HIGHEST /TR "cmd.exe /c %SystemDrive%\\windows-install-chrome.bat" /F >>"%BOT_TELE_LOG%" 2>&1
+        schtasks /Create /TN "DankaChromeRetry" /SC MINUTE /MO 1 /RU SYSTEM /RL HIGHEST /TR "cmd.exe /c %SystemDrive%\\windows-install-chrome.bat" /F >>"%BOT_TELE_LOG%" 2>&1
+    )
+)
 rem Remove staged OOBE answer files and temporary netconf scripts after first boot.
 del /f /q "%SystemRoot%\\Panther\\Unattend.xml" >nul 2>&1
 del /f /q "%SystemRoot%\\Panther\\Unattend\\Unattend.xml" >nul 2>&1
@@ -1087,14 +1264,35 @@ EOF_VIRTIO_DDB_DEVICE
 # customization must not abort SetupComplete before the VPS has networking.
 wallpaper_bat_code = r'''    cat << 'EOF_WALLPAPER_PS1' > "$os_dir/danka-wallpaper.ps1"
 $ErrorActionPreference = 'Stop'
+if ($env:USERNAME -match '^(defaultuser0|SYSTEM)$') { exit 0 }
+$marker = Join-Path $env:LOCALAPPDATA 'bot-tele-wallpaper-applied'
+if (Test-Path -LiteralPath $marker) { exit 0 }
 $wallpaper = $null
-foreach ($candidate in @((Join-Path $env:SystemRoot 'bot-tele-wallpaper.jpg'), (Join-Path $env:SystemRoot 'bot-tele-wallpaper.png'))) {
+foreach ($candidate in @(
+    (Join-Path $env:SystemRoot 'Web\\Wallpaper\\Danka\\wallpaper.jpg'),
+    (Join-Path $env:SystemRoot 'Web\\Wallpaper\\Danka\\wallpaper.png'),
+    (Join-Path $env:SystemRoot 'Web\\Wallpaper\\Danka\\wallpaper.bmp'),
+    (Join-Path $env:SystemRoot 'bot-tele-wallpaper.jpg'),
+    (Join-Path $env:SystemRoot 'bot-tele-wallpaper.png'),
+    (Join-Path $env:SystemRoot 'bot-tele-wallpaper.bmp')
+)) {
     if (Test-Path -LiteralPath $candidate) { $wallpaper = $candidate; break }
 }
 if (-not $wallpaper) { exit 0 }
-Set-ItemProperty -LiteralPath 'HKCU:\\Control Panel\\Desktop' -Name Wallpaper -Value $wallpaper
-Set-ItemProperty -LiteralPath 'HKCU:\\Control Panel\\Desktop' -Name WallpaperStyle -Value '10'
-Set-ItemProperty -LiteralPath 'HKCU:\\Control Panel\\Desktop' -Name TileWallpaper -Value '0'
+$targetWallpaper = $wallpaper
+try {
+    Add-Type -AssemblyName System.Drawing
+    $bmpDir = Join-Path $env:LOCALAPPDATA 'DankaWallpaper'
+    New-Item -ItemType Directory -Force -Path $bmpDir | Out-Null
+    $bmpPath = Join-Path $bmpDir 'wallpaper.bmp'
+    $img = [System.Drawing.Image]::FromFile($wallpaper)
+    try {
+        $img.Save($bmpPath, [System.Drawing.Imaging.ImageFormat]::Bmp)
+        if (Test-Path -LiteralPath $bmpPath) { $targetWallpaper = $bmpPath }
+    } finally {
+        $img.Dispose()
+    }
+} catch {}
 Add-Type -TypeDefinition @'
 using System.Runtime.InteropServices;
 public class DankaWallpaper {
@@ -1102,25 +1300,81 @@ public class DankaWallpaper {
     public static extern bool SystemParametersInfo(int action, int param, string value, int flags);
 }
 '@
-[DankaWallpaper]::SystemParametersInfo(0x0014, 0, $wallpaper, 3) | Out-Null
+function Apply-DankaWallpaper {
+    $themesDir = Join-Path $env:APPDATA 'Microsoft\\Windows\\Themes'
+    Remove-Item -LiteralPath (Join-Path $themesDir 'TranscodedWallpaper') -Force -ErrorAction SilentlyContinue
+    Remove-Item -Path (Join-Path $themesDir 'CachedFiles\\*') -Force -ErrorAction SilentlyContinue
+    Set-ItemProperty -LiteralPath 'HKCU:\\Control Panel\\Desktop' -Name Wallpaper -Value $targetWallpaper
+    Set-ItemProperty -LiteralPath 'HKCU:\\Control Panel\\Desktop' -Name WallpaperStyle -Value '10'
+    Set-ItemProperty -LiteralPath 'HKCU:\\Control Panel\\Desktop' -Name TileWallpaper -Value '0'
+    [DankaWallpaper]::SystemParametersInfo(0x0014, 0, $targetWallpaper, 3) | Out-Null
+}
+Start-Sleep -Seconds 3
+Apply-DankaWallpaper
+Start-Sleep -Seconds 5
+Apply-DankaWallpaper
+Set-Content -LiteralPath $marker -Value 'applied' -Encoding Ascii -ErrorAction SilentlyContinue
+try {
+    Remove-ItemProperty -LiteralPath 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run' -Name SetDankaWallpaper -ErrorAction SilentlyContinue
+} catch {}
 EOF_WALLPAPER_PS1
     cat << 'EOF_WALLPAPER_INSTALL' > "$os_dir/windows-set-wallpaper.bat"
 @echo off
+setlocal EnableExtensions
 set "WP="
-if exist "%SystemRoot%\\bot-tele-wallpaper.jpg" set "WP=%SystemRoot%\\bot-tele-wallpaper.jpg"
-if exist "%SystemRoot%\\bot-tele-wallpaper.png" set "WP=%SystemRoot%\\bot-tele-wallpaper.png"
+set "WP_EXT="
+for %%E in (jpg png bmp) do if exist "%SystemRoot%\\bot-tele-wallpaper.%%E" (
+    set "WP=%SystemRoot%\\bot-tele-wallpaper.%%E"
+    set "WP_EXT=%%E"
+)
 if not defined WP exit /b 0
+
+mkdir "%SystemRoot%\\Web\\Wallpaper\\Danka" >nul 2>&1
+set "WP_FINAL=%SystemRoot%\\Web\\Wallpaper\\Danka\\wallpaper.%WP_EXT%"
+copy /y "%WP%" "%WP_FINAL%" >nul 2>&1
+if not exist "%WP_FINAL%" set "WP_FINAL=%WP%"
+
+takeown /f "%SystemRoot%\\Web\\Wallpaper\\Windows\\img0.jpg" /a >nul 2>&1
+icacls "%SystemRoot%\\Web\\Wallpaper\\Windows\\img0.jpg" /grant Administrators:F >nul 2>&1
+copy /y "%WP_FINAL%" "%SystemRoot%\\Web\\Wallpaper\\Windows\\img0.jpg" >nul 2>&1
+del /f /q "%SystemRoot%\\Web\\4K\\Wallpaper\\Windows\\*.*" >nul 2>&1
+
+reg add "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\PersonalizationCSP" /v DesktopImagePath /t REG_SZ /d "%WP_FINAL%" /f >nul 2>&1
+reg add "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\PersonalizationCSP" /v DesktopImageUrl /t REG_SZ /d "%WP_FINAL%" /f >nul 2>&1
+reg add "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\PersonalizationCSP" /v DesktopImageStatus /t REG_DWORD /d 1 /f >nul 2>&1
+reg add "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\PersonalizationCSP" /v LockScreenImagePath /t REG_SZ /d "%WP_FINAL%" /f >nul 2>&1
+reg add "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\PersonalizationCSP" /v LockScreenImageUrl /t REG_SZ /d "%WP_FINAL%" /f >nul 2>&1
+reg add "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\PersonalizationCSP" /v LockScreenImageStatus /t REG_DWORD /d 1 /f >nul 2>&1
+reg add "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows NT\\Terminal Services" /v fDisableWallpaper /t REG_DWORD /d 0 /f >nul 2>&1
+
 reg load HKU\\DefaultUser "%SystemDrive%\\Users\\Default\\NTUSER.DAT" >nul 2>&1
 if not errorlevel 1 (
-    reg add "HKU\\DefaultUser\\Control Panel\\Desktop" /v Wallpaper /t REG_SZ /d "%WP%" /f >nul 2>&1
+    reg add "HKU\\DefaultUser\\Control Panel\\Desktop" /v Wallpaper /t REG_SZ /d "%WP_FINAL%" /f >nul 2>&1
     reg add "HKU\\DefaultUser\\Control Panel\\Desktop" /v WallpaperStyle /t REG_SZ /d "10" /f >nul 2>&1
     reg add "HKU\\DefaultUser\\Control Panel\\Desktop" /v TileWallpaper /t REG_SZ /d "0" /f >nul 2>&1
+    reg delete "HKU\\DefaultUser\\Control Panel\\Desktop" /v TranscodedImageCount /f >nul 2>&1
     reg unload HKU\\DefaultUser >nul 2>&1
 )
-reg add "HKU\\.DEFAULT\\Control Panel\\Desktop" /v Wallpaper /t REG_SZ /d "%WP%" /f >nul 2>&1
+
+for /d %%U in ("%SystemDrive%\\Users\\*") do (
+    if exist "%%~fU\\NTUSER.DAT" (
+        reg load HKU\\BotTeleUser "%%~fU\\NTUSER.DAT" >nul 2>&1
+        if not errorlevel 1 (
+            reg add "HKU\\BotTeleUser\\Control Panel\\Desktop" /v Wallpaper /t REG_SZ /d "%WP_FINAL%" /f >nul 2>&1
+            reg add "HKU\\BotTeleUser\\Control Panel\\Desktop" /v WallpaperStyle /t REG_SZ /d "10" /f >nul 2>&1
+            reg add "HKU\\BotTeleUser\\Control Panel\\Desktop" /v TileWallpaper /t REG_SZ /d "0" /f >nul 2>&1
+            reg delete "HKU\\BotTeleUser\\Control Panel\\Desktop" /v TranscodedImageCount /f >nul 2>&1
+            reg unload HKU\\BotTeleUser >nul 2>&1
+        )
+    )
+    if exist "%%~fU\\AppData\\Roaming\\Microsoft\\Windows\\Themes\\TranscodedWallpaper" del /f /q "%%~fU\\AppData\\Roaming\\Microsoft\\Windows\\Themes\\TranscodedWallpaper" >nul 2>&1
+    if exist "%%~fU\\AppData\\Roaming\\Microsoft\\Windows\\Themes\\CachedFiles" del /f /q "%%~fU\\AppData\\Roaming\\Microsoft\\Windows\\Themes\\CachedFiles\\*.*" >nul 2>&1
+)
+
+reg add "HKU\\.DEFAULT\\Control Panel\\Desktop" /v Wallpaper /t REG_SZ /d "%WP_FINAL%" /f >nul 2>&1
 reg add "HKU\\.DEFAULT\\Control Panel\\Desktop" /v WallpaperStyle /t REG_SZ /d "10" /f >nul 2>&1
 reg add "HKU\\.DEFAULT\\Control Panel\\Desktop" /v TileWallpaper /t REG_SZ /d "0" /f >nul 2>&1
-reg add "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\RunOnce" /v SetDankaWallpaper /t REG_SZ /d "powershell.exe -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File %SystemDrive%\\danka-wallpaper.ps1" /f >nul 2>&1
+reg add "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run" /v SetDankaWallpaper /t REG_SZ /d "powershell.exe -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File %SystemDrive%\\danka-wallpaper.ps1" /f >nul 2>&1
 del "%~f0" >nul 2>&1
 exit /b 0
 EOF_WALLPAPER_INSTALL
@@ -1240,6 +1494,7 @@ for line in lines:
 
 [\\Policies\\Microsoft\\Windows NT\\Terminal Services]
 "fEnableWddmDriver"=dword:00000000
+"fDisableWallpaper"=dword:00000000
 EOF_BOT_GPO_REG
             apk add hivex-perl >/dev/null
             echo "[PATCH] Registering LocalGPO startup bootstrap in offline SOFTWARE hive"
@@ -1266,7 +1521,7 @@ EOF_BOT_GPO_REG
         use_gpo=true
         echo "[PATCH] OOBE/generalized Windows: enabling LocalGPO bootstrap with SetupComplete fallback" >&2
     fi''')
-${wallpaperB64 ? "        new_lines.append(wallpaper_copy_code)\n        new_lines.append(wallpaper_bat_code)\n" : ""}
+${hasWallpaperConfig ? "        new_lines.append(wallpaper_copy_code)\n        new_lines.append(wallpaper_bat_code)\n" : ""}
 ${input.installChrome === true ? "        new_lines.append(chrome_bat_code)\n" : ""}
         new_lines.append(r'''    bats="$bats windows-fix-rdp.bat"
     _bot_tele_after=
