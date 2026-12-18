@@ -340,28 +340,28 @@ chrome_bat_code = r'''    _bot_assets=\${BOT_TELE_CONFIG_ROOT:-/configs/bot-tele
 
     cat << 'EOF_CHROME_PS1' > "$os_dir/windows-install-chrome.ps1"
 $ErrorActionPreference = 'Stop'
-$outMsi = Join-Path $env:WINDIR 'Temp\\google-chrome-enterprise.msi'
-if (-not (Test-Path $outMsi)) { throw 'Preloaded Chrome MSI is missing' }
-if ((Get-Item $outMsi).Length -lt 10485760) { throw 'Preloaded Chrome MSI is incomplete' }
-$manifest = Join-Path $env:WINDIR 'Temp\\google-chrome-enterprise.sha256'
-if (-not (Test-Path $manifest)) { throw 'Preloaded Chrome MSI checksum manifest is missing' }
-$expectedHash = (Get-Content -LiteralPath $manifest -Raw).Trim()
-if ($expectedHash -notmatch '^[0-9a-f]{64}$') { throw 'Preloaded Chrome MSI checksum manifest is invalid' }
-if ((Get-FileHash -LiteralPath $outMsi -Algorithm SHA256).Hash -ne $expectedHash) {
-    throw 'Preloaded Chrome MSI checksum mismatch'
+$isLegacyServer = (Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue).Caption -match 'Server 2012 R2|Server 2012'
+if ($isLegacyServer) {
+    $url = 'https://dl.google.com/release2/chrome/juzaykgd5e6nyvk27fwtbrjgoa_109.0.5414.129/109.0.5414.129_chrome_installer.exe'
+    $file = Join-Path $env:WINDIR 'Temp\\chrome-109.exe'
+    Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $file -ErrorAction Stop
+    $proc = Start-Process -FilePath $file -ArgumentList '/silent','/install' -Wait -PassThru
+    if ($proc.ExitCode -ne 0) { throw "Chrome 109 installer failed with exit code $($proc.ExitCode)" }
+} else {
+    $outMsi = Join-Path $env:WINDIR 'Temp\\google-chrome-enterprise.msi'
+    if (-not (Test-Path $outMsi)) { throw 'Preloaded Chrome MSI is missing' }
+    if ((Get-Item $outMsi).Length -lt 10485760) { throw 'Preloaded Chrome MSI is incomplete' }
+    $manifest = Join-Path $env:WINDIR 'Temp\\google-chrome-enterprise.sha256'
+    if (-not (Test-Path $manifest)) { throw 'Preloaded Chrome MSI checksum manifest is missing' }
+    $expectedHash = (Get-Content -LiteralPath $manifest -Raw).Trim()
+    if ($expectedHash -notmatch '^[0-9a-f]{64}$') { throw 'Preloaded Chrome MSI checksum manifest is invalid' }
+    if ((Get-FileHash -LiteralPath $outMsi -Algorithm SHA256).Hash -ne $expectedHash) { throw 'Preloaded Chrome MSI checksum mismatch' }
+    Start-Service msiserver -ErrorAction SilentlyContinue
+    $log = Join-Path $env:TEMP 'chrome-msi-install.log'
+    $proc = Start-Process msiexec.exe -ArgumentList "/i \`"$outMsi\`" /qn /norestart /L*V! \`"$log\`"" -PassThru
+    if (-not $proc.WaitForExit(90000)) { try { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue } catch {}; throw 'Chrome MSI timed out after 90 seconds' }
+    if ($proc.ExitCode -ne 0 -and $proc.ExitCode -ne 3010) { throw "Chrome MSI failed with exit code $($proc.ExitCode)" }
 }
-
-Start-Service msiserver -ErrorAction SilentlyContinue
-$log = Join-Path $env:TEMP 'chrome-msi-install.log'
-$proc = Start-Process msiexec.exe -ArgumentList "/i \`"$outMsi\`" /qn /norestart /L*V! \`"$log\`"" -PassThru
-if (-not $proc.WaitForExit(90000)) {
-    try { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue } catch {}
-    throw 'Chrome MSI timed out after 90 seconds'
-}
-if ($proc.ExitCode -ne 0 -and $proc.ExitCode -ne 3010) {
-    throw "Chrome MSI failed with exit code $($proc.ExitCode)"
-}
-
 $pf = [Environment]::GetFolderPath('ProgramFiles')
 $pfx = [Environment]::GetFolderPath('ProgramFilesX86')
 $chromePaths = @(
