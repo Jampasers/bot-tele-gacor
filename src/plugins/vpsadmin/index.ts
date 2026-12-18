@@ -171,7 +171,11 @@ async function renderVpsGlobalSettings(ctx: AdminContext): Promise<void> {
   const price = settings.globalPrice === null
     ? "Belum diatur (masih memakai harga fallback per-image)."
     : "Rp" + settings.globalPrice.toLocaleString("id-ID");
-  const wallpaper = settings.globalWallpaperUrl || "Belum diatur (memakai wallpaper fallback per-image jika tersedia).";
+  const wallpaper = !settings.globalWallpaperUrl
+    ? "Belum diatur (memakai wallpaper fallback per-image jika tersedia)."
+    : settings.globalWallpaperUrl.startsWith("tgfile:")
+      ? "Gambar Telegram"
+      : settings.globalWallpaperUrl;
   const kb = new InlineKeyboard()
     .text("💰 Atur Harga Global", "vpsadmin:global-price")
     .row()
