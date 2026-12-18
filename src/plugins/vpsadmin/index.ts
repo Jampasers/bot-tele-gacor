@@ -37,7 +37,7 @@ export async function handleVpsAdminAction(ctx: AdminContext, input: string): Pr
   if (action.type === "vps_global_wallpaper") {
     const url = input.trim();
     if (url !== "-" && (!/^https?:\/\//i.test(url) || url.length > 2048)) {
-      await ctx.reply("URL wallpaper harus http/https (maksimal 2048 karakter). Kirim <code>-</code> untuk menghapus wallpaper global.", { parse_mode: "HTML" });
+      await ctx.reply("Kirim gambar langsung atau URL http/https. Kirim <code>-</code> untuk menghapus wallpaper global.", { parse_mode: "HTML" });
       return true;
     }
     const wallpaperUrl = url === "-" ? "" : url;
@@ -245,7 +245,32 @@ export function registerVpsAdminPanel(bot: Bot<AdminContext>): void {
   bot.callbackQuery("vpsadmin:global-wallpaper", adminOnly, async (ctx) => {
     await ctx.answerCallbackQuery();
     ctx.session.adminAction = { type: "vps_global_wallpaper" };
-    await ctx.reply("🖼️ Kirim URL wallpaper global (http/https). Wallpaper ini akan dipakai untuk semua image dan order baru. Kirim <code>-</code> untuk menghapus setting global.", { parse_mode: "HTML" });
+    await ctx.reply("🖼️ Kirim <b>gambar</b> wallpaper langsung di chat atau kirim URL http/https.\n\nKirim <code>-</code> untuk menghapus wallpaper global.", { parse_mode: "HTML" });
+  });
+
+  bot.on("message:photo", adminOnly, async (ctx) => {
+    if (ctx.session.adminAction?.type !== "vps_global_wallpaper") return;
+    const photo = ctx.message.photo.at(-1);
+    if (!photo) return void await ctx.reply("❌ Foto tidak ditemukan. Coba kirim ulang.");
+    const fileId = photo.file_id;
+    await BotConfigModel.updateOne(
+      {},
+      { $set: { vpsGlobalWallpaperUrl: "tgfile:" + fileId } },
+      { upsert: true },
+    );
+    ctx.session.adminAction = undefined;
+    await writeAdminAudit({
+      actorId: String(ctx.from?.id ?? "unknown"),
+      action: "VPS_GLOBAL_WALLPAPER_UPDATE",
+      resource: "vps-settings",
+      resourceId: "global",
+      metadata: { wallpaperConfigured: true, source: "telegram-photo" },
+    });
+    await ctx.reply("✅ Wallpaper global berhasil diset dari gambar Telegram.", {
+      reply_markup: new InlineKeyboard()
+        .text("👁️ Cek Wallpaper", "vpsadmin:preview-wallpaper")
+        .text("⚙️ Settings", "vpsadmin:settings"),
+    });
   });
 
   bot.callbackQuery("vpsadmin:preview-wallpaper", adminOnly, async (ctx) => {
@@ -258,7 +283,19 @@ export function registerVpsAdminPanel(bot: Bot<AdminContext>): void {
     }
 
     try {
-      const response = await fetch(wallpaperUrl, { signal: AbortSignal.timeout(15_000) });
+      let response: Response;
+      if (wallpaperUrl.startsWith("tgfile:")) {
+        const fileId = wallpaperUrl.slice("tgfile:".length);
+        const config = loadConfig();
+        const file = await ctx.api.getFile(fileId);
+        if (!file.file_path) throw new Error("Telegram file path tidak tersedia.");
+        response = await fetch(
+          "https://api.telegram.org/file/bot" + config.BOT_TOKEN + "/" + file.file_path,
+          { signal: AbortSignal.timeout(15_000) },
+        );
+      } else {
+        response = await fetch(wallpaperUrl, { signal: AbortSignal.timeout(15_000) });
+      }
       if (!response.ok) throw new Error("HTTP " + response.status);
 
       const contentType = response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() ?? "";
@@ -277,7 +314,7 @@ export function registerVpsAdminPanel(bot: Bot<AdminContext>): void {
       await ctx.replyWithPhoto(
         new InputFile(bytes, "vps-wallpaper." + extension),
         {
-          caption: "🖼️ <b>WALLPAPER GLOBAL</b>\n\nURL: <code>" + wallpaperUrl.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;") + "</code>",
+          caption: "🖼️ <b>WALLPAPER GLOBAL</b>\n\nSumber: " + (wallpaperUrl.startsWith("tgfile:") ? "Gambar Telegram" : "URL"),
           parse_mode: "HTML",
           reply_markup: new InlineKeyboard()
             .text("🖼️ Ganti Wallpaper", "vpsadmin:global-wallpaper")
