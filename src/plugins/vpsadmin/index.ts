@@ -1,5 +1,6 @@
 import { InputFile, InlineKeyboard, type Bot } from "grammy";
 import { BotConfigModel, VpsImageModel, VpsInstallOrderModel } from "../../database/models/index.js";
+import { loadConfig } from "../../config/env.js";
 import { loadVpsInstallerSettings, resolveVpsInstallerPrice } from "../../vps/settings.js";
 import { adminOnly, writeAdminAudit } from "../../modules/admin/auth.js";
 import { encryptSecret } from "../../vps/crypto.js";
