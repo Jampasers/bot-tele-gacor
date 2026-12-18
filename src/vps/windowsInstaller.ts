@@ -618,7 +618,7 @@ sed -i "/^confhome=/s|/main$|/$COMMIT|" /root/reinstall.sh
 sed -i "/^confhome_cn=/s|/main$|/$COMMIT|" /root/reinstall.sh
 sed -i 's/command curl --insecure /command curl /' /root/reinstall.sh
 chmod 700 /root/reinstall.sh
-\${input.os === "windows2016" ? \`
+${input.os === "windows2016" ? \`
 # Server 2016: reinstall.sh validates the decompressed image type before trans.sh exists.
 # file(1) reports the VHD as "Microsoft"; normalize only this OS to the accepted raw type.
 python3 - <<'EOF_PATCH_2016'
