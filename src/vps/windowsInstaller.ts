@@ -940,6 +940,23 @@ public class DankaWallpaper {
 EOF_WALLPAPER_PS1
     cat << 'EOF_WALLPAPER_INSTALL' > "$os_dir/windows-set-wallpaper.bat"
 @echo off
+set "WP="
+if exist "%SystemRoot%\bot-tele-wallpaper.jpg" set "WP=%SystemRoot%\bot-tele-wallpaper.jpg"
+if exist "%SystemRoot%\bot-tele-wallpaper.png" set "WP=%SystemRoot%\bot-tele-wallpaper.png"
+if not defined WP exit /b 0
+reg load HKU\DefaultUser "%SystemDrive%\Users\Default\NTUSER.DAT" >nul 2>&1
+if not errorlevel 1 (
+    reg add "HKU\DefaultUser\Control Panel\Desktop" /v Wallpaper /t REG_SZ /d "%WP%" /f >nul 2>&1
+    reg add "HKU\DefaultUser\Control Panel\Desktop" /v WallpaperStyle /t REG_SZ /d "10" /f >nul 2>&1
+    reg add "HKU\DefaultUser\Control Panel\Desktop" /v TileWallpaper /t REG_SZ /d "0" /f >nul 2>&1
+    reg unload HKU\DefaultUser >nul 2>&1
+)
+reg add "HKU\.DEFAULT\Control Panel\Desktop" /v Wallpaper /t REG_SZ /d "%WP%" /f >nul 2>&1
+reg add "HKU\.DEFAULT\Control Panel\Desktop" /v WallpaperStyle /t REG_SZ /d "10" /f >nul 2>&1
+reg add "HKU\.DEFAULT\Control Panel\Desktop" /v TileWallpaper /t REG_SZ /d "0" /f >nul 2>&1
+exit /b 0
+EOF_WALLPAPER_INSTALL' > "$os_dir/windows-set-wallpaper.bat"
+@echo off
 rem ========================================================
 rem PASANG WALLPAPER KUSTOM (DANKA STORE)
 rem ========================================================
