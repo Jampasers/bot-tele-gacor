@@ -1723,7 +1723,7 @@ python3 -c '
 with open("/root/reinstall.sh", "r", encoding="utf-8") as f:
     content = f.read()
 target = "chmod a+x $initrd_dir/trans.sh $initrd_dir/initrd-network.sh"
-replacement = target + "\\n    DANKA_WINDOWS_OS=${quote(input.os)} DANKA_WINDOWS_IMAGE_FORMAT=${quote(input.imageUrl.toLowerCase().endsWith('.vhdx.zst') ? 'vhdx' : 'raw')} python3 /root/patch_trans.py \\\"$initrd_dir/trans.sh\\\""
+replacement = target + "\\n    python3 /root/patch_trans.py \\\"$initrd_dir/trans.sh\\\""
 if target in content:
     with open("/root/reinstall.sh", "w", encoding="utf-8") as f:
         f.write(content.replace(target, replacement, 1))
