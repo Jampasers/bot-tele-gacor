@@ -164,7 +164,7 @@ if bats_marker not in data:
     raise SystemExit("modify_windows bats marker not found")
 
 bootstrap = r'''
-    # Preconfigure OOBE before first Windows boot. Do not use SkipMachineOOBE.
+    # Preconfigure OOBE before first Windows boot and skip the interactive first-run flow.
     # install_windows already detected and validated the WIM architecture before calling modify_windows.
     # Reuse that value instead of reading a hard-coded ControlSet001 from the SYSTEM hive.
     _danka_arch=${arch:-}
