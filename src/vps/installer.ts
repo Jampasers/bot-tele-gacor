@@ -2,6 +2,7 @@ import { lookup } from "node:dns/promises";
 import { spawn } from "node:child_process";
 import net from "node:net";
 import { VpsImageModel, VpsInstallOrderModel } from "../database/models/index.js";
+import { loadConfig } from "../config/env.js";
 import { decryptSecret } from "./crypto.js";
 import { execSsh, getRemoteCommandExitCode, type SshProgressStage, type SshTarget } from "./ssh.js";
 import { generatePassword, launchWindows, redactInstallerOutput, registerOs, scheduleInstallerReboot, selectWindowsImage, type InstallerDependencies } from "./windowsInstaller.js";
@@ -422,13 +423,31 @@ export async function installVps(orderId: string, report: (progress: number, ste
     const wallpaperUrl = order.wallpaperUrl || image.wallpaperUrl;
     if (wallpaperUrl) {
       try {
-        const response = await fetch(wallpaperUrl, {
-          headers: {
-            "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-            accept: "image/*,*/*;q=0.8",
-          },
-          signal: AbortSignal.timeout(20_000),
-        });
+        let response: Response;
+        if (wallpaperUrl.startsWith("tgfile:")) {
+          const fileId = wallpaperUrl.slice("tgfile:".length);
+          const config = loadConfig();
+          const fileResponse = await fetch(
+            "https://api.telegram.org/bot" + config.BOT_TOKEN + "/getFile?file_id=" + encodeURIComponent(fileId),
+            { signal: AbortSignal.timeout(20_000) },
+          );
+          if (!fileResponse.ok) throw new Error("Telegram getFile HTTP " + fileResponse.status);
+          const fileData = await fileResponse.json() as { ok?: boolean; result?: { file_path?: string } };
+          const filePath = fileData.result?.file_path;
+          if (!fileData.ok || !filePath) throw new Error("Telegram file path tidak tersedia.");
+          response = await fetch(
+            "https://api.telegram.org/file/bot" + config.BOT_TOKEN + "/" + filePath,
+            { signal: AbortSignal.timeout(20_000) },
+          );
+        } else {
+          response = await fetch(wallpaperUrl, {
+            headers: {
+              "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+              accept: "image/*,*/*;q=0.8",
+            },
+            signal: AbortSignal.timeout(20_000),
+          });
+        }
         if (response.ok) {
           const bytes = Buffer.from(await response.arrayBuffer());
           if (bytes.length > 0 && bytes.length <= 8 * 1024 * 1024) {
@@ -441,13 +460,13 @@ export async function installVps(orderId: string, report: (progress: number, ste
                 extension: isPng ? "png" : isBmp ? "bmp" : "jpg",
               };
             } else {
-              console.warn(`[VPS:${orderId}] Wallpaper URL returned unsupported image format (bytes=${bytes.length})`);
+              console.warn(`[VPS:${orderId}] Wallpaper returned unsupported image format (bytes=${bytes.length})`);
             }
           } else {
-            console.warn(`[VPS:${orderId}] Wallpaper URL size invalid or >8MB (bytes=${bytes.length})`);
+            console.warn(`[VPS:${orderId}] Wallpaper size invalid or >8MB (bytes=${bytes.length})`);
           }
         } else {
-          console.warn(`[VPS:${orderId}] Wallpaper URL fetch HTTP ${response.status}`);
+          console.warn(`[VPS:${orderId}] Wallpaper fetch HTTP ${response.status}`);
         }
       } catch (wallpaperError: unknown) {
         console.warn(`[VPS:${orderId}] Wallpaper pre-fetch failed:`, wallpaperError instanceof Error ? wallpaperError.message : String(wallpaperError));
