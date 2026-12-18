@@ -173,6 +173,10 @@ describe("bot-tele Windows installer compatibility", () => {
     expect(modernScript).toContain("WaitForExit(300000)");
     expect(modernScript).toContain("https://cdn.example.test/wallpaper.jpg");
     expect(modernScript).toContain("wallpaper_copy_code");
+    expect(modernScript).toContain("bot-tele-stream-write.py");
+    expect(modernScript).toContain('if [ "$_magic8" = "conectix" ] || [ "$_magic8" = "vhdxfile" ]; then');
+    expect(modernScript).toContain('if first[:8] == b"conectix":');
+    expect(modernScript).toContain('elif first[:8] == b"vhdxfile":');
   });
 
   it("schedules one guarded reboot only after preparation is complete", async () => {

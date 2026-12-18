@@ -478,20 +478,19 @@ if (-not $chromeExe) {
 }
 if (-not $chromeExe) { throw 'Chrome executable was not found after install' }
 
-foreach ($desktopDir in @(
-    ([Environment]::GetFolderPath('CommonDesktopDirectory')),
-    (Join-Path $env:SystemDrive 'Users\\Administrator\\Desktop')
-)) {
-    if ($desktopDir -and (Test-Path -LiteralPath $desktopDir)) {
-        $link = Join-Path $desktopDir 'Google Chrome.lnk'
-        if (-not (Test-Path -LiteralPath $link)) {
-            try {
-                $wsh = New-Object -ComObject WScript.Shell
-                $sc = $wsh.CreateShortcut($link)
-                $sc.TargetPath = $chromeExe
-                $sc.Save()
-            } catch {}
-        }
+$desktopDir = [Environment]::GetFolderPath('CommonDesktopDirectory')
+if (-not ($desktopDir -and (Test-Path -LiteralPath $desktopDir))) {
+    $desktopDir = Join-Path $env:SystemDrive 'Users\\Administrator\\Desktop'
+}
+if ($desktopDir -and (Test-Path -LiteralPath $desktopDir)) {
+    $link = Join-Path $desktopDir 'Google Chrome.lnk'
+    if (-not (Test-Path -LiteralPath $link)) {
+        try {
+            $wsh = New-Object -ComObject WScript.Shell
+            $sc = $wsh.CreateShortcut($link)
+            $sc.TargetPath = $chromeExe
+            $sc.Save()
+        } catch {}
     }
 }
 
@@ -1642,14 +1641,231 @@ patched_trans = replace_shell_function(patched_trans, "pipe_extract", optimized_
 
 optimized_dd_raw = r"""dd_raw_with_extract() {
     info "dd raw"
-    apk add wget
+    apk add wget python3
 
     _danka_dd_started=$(date +%s)
     echo "[DANKA_TIMING] image_stream_write_started=$_danka_dd_started"
 
+    cat << 'EOF_STREAM_WRITER' > /tmp/bot-tele-stream-write.py
+import os, struct, sys
+
+dev_path = sys.argv[1]
+inp = sys.stdin.buffer
+
+def read_exact(n):
+    buf = bytearray()
+    while len(buf) < n:
+        chunk = inp.read(n - len(buf))
+        if not chunk:
+            break
+        buf.extend(chunk)
+    return bytes(buf)
+
+def skip_exact(n):
+    rem = n
+    while rem > 0:
+        chunk = inp.read(min(rem, 4 * 1024 * 1024))
+        if not chunk:
+            return False
+        rem -= len(chunk)
+    return True
+
+def drain():
+    while inp.read(4 * 1024 * 1024):
+        pass
+
+def pwrite_all(fd, data, offset):
+    mv = memoryview(data)
+    written = 0
+    while written < len(mv):
+        n = os.pwrite(fd, mv[written:], offset + written)
+        if n <= 0:
+            raise OSError("short pwrite")
+        written += n
+
+first = read_exact(512)
+if len(first) < 512:
+    raise SystemExit("Image stream truncated (< 512 bytes)")
+
+dev_fd = os.open(dev_path, os.O_WRONLY)
+try:
+    dev_size = os.lseek(dev_fd, 0, os.SEEK_END)
+    os.lseek(dev_fd, 0, os.SEEK_SET)
+
+    if first[:8] == b"conectix":
+        disk_type = struct.unpack(">I", first[60:64])[0]
+        if disk_type != 3:
+            raise SystemExit(f"Unsupported VHD disk_type={disk_type}")
+        dyn = read_exact(1024)
+        if len(dyn) < 1024 or dyn[:8] != b"cxsparse":
+            raise SystemExit("Invalid VHD dynamic header")
+        table_off, _hdr_ver, max_entries, block_size = struct.unpack(">QIII", dyn[16:36])
+        pos = 1536
+        if table_off < pos:
+            raise SystemExit(f"Unexpected VHD table_off={table_off}")
+        if table_off > pos:
+            if not skip_exact(table_off - pos):
+                raise SystemExit("EOF before VHD BAT")
+            pos = table_off
+        bat_bytes = max_entries * 4
+        bat_raw = read_exact(bat_bytes)
+        if len(bat_raw) < bat_bytes:
+            raise SystemExit("EOF reading VHD BAT")
+        pos += bat_bytes
+        entries = struct.unpack(f">{max_entries}I", bat_raw)
+        bitmap_size = (((block_size // 512) + 7) // 8 + 511) // 512 * 512
+        blocks = sorted((e * 512, idx) for idx, e in enumerate(entries) if e != 0xFFFFFFFF)
+        zero_pad = b"\\x00" * min(4 * 1024 * 1024, dev_size)
+        pwrite_all(dev_fd, zero_pad, 0)
+        if dev_size > len(zero_pad):
+            pwrite_all(dev_fd, zero_pad, dev_size - len(zero_pad))
+        for file_off, vidx in blocks:
+            if file_off < pos:
+                raise SystemExit(f"VHD block out of order: {file_off} < {pos}")
+            if file_off > pos:
+                if not skip_exact(file_off - pos):
+                    raise SystemExit("EOF skipping to VHD block")
+                pos = file_off
+            bm = read_exact(bitmap_size)
+            if len(bm) < bitmap_size:
+                raise SystemExit("EOF reading VHD bitmap")
+            pos += bitmap_size
+            data = read_exact(block_size)
+            if len(data) < block_size:
+                raise SystemExit("EOF reading VHD block data")
+            pos += block_size
+            dst_off = vidx * block_size
+            if dst_off >= dev_size:
+                continue
+            write_len = min(block_size, dev_size - dst_off)
+            pwrite_all(dev_fd, data[:write_len], dst_off)
+        drain()
+        print(f"[PATCH] Dynamic VHD streamed: {len(blocks)} blocks ({len(blocks)*block_size//1048576} MiB)", flush=True)
+
+    elif first[:8] == b"vhdxfile":
+        hdr_rest = read_exact(327680 - 512)
+        hdr = first + hdr_rest
+        pos = len(hdr)
+        BAT_GUID = bytes.fromhex("6677c22d23f600429d64115e9bfd4a08")
+        META_GUID = bytes.fromhex("06a27c8b90479a4bb8fe575f050f886e")
+        bat_reg = None
+        meta_reg = None
+        for rt_off in (196608, 262144):
+            if hdr[rt_off:rt_off+4] == b"regi":
+                cnt = struct.unpack("<I", hdr[rt_off+8:rt_off+12])[0]
+                for j in range(cnt):
+                    e = rt_off + 16 + j * 32
+                    guid = hdr[e:e+16]
+                    fo, flen = struct.unpack("<QI", hdr[e+16:e+28])
+                    if guid == BAT_GUID:
+                        bat_reg = (fo, flen)
+                    elif guid == META_GUID:
+                        meta_reg = (fo, flen)
+                if bat_reg and meta_reg:
+                    break
+        if not bat_reg or not meta_reg:
+            raise SystemExit("VHDX BAT/Metadata region not found")
+        regions = sorted([("meta", meta_reg[0], meta_reg[1]), ("bat", bat_reg[0], bat_reg[1])], key=lambda x: x[1])
+        reg_data = {}
+        for name, fo, flen in regions:
+            if fo < pos:
+                raise SystemExit(f"VHDX region {name} before pos")
+            if fo > pos:
+                if not skip_exact(fo - pos):
+                    raise SystemExit(f"EOF before VHDX {name}")
+                pos = fo
+            buf = read_exact(flen)
+            if len(buf) < flen:
+                raise SystemExit(f"EOF reading VHDX {name}")
+            pos += flen
+            reg_data[name] = buf
+        mb = reg_data["meta"]
+        if mb[:8] != b"metadata":
+            raise SystemExit("Invalid VHDX metadata signature")
+        mcnt = struct.unpack("<H", mb[10:12])[0]
+        FILE_PARAMS_GUID = bytes.fromhex("3767a1ca36fa434db3b633f0aa44e76b")
+        VDISK_SIZE_GUID = bytes.fromhex("2442a52f1bcd7648b2115dbed83bf4b8")
+        LOG_SEC_GUID = bytes.fromhex("1dbf41816fa90947ba47f233a8faab5f")
+        block_size = None
+        vdisk_size = None
+        log_sec = 512
+        for j in range(mcnt):
+            e = 32 + j * 32
+            guid = mb[e:e+16]
+            ioff, ilen = struct.unpack("<II", mb[e+16:e+24])
+            if guid == FILE_PARAMS_GUID:
+                block_size = struct.unpack("<I", mb[ioff:ioff+4])[0]
+            elif guid == VDISK_SIZE_GUID:
+                vdisk_size = struct.unpack("<Q", mb[ioff:ioff+8])[0]
+            elif guid == LOG_SEC_GUID:
+                log_sec = struct.unpack("<I", mb[ioff:ioff+4])[0]
+        if not block_size or not vdisk_size:
+            raise SystemExit("VHDX missing block_size or vdisk_size")
+        chunk_ratio = (1 << 23) * log_sec // block_size
+        total_data_blocks = (vdisk_size + block_size - 1) // block_size
+        bat_buf = reg_data["bat"]
+        blocks = []
+        bat_idx = 0
+        for vidx in range(total_data_blocks):
+            if vidx > 0 and (vidx % chunk_ratio == 0):
+                bat_idx += 1
+            if (bat_idx + 1) * 8 > len(bat_buf):
+                break
+            entry = struct.unpack("<Q", bat_buf[bat_idx*8:(bat_idx+1)*8])[0]
+            bat_idx += 1
+            state = entry & 0x7
+            file_off_mb = (entry >> 20) & 0xFFFFFFFFFFF
+            if state == 6 and file_off_mb > 0:
+                blocks.append((file_off_mb * 1048576, vidx))
+        blocks.sort()
+        zero_pad = b"\\x00" * min(4 * 1024 * 1024, dev_size)
+        pwrite_all(dev_fd, zero_pad, 0)
+        if dev_size > len(zero_pad):
+            pwrite_all(dev_fd, zero_pad, dev_size - len(zero_pad))
+        for file_off, vidx in blocks:
+            if file_off < pos:
+                raise SystemExit(f"VHDX block out of order: {file_off} < {pos}")
+            if file_off > pos:
+                if not skip_exact(file_off - pos):
+                    raise SystemExit("EOF skipping to VHDX block")
+                pos = file_off
+            dst_off = vidx * block_size
+            rem = block_size
+            cur_dst = dst_off
+            while rem > 0:
+                chunk = read_exact(min(rem, 4 * 1024 * 1024))
+                if not chunk:
+                    raise SystemExit("EOF reading VHDX block")
+                pos += len(chunk)
+                rem -= len(chunk)
+                if cur_dst < dev_size:
+                    wlen = min(len(chunk), dev_size - cur_dst)
+                    pwrite_all(dev_fd, chunk[:wlen], cur_dst)
+                cur_dst += len(chunk)
+        drain()
+        print(f"[PATCH] Dynamic VHDX streamed: {len(blocks)} blocks ({len(blocks)*block_size//1048576} MiB)", flush=True)
+
+    else:
+        pwrite_all(dev_fd, first, 0)
+        off = len(first)
+        while True:
+            chunk = inp.read(4 * 1024 * 1024)
+            if not chunk:
+                break
+            if off < dev_size:
+                wlen = min(len(chunk), dev_size - off)
+                pwrite_all(dev_fd, chunk[:wlen], off)
+            off += len(chunk)
+finally:
+    os.fsync(dev_fd)
+    os.close(dev_fd)
+EOF_STREAM_WRITER
+
+    blkdiscard /dev/$xda 2>/dev/null || true
+
     # Keep the image streaming into the target disk; do not buffer it in RAM.
-    # A larger block size can reduce small writes. pipefail catches failed streams.
-    if ! (set -o pipefail; wget "$img" -O- | pipe_extract | dd of=/dev/$xda bs=4M) 2>/tmp/dd_stderr; then
+    # Streams raw, dynamic VHD (conectix/cxsparse), and dynamic VHDX directly (4M chunks; fallback dd bs=4M).
+    if ! (set -o pipefail; wget "$img" -O- | pipe_extract | python3 /tmp/bot-tele-stream-write.py /dev/$xda) 2>/tmp/dd_stderr; then
         if grep -iq 'No space' /tmp/dd_stderr; then
             apk add parted
             disk_size=$(get_disk_size /dev/$xda)
@@ -1670,6 +1886,9 @@ optimized_dd_raw = r"""dd_raw_with_extract() {
             error_and_exit "$(cat /tmp/dd_stderr)"
         fi
     fi
+
+    rm -f /tmp/bot-tele-stream-write.py
+    apk del python3 >/dev/null 2>&1 || true
 
     _danka_dd_finished=$(date +%s)
     _danka_dd_elapsed=$((_danka_dd_finished - _danka_dd_started))
@@ -1724,12 +1943,24 @@ with open("/root/reinstall.sh", "r", encoding="utf-8") as f:
     content = f.read()
 target = "chmod a+x $initrd_dir/trans.sh $initrd_dir/initrd-network.sh"
 replacement = target + "\\n    python3 /root/patch_trans.py \\\"$initrd_dir/trans.sh\\\""
-if target in content:
-    with open("/root/reinstall.sh", "w", encoding="utf-8") as f:
-        f.write(content.replace(target, replacement, 1))
-    print("[PATCH] Hook patch_trans.py aktif di reinstall.sh")
-else:
+if target not in content:
     raise SystemExit("Target hook string not found in reinstall.sh")
+content = content.replace(target, replacement, 1)
+
+ft_target = "type=\\"$(file -b $file | fix_file_type)\\""
+ft_replacement = """_magic8=$(head -c 8 "$file" 2>/dev/null | tr -d "\\0" || true)
+        if [ "$_magic8" = "conectix" ] || [ "$_magic8" = "vhdxfile" ]; then
+            type="raw"
+        else
+            type="$(file -b $file | fix_file_type)"
+        fi"""
+if ft_target not in content:
+    raise SystemExit("file_enhanced hook string not found in reinstall.sh")
+content = content.replace(ft_target, ft_replacement, 1)
+
+with open("/root/reinstall.sh", "w", encoding="utf-8") as f:
+    f.write(content)
+print("[PATCH] Hook patch_trans.py + VHD/VHDX file_enhanced aktif di reinstall.sh")
 '
 
 bash /root/reinstall.sh dd \\
