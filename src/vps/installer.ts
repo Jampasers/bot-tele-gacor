@@ -287,7 +287,9 @@ export function checkImageCompatibility(image: { minStorageGB: number; minRamGB:
 const REINSTALL_COMMIT = "6a0a2c9b3c678728fe63bc8bbb0ab82c86717830";
 
 export async function installVps(orderId: string, report: (progress: number, step: string, log: string) => Promise<void>): Promise<{ rdpUsername: string; rdpPassword: string; rdpRegion: string; timeline: VpsInstallTimelineItem[] } | null> {
-  const order = await VpsInstallOrderModel.findById(orderId).select("+sshPasswordEncrypted").lean();
+  const order = await VpsInstallOrderModel.findById(orderId)
+    .select("+sshPasswordEncrypted +sshPrivateKeyEncrypted +sshPassphraseEncrypted")
+    .lean();
   if (!order) throw new Error("VPS install order not found");
   const image = await VpsImageModel.findById(order.imageId).select("+rdpPasswordEncrypted").lean();
   if (!image) throw new Error("VPS image no longer exists");
@@ -297,6 +299,8 @@ export async function installVps(orderId: string, report: (progress: number, ste
     port: order.sshPort,
     username: order.sshUsername,
     ...(order.sshPasswordEncrypted ? { password: decryptSecret(order.sshPasswordEncrypted) } : {}),
+    ...(order.sshPrivateKeyEncrypted ? { privateKey: decryptSecret(order.sshPrivateKeyEncrypted) } : {}),
+    ...(order.sshPassphraseEncrypted ? { passphrase: decryptSecret(order.sshPassphraseEncrypted) } : {}),
   };
 
   const timeline: VpsInstallTimelineItem[] = [];
@@ -392,6 +396,8 @@ export async function installVps(orderId: string, report: (progress: number, ste
         const rawMessage = error instanceof Error ? error.message : String(error);
         const message = redactInstallerOutput(rawMessage, [
           target.password ?? "",
+          target.privateKey ?? "",
+          target.passphrase ?? "",
           installerPassword,
           Buffer.from(installerPassword, "utf8").toString("base64"),
           Buffer.from(`${installerPassword}AdministratorPassword`, "utf16le").toString("base64"),
@@ -417,7 +423,9 @@ export async function installVps(orderId: string, report: (progress: number, ste
         candidates: [url],
       }, undefined, installerDeps);
     } catch (error) {
-      const detail = error instanceof Error ? redactInstallerOutput(error.message, [target.password ?? ""]) : "Unknown image check error.";
+      const detail = error instanceof Error
+        ? redactInstallerOutput(error.message, [target.password ?? "", target.privateKey ?? "", target.passphrase ?? ""])
+        : "Unknown image check error.";
       throw new Error("VPS_PREFLIGHT_FAILED:Windows image check failed from the VPS: " + detail.slice(0, 600));
     }
     const wallpaperUrl = order.wallpaperUrl || image.wallpaperUrl;

@@ -13,6 +13,8 @@ const vpsInstallOrderSchema = new Schema({
   sshPort: { type: Number, required: true, min: 1, max: 65535, default: 22 },
   sshUsername: { type: String, required: true },
   sshPasswordEncrypted: { type: String, select: false },
+  sshPrivateKeyEncrypted: { type: String, select: false },
+  sshPassphraseEncrypted: { type: String, select: false },
   status: { type: String, enum: ["PENDING_PAYMENT", "PAID", "PREFLIGHT_FAILED", "INSTALLING", "WAITING_BOOT", "CHECKING_RDP", "READY", "FAILED", "REFUNDED", "CANCELLED"], default: "PENDING_PAYMENT", index: true },
   currentStep: { type: String, default: "waiting_payment" },
   progress: { type: Number, default: 0, min: 0, max: 100 },
@@ -41,6 +43,8 @@ export interface VpsInstallOrderRecord {
   sshPort: number;
   sshUsername: string;
   sshPasswordEncrypted?: string;
+  sshPrivateKeyEncrypted?: string;
+  sshPassphraseEncrypted?: string;
   status: string;
   currentStep: string;
   progress: number;

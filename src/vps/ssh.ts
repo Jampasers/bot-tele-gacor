@@ -1,4 +1,4 @@
-import { Client } from "ssh2";
+import { Client, utils as sshUtils } from "ssh2";
 import net from "node:net";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -9,6 +9,48 @@ export interface SshTarget {
   port: number;
   username: string;
   password?: string;
+  privateKey?: string;
+  passphrase?: string;
+}
+
+export type SshPrivateKeyValidation =
+  | { ok: true; key: string; encrypted: boolean }
+  | { ok: false; error: string };
+
+const MAX_PRIVATE_KEY_BYTES = 32_768;
+
+export function validateSshPrivateKey(raw: string): SshPrivateKeyValidation {
+  const normalized = raw.replace(/\r\n/g, "\n").trim();
+  if (!normalized) {
+    return { ok: false, error: "Private key kosong. Kirim isi private key SSH atau upload filenya." };
+  }
+  if (Buffer.byteLength(normalized, "utf8") > MAX_PRIVATE_KEY_BYTES) {
+    return { ok: false, error: "Ukuran private key terlalu besar (maksimal 32 KB)." };
+  }
+  if (/^(ssh-(ed25519|rsa|dss)|ecdsa-sha2-nistp\d+|sk-ssh-|sk-ecdsa-)\s+/i.test(normalized)) {
+    return {
+      ok: false,
+      error: "Itu adalah public key, bukan private key. Kirim file/teks PRIVATE key (diawali -----BEGIN ... PRIVATE KEY-----).",
+    };
+  }
+  if (!/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/.test(normalized) || !/-----END [A-Z0-9 ]*PRIVATE KEY-----/.test(normalized)) {
+    return {
+      ok: false,
+      error: "Format SSH private key tidak valid. Pastikan diawali -----BEGIN ... PRIVATE KEY----- dan diakhiri -----END ... PRIVATE KEY-----.",
+    };
+  }
+  const key = normalized + "\n";
+  const parsed = sshUtils.parseKey(key);
+  if (parsed instanceof Error) {
+    if (/encrypted|passphrase|no passphrase/i.test(parsed.message)) {
+      return { ok: true, key, encrypted: true };
+    }
+    return {
+      ok: false,
+      error: "SSH private key tidak dapat dibaca (" + parsed.message + "). Pastikan seluruh isi key ter-copy lengkap tanpa terpotong.",
+    };
+  }
+  return { ok: true, key, encrypted: false };
 }
 
 export type SshProgressStage = "tcp_connect" | "ssh_handshake" | "remote_command";
@@ -66,9 +108,17 @@ function assertSshTcpReachable(target: SshTarget): Promise<void> {
 function describeSshHandshakeFailure(error: unknown, target: SshTarget): Error {
   const endpoint = target.host + ":" + target.port;
   const code = errorCode(error);
+  const rawMessage = error instanceof Error ? error.message : String(error ?? "");
+  if (/cannot parse privatekey|bad decrypt|passphrase/i.test(rawMessage)) {
+    return new Error(`SSH private key gagal dibaca atau passphrase salah. Periksa kembali private key dan passphrase Anda.`);
+  }
   if (error && typeof error === "object" && "level" in error
       && (error as { level?: unknown }).level === "client-authentication") {
-    return new Error(`Port SSH ${endpoint} aktif, tetapi autentikasi ditolak. Periksa username/password SSH dan izin login akun.`);
+    return new Error(
+      target.privateKey
+        ? `Port SSH ${endpoint} aktif, tetapi autentikasi SSH key ditolak. Pastikan public key sudah terpasang di VPS dan username benar.`
+        : `Port SSH ${endpoint} aktif, tetapi autentikasi ditolak. Periksa username/password SSH dan izin login akun.`,
+    );
   }
   if (error && typeof error === "object" && "level" in error
       && (error as { level?: unknown }).level === "client-timeout") {
@@ -111,11 +161,16 @@ function connect(target: SshTarget): Promise<Client> {
       `SSH server ${target.host}:${target.port} closed the connection before SSH became ready.`,
     )));
     const keyPath = process.env.VPS_SSH_PRIVATE_KEY_PATH || homedir() + "/.ssh/id_ed25519";
-    const auth = target.password
-      ? { password: target.password }
-      : existsSync(keyPath)
-        ? { privateKey: readFileSync(keyPath) }
-        : {};
+    const auth = target.privateKey
+      ? {
+          privateKey: target.privateKey,
+          ...(target.passphrase ? { passphrase: target.passphrase } : {}),
+        }
+      : target.password
+        ? { password: target.password }
+        : existsSync(keyPath)
+          ? { privateKey: readFileSync(keyPath) }
+          : {};
     const config: ConnectConfig = {
       host: target.host,
       port: target.port,

@@ -52,7 +52,10 @@ export interface AdminSession {
   vpsHost?: string;
   vpsPort?: number;
   vpsUsername?: string;
+  vpsAuthMethod?: "password" | "key";
   vpsPassword?: string;
+  vpsPrivateKey?: string;
+  vpsPassphrase?: string;
   vpsInstallChrome?: boolean;
   vpsOrderId?: string;
 }

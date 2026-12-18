@@ -4,8 +4,10 @@ import { Bot, InlineKeyboard } from "grammy";
 import { VpsImageModel, VpsInstallOrderModel, UserModel } from "../../database/models/index.js";
 import type { VpsImageRecord, VpsInstallOrderRecord } from "../../database/models/index.js";
 import type { AdminContext } from "../../modules/admin/panel.js";
+import { loadConfig } from "../../config/env.js";
 import { encryptSecret } from "../../vps/crypto.js";
 import { checkImageCompatibility, imageForFirmware, preflightVps, type VpsPreflight } from "../../vps/installer.js";
+import { validateSshPrivateKey } from "../../vps/ssh.js";
 import { refundVpsBalance, chargeVpsBalance } from "../../vps/wallet.js";
 import type { Queue } from "bullmq";
 import type { QueuePayload } from "../../workers/queues/index.js";
@@ -20,18 +22,72 @@ function createVpsJobId(orderId: string): string {
   return "vps-" + orderId + "-" + randomUUID().slice(0, 8);
 }
 
+function hasVpsCredentials(session: AdminContext["session"]): boolean {
+  return session.vpsPrivateKey !== undefined || session.vpsPassword !== undefined;
+}
+
+function buildEncryptedSshFields(session: AdminContext["session"]): {
+  set: {
+    sshPasswordEncrypted?: string;
+    sshPrivateKeyEncrypted?: string;
+    sshPassphraseEncrypted?: string;
+  };
+  unset: Record<string, "">;
+} {
+  if (session.vpsPrivateKey) {
+    const set: { sshPrivateKeyEncrypted: string; sshPassphraseEncrypted?: string } = {
+      sshPrivateKeyEncrypted: encryptSecret(session.vpsPrivateKey),
+    };
+    const unset: Record<string, ""> = { sshPasswordEncrypted: "" };
+    if (session.vpsPassphrase) {
+      set.sshPassphraseEncrypted = encryptSecret(session.vpsPassphrase);
+    } else {
+      unset.sshPassphraseEncrypted = "";
+    }
+    return { set, unset };
+  }
+  const set: { sshPasswordEncrypted?: string } = {};
+  const unset: Record<string, ""> = {
+    sshPrivateKeyEncrypted: "",
+    sshPassphraseEncrypted: "",
+  };
+  if (session.vpsPassword) {
+    set.sshPasswordEncrypted = encryptSecret(session.vpsPassword);
+  } else {
+    unset.sshPasswordEncrypted = "";
+  }
+  return { set, unset };
+}
+
+function authMethodKeyboard(): InlineKeyboard {
+  return new InlineKeyboard()
+    .text("🔑 Password SSH", "vps:auth:password")
+    .text("🗝️ SSH Private Key", "vps:auth:key")
+    .row()
+    .text("❌ Batal", "vps:cancel");
+}
 
 async function preflightCurrent(ctx: AdminContext): Promise<{ image: VpsImageRecord; preflight: VpsPreflight } | null> {
   const imageId = ctx.session.vpsImageId;
   const host = ctx.session.vpsHost;
-  if (!imageId || !host || !ctx.session.vpsUsername || ctx.session.vpsPassword === undefined) return null;
+  if (!imageId || !host || !ctx.session.vpsUsername || !hasVpsCredentials(ctx.session)) return null;
   const image = await VpsImageModel.findOne({ _id: imageId, isActive: true }).lean<VpsImageRecord>();
   if (!image) {
     await ctx.reply("Image tidak tersedia.");
     clearVpsSession(ctx);
     return null;
   }
-  const preflight = await preflightVps({ host, port: ctx.session.vpsPort ?? 22, username: ctx.session.vpsUsername, password: ctx.session.vpsPassword });
+  const preflight = await preflightVps({
+    host,
+    port: ctx.session.vpsPort ?? 22,
+    username: ctx.session.vpsUsername,
+    ...(ctx.session.vpsPrivateKey
+      ? {
+          privateKey: ctx.session.vpsPrivateKey,
+          ...(ctx.session.vpsPassphrase ? { passphrase: ctx.session.vpsPassphrase } : {}),
+        }
+      : { password: ctx.session.vpsPassword }),
+  });
   return { image, preflight };
 }
 
@@ -91,7 +147,7 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
     (ctx.session as AdminContext["session"] & { vpsInstallChrome?: boolean }).vpsInstallChrome = false;
 
     // Saat user mengganti image, reuse koneksi VPS yang sudah diisi sebelumnya.
-    if (ctx.session.vpsHost && ctx.session.vpsUsername && ctx.session.vpsPassword !== undefined) {
+    if (ctx.session.vpsHost && ctx.session.vpsUsername && hasVpsCredentials(ctx.session)) {
       ctx.session.vpsAction = undefined;
       await ctx.reply("🔍 Mengecek image baru dengan koneksi VPS yang sama...");
       try {
@@ -137,7 +193,10 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
     ctx.session.vpsHost = undefined;
     ctx.session.vpsPort = undefined;
     ctx.session.vpsUsername = undefined;
+    ctx.session.vpsAuthMethod = undefined;
     ctx.session.vpsPassword = undefined;
+    ctx.session.vpsPrivateKey = undefined;
+    ctx.session.vpsPassphrase = undefined;
     ctx.session.vpsAction = "choose_ip";
     await ctx.reply("🖥️ <b>GANTI VPS</b>\n\nKirim IP/hostname VPS baru.", { parse_mode: "HTML" });
   });
@@ -166,7 +225,10 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
     ctx.session.vpsHost = undefined;
     ctx.session.vpsPort = undefined;
     ctx.session.vpsUsername = undefined;
+    ctx.session.vpsAuthMethod = undefined;
     ctx.session.vpsPassword = undefined;
+    ctx.session.vpsPrivateKey = undefined;
+    ctx.session.vpsPassphrase = undefined;
     ctx.session.vpsAction = "choose_ip";
     await ctx.reply("🔄 <b>GANTI VPS / KREDENSIAL</b>\n\nKirim IP/hostname VPS baru.", { parse_mode: "HTML" });
   });
@@ -274,6 +336,149 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
     await ctx.reply("❌ VPS installer dibatalkan.");
   });
 
+  const runPreflightAfterCredentials = async (ctx: AdminContext): Promise<void> => {
+    ctx.session.vpsAction = undefined;
+    await ctx.reply("🔍 Menguji SSH dan melakukan preflight VPS...");
+    try {
+      const result = await preflightCurrent(ctx);
+      if (!result) return;
+      const failures = checkImageCompatibility(result.image, result.preflight);
+      if (ctx.session.vpsOrderId) {
+        if (failures.length) {
+          await ctx.reply(formatVpsPreflight(result.image, result.preflight, failures), { parse_mode: "HTML", reply_markup: optionsKeyboard(ctx.session.vpsOrderId) });
+          return;
+        }
+        const order = await VpsInstallOrderModel.findById(ctx.session.vpsOrderId).lean();
+        if (!order || order.status !== "PREFLIGHT_FAILED") {
+          clearVpsSession(ctx);
+          await ctx.reply("Order installer tidak lagi menunggu perubahan VPS.");
+          return;
+        }
+        const encryptedSsh = buildEncryptedSshFields(ctx.session);
+        await VpsInstallOrderModel.updateOne(
+          { _id: order._id },
+          {
+            $set: {
+              sshHost: ctx.session.vpsHost,
+              sshPort: ctx.session.vpsPort ?? 22,
+              sshUsername: ctx.session.vpsUsername,
+              ...encryptedSsh.set,
+              imageUrl: imageForFirmware(result.image, result.preflight.firmware),
+              firmware: result.preflight.firmware,
+              status: "PAID",
+              currentStep: "queued",
+              progress: 1,
+              failureReason: undefined,
+              logs: [],
+            },
+            ...(Object.keys(encryptedSsh.unset).length ? { $unset: encryptedSsh.unset } : {}),
+          },
+        );
+        await queue.add("vps-install", { vpsInstallOrderId: String(order._id) }, { jobId: createVpsJobId(String(order._id)), attempts: 1, removeOnComplete: true });
+        clearVpsSession(ctx);
+        await ctx.reply("✅ VPS diganti. Image tetap. Instalasi dimulai.");
+        return;
+      }
+      await ctx.reply(formatVpsPreflight(result.image, result.preflight, failures), {
+        parse_mode: "HTML",
+        reply_markup: failures.length ? optionsKeyboard() : checkoutKeyboard(ctx),
+      });
+    } catch (error: unknown) {
+      ctx.session.vpsAction = "choose_ip";
+      await ctx.reply(
+        "⛔ <b>SSH/PREFLIGHT GAGAL</b>\n\n" +
+        (error instanceof Error ? error.message : String(error)) +
+        "\n\nTidak ada instalasi atau perubahan disk yang dijalankan. Bot tidak akan mengulang koneksi otomatis. Ganti IP/port atau batalkan.",
+        {
+          parse_mode: "HTML",
+          reply_markup: new InlineKeyboard().text("🔄 Ganti IP / Port SSH", "vps:change-vps").text("❌ Batal", "vps:cancel"),
+        },
+      );
+    }
+  };
+
+  const handlePrivateKeySubmission = async (ctx: AdminContext, rawKey: string): Promise<void> => {
+    if (!ctx.session.vpsHost || !ctx.session.vpsUsername || !ctx.session.vpsImageId) {
+      await ctx.reply("❌ Sesi VPS tidak lengkap. Mulai ulang installer.");
+      clearVpsSession(ctx);
+      return;
+    }
+    const validation = validateSshPrivateKey(rawKey);
+    if (!validation.ok) {
+      await ctx.reply("❌ " + validation.error);
+      return;
+    }
+    ctx.session.vpsAuthMethod = "key";
+    ctx.session.vpsPassword = undefined;
+    ctx.session.vpsPrivateKey = validation.key;
+    ctx.session.vpsPassphrase = undefined;
+    if (validation.encrypted) {
+      ctx.session.vpsAction = "choose_passphrase";
+      await ctx.reply("🔐 Private key ini dilindungi passphrase.\n\nKirim passphrase SSH key Anda (akan dienkripsi dan tidak ditampilkan di log).");
+      return;
+    }
+    await runPreflightAfterCredentials(ctx);
+  };
+
+  bot.callbackQuery("vps:auth:password", async (ctx) => {
+    await ctx.answerCallbackQuery();
+    if (!ctx.session.vpsHost || !ctx.session.vpsUsername || !ctx.session.vpsImageId) {
+      return void await ctx.reply("❌ Sesi VPS tidak lengkap. Mulai ulang installer.");
+    }
+    ctx.session.vpsAuthMethod = "password";
+    ctx.session.vpsPrivateKey = undefined;
+    ctx.session.vpsPassphrase = undefined;
+    ctx.session.vpsAction = "choose_password";
+    await ctx.reply(
+      "🔑 <b>Password SSH</b>\n\nPassword akan dienkripsi dan tidak ditampilkan di log.\nKirim password SSH VPS Anda.",
+      { parse_mode: "HTML" },
+    );
+  });
+
+  bot.callbackQuery("vps:auth:key", async (ctx) => {
+    await ctx.answerCallbackQuery();
+    if (!ctx.session.vpsHost || !ctx.session.vpsUsername || !ctx.session.vpsImageId) {
+      return void await ctx.reply("❌ Sesi VPS tidak lengkap. Mulai ulang installer.");
+    }
+    ctx.session.vpsAuthMethod = "key";
+    ctx.session.vpsPassword = undefined;
+    ctx.session.vpsPrivateKey = undefined;
+    ctx.session.vpsPassphrase = undefined;
+    ctx.session.vpsAction = "choose_private_key";
+    await ctx.reply(
+      "🗝️ <b>SSH PRIVATE KEY</b>\n\n" +
+      "Kirim private key SSH Anda (cocok untuk UpCloud, AWS, GCP, dll.):\n" +
+      "• <b>Paste langsung</b> isi private key, atau\n" +
+      "• <b>Upload file</b> key (<code>.pem</code>, <code>.key</code>, <code>id_ed25519</code>, <code>id_rsa</code>)\n\n" +
+      "🔒 Private key dienkripsi dan tidak pernah ditampilkan di log.",
+      { parse_mode: "HTML" },
+    );
+  });
+
+  bot.on("message:document", async (ctx, next) => {
+    if (ctx.session.vpsAction !== "choose_private_key") return next();
+    const doc = ctx.message.document;
+    if (!doc) return;
+    if (doc.file_size && doc.file_size > 64 * 1024) {
+      await ctx.reply("❌ Ukuran file terlalu besar untuk SSH private key (maksimal 64 KB).");
+      return;
+    }
+    try {
+      const file = await ctx.api.getFile(doc.file_id);
+      if (!file.file_path) throw new Error("Telegram file path tidak tersedia.");
+      const config = loadConfig();
+      const response = await fetch(
+        "https://api.telegram.org/file/bot" + config.BOT_TOKEN + "/" + file.file_path,
+        { signal: AbortSignal.timeout(15_000) },
+      );
+      if (!response.ok) throw new Error("Gagal mengunduh file key (HTTP " + response.status + ").");
+      const rawKey = await response.text();
+      await handlePrivateKeySubmission(ctx, rawKey);
+    } catch (error: unknown) {
+      await ctx.reply("❌ Gagal membaca file SSH private key: " + (error instanceof Error ? error.message : String(error)));
+    }
+  });
+
   bot.on("message:text", async (ctx, next) => {
     const action = ctx.session.vpsAction;
     if (!action || ctx.message.text.startsWith("/")) return next();
@@ -309,8 +514,38 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
         return;
       }
       ctx.session.vpsUsername = username;
-      ctx.session.vpsAction = "choose_password";
-      await ctx.reply("🔑 Password SSH?\nPassword akan dienkripsi dan tidak ditampilkan di log.\n\nKirim password, atau <code>skip</code> jika autentikasi password tidak tersedia.", { parse_mode: "HTML" });
+      ctx.session.vpsAction = "choose_auth_method";
+      await ctx.reply(
+        "🔐 <b>METODE LOGIN SSH</b>\n\n" +
+        "Target: <code>" + username + "@" + (ctx.session.vpsHost ?? "") + ":" + (ctx.session.vpsPort ?? 22) + "</code>\n\n" +
+        "Pilih metode login SSH (gunakan <b>SSH Private Key</b> untuk provider seperti UpCloud):",
+        { parse_mode: "HTML", reply_markup: authMethodKeyboard() },
+      );
+      return;
+    }
+
+    if (action === "choose_auth_method") {
+      if (/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/.test(input)) {
+        await handlePrivateKeySubmission(ctx, input);
+        return;
+      }
+      await ctx.reply("Pilih metode login SSH lewat tombol di bawah ini:", { reply_markup: authMethodKeyboard() });
+      return;
+    }
+
+    if (action === "choose_private_key") {
+      await handlePrivateKeySubmission(ctx, input);
+      return;
+    }
+
+    if (action === "choose_passphrase") {
+      if (!ctx.session.vpsHost || !ctx.session.vpsUsername || !ctx.session.vpsImageId || !ctx.session.vpsPrivateKey) {
+        await ctx.reply("❌ Sesi VPS tidak lengkap. Mulai ulang installer.");
+        clearVpsSession(ctx);
+        return;
+      }
+      ctx.session.vpsPassphrase = input;
+      await runPreflightAfterCredentials(ctx);
       return;
     }
 
@@ -320,46 +555,11 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
         clearVpsSession(ctx);
         return;
       }
+      ctx.session.vpsAuthMethod = "password";
+      ctx.session.vpsPrivateKey = undefined;
+      ctx.session.vpsPassphrase = undefined;
       ctx.session.vpsPassword = input.toLowerCase() === "skip" ? "" : input;
-      ctx.session.vpsAction = undefined;
-      await ctx.reply("🔍 Menguji SSH dan melakukan preflight VPS...");
-      try {
-        const result = await preflightCurrent(ctx);
-        if (!result) return;
-        const failures = checkImageCompatibility(result.image, result.preflight);
-        if (ctx.session.vpsOrderId) {
-          if (failures.length) {
-            await ctx.reply(formatVpsPreflight(result.image, result.preflight, failures), { parse_mode: "HTML", reply_markup: optionsKeyboard(ctx.session.vpsOrderId) });
-            return;
-          }
-          const order = await VpsInstallOrderModel.findById(ctx.session.vpsOrderId).lean();
-          if (!order || order.status !== "PREFLIGHT_FAILED") {
-            clearVpsSession(ctx);
-            await ctx.reply("Order installer tidak lagi menunggu perubahan VPS.");
-            return;
-          }
-          await VpsInstallOrderModel.updateOne({ _id: order._id }, { $set: { sshHost: ctx.session.vpsHost, sshPort: ctx.session.vpsPort ?? 22, sshUsername: ctx.session.vpsUsername, sshPasswordEncrypted: ctx.session.vpsPassword ? encryptSecret(ctx.session.vpsPassword) : undefined, imageUrl: imageForFirmware(result.image, result.preflight.firmware), firmware: result.preflight.firmware, status: "PAID", currentStep: "queued", progress: 1, failureReason: undefined, logs: [] } });
-          await queue.add("vps-install", { vpsInstallOrderId: String(order._id) }, { jobId: createVpsJobId(String(order._id)), attempts: 1, removeOnComplete: true });
-          clearVpsSession(ctx);
-          await ctx.reply("✅ VPS diganti. Image tetap. Instalasi dimulai.");
-          return;
-        }
-        await ctx.reply(formatVpsPreflight(result.image, result.preflight, failures), {
-          parse_mode: "HTML",
-          reply_markup: failures.length ? optionsKeyboard() : checkoutKeyboard(ctx),
-        });
-      } catch (error: unknown) {
-        ctx.session.vpsAction = "choose_ip";
-        await ctx.reply(
-          "⛔ <b>SSH/PREFLIGHT GAGAL</b>\n\n" +
-          (error instanceof Error ? error.message : String(error)) +
-          "\n\nTidak ada instalasi atau perubahan disk yang dijalankan. Bot tidak akan mengulang koneksi otomatis. Ganti IP/port atau batalkan.",
-          {
-            parse_mode: "HTML",
-            reply_markup: new InlineKeyboard().text("🔄 Ganti IP / Port SSH", "vps:change-vps").text("❌ Batal", "vps:cancel"),
-          },
-        );
-      }
+      await runPreflightAfterCredentials(ctx);
       return;
     }
 
@@ -368,7 +568,7 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
 
   bot.callbackQuery("vps:toggle-chrome", async (ctx) => {
     await ctx.answerCallbackQuery();
-    if (!ctx.session.vpsImageId || !ctx.session.vpsHost || !ctx.session.vpsUsername || ctx.session.vpsPassword === undefined) {
+    if (!ctx.session.vpsImageId || !ctx.session.vpsHost || !ctx.session.vpsUsername || !hasVpsCredentials(ctx.session)) {
       return void await ctx.reply("Sesi installer tidak lengkap. Mulai ulang.");
     }
     const session = ctx.session as AdminContext["session"] & { vpsInstallChrome?: boolean };
@@ -381,7 +581,7 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
 
   bot.callbackQuery("vps:pay", async (ctx) => {
     await ctx.answerCallbackQuery({ text: "Memvalidasi VPS..." });
-    if (!ctx.from || !ctx.session.vpsImageId || !ctx.session.vpsHost || !ctx.session.vpsUsername || ctx.session.vpsPassword === undefined) return void await ctx.reply("Sesi installer tidak lengkap. Mulai ulang.");
+    if (!ctx.from || !ctx.session.vpsImageId || !ctx.session.vpsHost || !ctx.session.vpsUsername || !hasVpsCredentials(ctx.session)) return void await ctx.reply("Sesi installer tidak lengkap. Mulai ulang.");
     let result: Awaited<ReturnType<typeof preflightCurrent>>;
     try {
       result = await preflightCurrent(ctx);
@@ -441,6 +641,7 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
     const charged = await chargeVpsBalance(user.telegramId, installerPrice, orderNumber);
     if (!charged) return void await ctx.reply("Saldo berubah saat proses pembayaran. Silakan coba lagi.");
 
+    const encryptedSsh = buildEncryptedSshFields(ctx.session);
     let order: VpsInstallOrderRecord;
     try {
       order = (await VpsInstallOrderModel.create({
@@ -455,7 +656,7 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
       sshHost: ctx.session.vpsHost,
       sshPort: ctx.session.vpsPort ?? 22,
       sshUsername: ctx.session.vpsUsername,
-      sshPasswordEncrypted: encryptSecret(ctx.session.vpsPassword),
+      ...encryptedSsh.set,
       status: finalFailures.length ? "PREFLIGHT_FAILED" : "PAID",
       currentStep: finalFailures.length ? "preflight_failed" : "queued",
       progress: finalFailures.length ? 0 : 1,
