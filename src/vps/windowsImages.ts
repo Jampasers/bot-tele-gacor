@@ -13,28 +13,38 @@ type WindowsDdOs = "windows2012r2" | "windows2016" | "windows2019" | "windows202
 interface WindowsImageDefinition {
   bios?: string;
   efi?: string;
+  fallbackBios?: string;
+  fallbackEfi?: string;
   env: Readonly<Record<WindowsBootMode, string>>;
 }
 
 const WINDOWS_DD_IMAGES: Readonly<Record<WindowsDdOs, WindowsImageDefinition>> = Object.freeze({
   windows2012r2: {
-    bios: "https://dl.lamp.sh/vhd/en_win2012r2.xz",
-    efi: "https://dl.lamp.sh/vhd/en_win2012r2_uefi.xz",
+    bios: "https://windows.dankastur.com/win2012r2-bios.vhd.zst",
+    efi: "https://windows.dankastur.com/win2012r2-uefi.vhd.zst",
+    fallbackBios: "https://dl.lamp.sh/vhd/en_win2012r2.xz",
+    fallbackEfi: "https://dl.lamp.sh/vhd/en_win2012r2_uefi.xz",
     env: { bios: "VPS_WIN2012R2_BIOS_URL", efi: "VPS_WIN2012R2_EFI_URL" },
   },
   windows2016: {
-    bios: "https://dl.lamp.sh/vhd/en_win2016.xz",
-    efi: "https://dl.lamp.sh/vhd/en_win2016_uefi.xz",
+    bios: "https://windows.dankastur.com/2016-bios.vhd.zst",
+    efi: "https://windows.dankastur.com/2016-uefi.vhdx.zst",
+    fallbackBios: "https://dl.lamp.sh/vhd/en_win2016.xz",
+    fallbackEfi: "https://dl.lamp.sh/vhd/en_win2016_uefi.xz",
     env: { bios: "VPS_WIN2016_BIOS_URL", efi: "VPS_WIN2016_EFI_URL" },
   },
   windows2019: {
-    bios: "https://dl.lamp.sh/vhd/en_win2019.xz",
-    efi: "https://dl.lamp.sh/vhd/en_win2019_uefi.xz",
+    bios: "https://windows.dankastur.com/win2019-bios.vhd.zst",
+    efi: "https://windows.dankastur.com/win2019-uefi.vhd.zst",
+    fallbackBios: "https://dl.lamp.sh/vhd/en_win2019.xz",
+    fallbackEfi: "https://dl.lamp.sh/vhd/en_win2019_uefi.xz",
     env: { bios: "VPS_WIN2019_BIOS_URL", efi: "VPS_WIN2019_EFI_URL" },
   },
   windows2022: {
-    bios: "https://dl.lamp.sh/vhd/en-us_win2022.xz",
-    efi: "https://dl.lamp.sh/vhd/en-us_win2022_uefi.xz",
+    bios: "https://windows.dankastur.com/2022-bios.vhd.zst",
+    efi: "https://windows.dankastur.com/2022-uefi.vhdx.zst",
+    fallbackBios: "https://dl.lamp.sh/vhd/en-us_win2022.xz",
+    fallbackEfi: "https://dl.lamp.sh/vhd/en-us_win2022_uefi.xz",
     env: { bios: "VPS_WIN2022_BIOS_URL", efi: "VPS_WIN2022_EFI_URL" },
   },
   windows2025: {
@@ -43,8 +53,10 @@ const WINDOWS_DD_IMAGES: Readonly<Record<WindowsDdOs, WindowsImageDefinition>> =
     env: { bios: "VPS_WIN2025_BIOS_URL", efi: "VPS_WIN2025_EFI_URL" },
   },
   windows10: {
-    bios: "https://dl.lamp.sh/vhd/en-us_windows10_ltsc.xz",
-    efi: "https://dl.lamp.sh/vhd/en-us_win10_ltsc_uefi.xz",
+    bios: "https://windows.dankastur.com/w10-bios.vhd.zst",
+    efi: "https://windows.dankastur.com/w10-uefi.vhdx.zst",
+    fallbackBios: "https://dl.lamp.sh/vhd/en-us_windows10_ltsc.xz",
+    fallbackEfi: "https://dl.lamp.sh/vhd/en-us_win10_ltsc_uefi.xz",
     env: { bios: "VPS_WIN10_BIOS_URL", efi: "VPS_WIN10_EFI_URL" },
   },
   windows10atlas: {
@@ -88,8 +100,9 @@ function mirrorImageUrl(defaultUrl: string, env: NodeJS.ProcessEnv): string | un
   const format = (env.VPS_WINDOWS_IMAGE_MIRROR_FORMAT ?? "zst").trim().toLowerCase();
   if (format !== "xz" && format !== "zst") throw new InstallerError("validation");
   const filename = new URL(defaultUrl).pathname.split("/").at(-1);
-  if (!filename?.endsWith(".xz")) throw new InstallerError("validation");
-  const mirroredName = filename.slice(0, -3) + `.${format}`;
+  if (!filename?.endsWith(".xz") && !filename?.endsWith(".zst")) throw new InstallerError("validation");
+  const compressedExt = filename.endsWith(".xz") ? ".xz" : ".zst";
+  const mirroredName = filename.slice(0, -compressedExt.length) + `.${format}`;
   return validateWindowsImageUrl(`${base.replace(/\/+$/, "")}/${mirroredName}`);
 }
 
@@ -109,6 +122,8 @@ export function resolveWindowsDdImageCandidates(
     if (mirror) candidates.push(mirror);
     candidates.push(validateWindowsImageUrl(defaultUrl));
   }
+  const fallbackUrl = bootMode === "efi" ? definition.fallbackEfi : definition.fallbackBios;
+  if (fallbackUrl) candidates.push(validateWindowsImageUrl(fallbackUrl));
   if (!candidates.length) throw new InstallerError("validation");
   return [...new Set(candidates)];
 }
