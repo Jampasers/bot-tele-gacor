@@ -618,6 +618,26 @@ sed -i "/^confhome=/s|/main$|/$COMMIT|" /root/reinstall.sh
 sed -i "/^confhome_cn=/s|/main$|/$COMMIT|" /root/reinstall.sh
 sed -i 's/command curl --insecure /command curl /' /root/reinstall.sh
 chmod 700 /root/reinstall.sh
+\${input.os === "windows2016" ? \`
+# Server 2016: reinstall.sh validates the decompressed image type before trans.sh exists.
+# file(1) reports the VHD as "Microsoft"; normalize only this OS to the accepted raw type.
+python3 - <<'EOF_PATCH_2016'
+from pathlib import Path
+p = Path('/root/reinstall.sh')
+s = p.read_text(encoding='utf-8')
+needle = "-e 's/Zstandard/zstd/i'"
+rule = "-e 's/^Microsoft.*/raw/i' \\
+"
+if rule not in s:
+    if s.count(needle) != 1:
+        raise SystemExit('Server 2016 reinstall.sh type anchor changed; refusing unsafe patch')
+    s = s.replace(needle, rule + needle, 1)
+    p.write_text(s, encoding='utf-8')
+    print('[PATCH] Windows Server 2016: Microsoft image type normalized to raw')
+else:
+    print('[PATCH] Windows Server 2016: image type patch already present')
+EOF_PATCH_2016
+\` : ""}
 ${wallpaperScript}
 cat << 'EOF_PATCH_PY' > /root/patch_trans.py
 import hashlib
