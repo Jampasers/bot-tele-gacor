@@ -1,8 +1,10 @@
-import { Client, utils as sshUtils } from "ssh2";
+import ssh2 from "ssh2";
 import net from "node:net";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import type { ConnectConfig } from "ssh2";
+import type { Client as SshClient, ConnectConfig } from "ssh2";
+
+const { Client, utils: sshUtils } = ssh2;
 
 export interface SshTarget {
   host: string;
@@ -133,7 +135,7 @@ function describeSshHandshakeFailure(error: unknown, target: SshTarget): Error {
   return new Error(`TCP SSH ${endpoint} terbuka, tetapi sesi SSH gagal dibuat${code ? " (" + code + ")" : ""}. Periksa konfigurasi sshd dan kredensial.`);
 }
 
-function connect(target: SshTarget): Promise<Client> {
+function connect(target: SshTarget): Promise<SshClient> {
   return new Promise((resolve, reject) => {
     const client = new Client();
     let settled = false;
