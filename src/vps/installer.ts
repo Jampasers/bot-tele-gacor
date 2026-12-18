@@ -417,6 +417,21 @@ export async function installVps(orderId: string, report: (progress: number, ste
       const detail = error instanceof Error ? redactInstallerOutput(error.message, [target.password ?? ""]) : "Unknown image check error.";
       throw new Error("VPS_PREFLIGHT_FAILED:Windows image check failed from the VPS: " + detail.slice(0, 600));
     }
+    let wallpaperPayload: { base64: string; extension: "jpg" | "png" } | null = null;
+    const wallpaperUrl = order.wallpaperUrl || image.wallpaperUrl;
+    if (wallpaperUrl) {
+      try {
+        const response = await fetch(wallpaperUrl, { signal: AbortSignal.timeout(15_000) });
+        if (response.ok) {
+          const bytes = Buffer.from(await response.arrayBuffer());
+          if (bytes.length <= 4 * 1024 * 1024) {
+            const isJpeg = bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+            const isPng = bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47 && bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a;
+            if (isJpeg || isPng) wallpaperPayload = { base64: bytes.toString("base64"), extension: isPng ? "png" : "jpg" };
+          }
+        }
+      } catch { /* RDP fallback remains available when xfreerdp can reach the URL. */ }
+    }
     await reportStep(15, "installer_prepare", "Image is reachable. Sending Windows installer preparation script over SSH");
     launch = await launchWindows({
       ip: order.sshHost,
@@ -429,6 +444,8 @@ export async function installVps(orderId: string, report: (progress: number, ste
       imageUrl: selectedImage,
       targetDisk: preflight.rootDisk,
       installChrome: order.installChrome === true,
+      wallpaperBase64: wallpaperPayload?.base64,
+      wallpaperExtension: wallpaperPayload?.extension,
     }, undefined, installerDeps);
   } finally {
     clearInterval(installerHeartbeat);
