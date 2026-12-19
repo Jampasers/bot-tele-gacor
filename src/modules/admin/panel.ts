@@ -42,6 +42,8 @@ export type AdminPanelAction =
   | { type: "vps_advanced"; imageId: string }
   | { type: "vps_global_price" }
   | { type: "vps_global_wallpaper" }
+  | { type: "vps_free_add" }
+  | { type: "vps_free_revoke" }
   | PaymentAdminAction;
 
 export interface AdminSession {

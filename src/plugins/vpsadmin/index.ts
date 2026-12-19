@@ -1,8 +1,15 @@
 import { InputFile, InlineKeyboard, type Bot } from "grammy";
-import { BotConfigModel, VpsImageModel, VpsInstallOrderModel } from "../../database/models/index.js";
+import { BotConfigModel, UserModel, VpsImageModel, VpsInstallOrderModel } from "../../database/models/index.js";
 import { loadConfig } from "../../config/env.js";
 import { loadVpsInstallerSettings, resolveVpsInstallerPrice } from "../../vps/settings.js";
 import { formatAverageDurationLabel } from "../../vps/installStats.js";
+import {
+  formatFreeAccessExpiry,
+  grantVpsFreeAccess,
+  listActiveVpsFreeAccess,
+  parseFreeAccessDuration,
+  revokeVpsFreeAccess,
+} from "../../vps/freeAccess.js";
 import { adminOnly, writeAdminAudit } from "../../modules/admin/auth.js";
 import { encryptSecret } from "../../vps/crypto.js";
 import type { AdminContext } from "../../modules/admin/panel.js";
@@ -16,7 +23,9 @@ type VpsAdminAction =
   | { type: "vps_postinstall"; imageId: string }
   | { type: "vps_advanced"; imageId: string }
   | { type: "vps_global_price" }
-  | { type: "vps_global_wallpaper" };
+  | { type: "vps_global_wallpaper" }
+  | { type: "vps_free_add" }
+  | { type: "vps_free_revoke" };
 
 export async function handleVpsAdminAction(ctx: AdminContext, input: string): Promise<boolean> {
   const action = ctx.session.adminAction as VpsAdminAction | undefined;
@@ -165,7 +174,127 @@ export async function handleVpsAdminAction(ctx: AdminContext, input: string): Pr
     return true;
   }
 
+  if (action.type === "vps_free_add") {
+    const parts = input.split("|").map((v) => v.trim());
+    const targetTelegramId = parts[0] ?? "";
+    const durationRaw = parts[1] ?? "";
+    const note = parts.slice(2).join(" | ").trim();
+    if (!/^\d{4,20}$/.test(targetTelegramId) || !durationRaw) {
+      await ctx.reply(
+        "❌ Format salah.\n\nGunakan:\n<code>TELEGRAM_ID | DURASI</code>\natau\n<code>TELEGRAM_ID | DURASI | CATATAN</code>\n\n" +
+        "Contoh:\n" +
+        "• <code>123456789 | selamanya</code>\n" +
+        "• <code>123456789 | 7d</code> (7 hari)\n" +
+        "• <code>123456789 | 12h</code> (12 jam)\n" +
+        "• <code>123456789 | 1mo | VIP</code> (1 bulan)",
+        { parse_mode: "HTML" },
+      );
+      return true;
+    }
+    const parsed = parseFreeAccessDuration(durationRaw);
+    if (!parsed.ok) {
+      await ctx.reply("❌ " + parsed.error);
+      return true;
+    }
+    const granted = await grantVpsFreeAccess({
+      telegramId: targetTelegramId,
+      expiresAt: parsed.expiresAt,
+      grantedBy: String(ctx.from?.id ?? "admin"),
+      note,
+    });
+    ctx.session.adminAction = undefined;
+    await writeAdminAudit({
+      actorId: String(ctx.from?.id ?? "unknown"),
+      action: "VPS_FREE_ACCESS_GRANT",
+      resource: "vps-free-access",
+      resourceId: targetTelegramId,
+      metadata: { expiresAt: granted.expiresAt?.toISOString() ?? "permanent", note },
+    });
+    await ctx.api.sendMessage(
+      Number(targetTelegramId),
+      "🎁 <b>FREE AKSES VPS INSTALLER AKTIF!</b>\n\n" +
+      "Admin telah memberikan akses gratis VPS Installer untuk akun Anda.\n" +
+      "⏱️ Berlaku: <b>" + formatFreeAccessExpiry(granted.expiresAt) + "</b>" +
+      (note ? "\n📝 Catatan: " + note : "") +
+      "\n\nBuka menu <b>🖥️ VPS Installer</b> untuk langsung install gratis!",
+      { parse_mode: "HTML" },
+    ).catch(() => undefined);
+    await ctx.reply(
+      "✅ Free akses VPS Installer diberikan ke <code>" + targetTelegramId + "</code>\n" +
+      "⏱️ Berlaku: <b>" + formatFreeAccessExpiry(granted.expiresAt) + "</b>",
+      { parse_mode: "HTML" },
+    );
+    await renderVpsFreeAccess(ctx);
+    return true;
+  }
+
+  if (action.type === "vps_free_revoke") {
+    const targetTelegramId = input.trim();
+    if (!/^\d{4,20}$/.test(targetTelegramId)) {
+      await ctx.reply("❌ Masukkan Telegram ID angka yang valid.");
+      return true;
+    }
+    const revoked = await revokeVpsFreeAccess(targetTelegramId);
+    ctx.session.adminAction = undefined;
+    if (revoked) {
+      await writeAdminAudit({
+        actorId: String(ctx.from?.id ?? "unknown"),
+        action: "VPS_FREE_ACCESS_REVOKE",
+        resource: "vps-free-access",
+        resourceId: targetTelegramId,
+      });
+    }
+    await ctx.reply(
+      revoked
+        ? "✅ Free akses VPS Installer untuk <code>" + targetTelegramId + "</code> telah dicabut."
+        : "⚠️ User <code>" + targetTelegramId + "</code> tidak memiliki free akses aktif.",
+      { parse_mode: "HTML" },
+    );
+    await renderVpsFreeAccess(ctx);
+    return true;
+  }
+
   return false;
+}
+
+async function renderVpsFreeAccess(ctx: AdminContext): Promise<void> {
+  const grants = await listActiveVpsFreeAccess();
+  const users = grants.length
+    ? await UserModel.find({ telegramId: { $in: grants.map((g) => g.telegramId) } })
+        .select("telegramId username firstName")
+        .lean()
+    : [];
+  const byId = new Map(users.map((u) => [u.telegramId, u]));
+
+  const lines = grants.length
+    ? grants.map((g, idx) => {
+        const u = byId.get(g.telegramId);
+        const nameLabel = u?.username ? "@" + u.username : u?.firstName ? u.firstName : "";
+        return (
+          (idx + 1) + ". <code>" + g.telegramId + "</code>" +
+          (nameLabel ? " (" + nameLabel + ")" : "") +
+          "\n   ⏱️ " + formatFreeAccessExpiry(g.expiresAt) +
+          (g.note ? "\n   📝 " + g.note : "")
+        );
+      })
+    : ["<i>Belum ada user dengan free akses VPS Installer aktif.</i>"];
+
+  const kb = new InlineKeyboard()
+    .text("➕ Tambah Free Akses", "vpsadmin:free-add")
+    .text("🗑️ Cabut by ID", "vpsadmin:free-revoke")
+    .row();
+  for (const g of grants.slice(0, 10)) {
+    kb.text("❌ Cabut " + g.telegramId, "vpsadmin:free-del:" + g.telegramId).row();
+  }
+  kb.text("⬅️ VPS Images", "vpsadmin:list");
+
+  await ctx.reply(
+    "🎁 <b>FREE AKSES VPS INSTALLER</b>\n" +
+    "━━━━━━━━━━━━━━━━━━━━\n\n" +
+    lines.join("\n\n") +
+    "\n\n<i>User dengan free akses bisa langsung install VPS gratis tanpa potong saldo / QRIS.</i>",
+    { parse_mode: "HTML", reply_markup: kb },
+  );
 }
 
 async function renderVpsGlobalSettings(ctx: AdminContext): Promise<void> {
@@ -234,8 +363,63 @@ export function registerVpsAdminPanel(bot: Bot<AdminContext>): void {
     ].join("\n");
     const kb = new InlineKeyboard();
     for (const image of images) kb.text(image.name.slice(0, 30), "vpsadmin:image:" + image._id).row();
-    kb.text("➕ Add Image", "vpsadmin:add").text("⚙️ Global Settings", "vpsadmin:settings").row().text("📋 Orders", "vpsadmin:orders:1").row().text("⬅️ Panel", "panel:home");
+    kb
+      .text("➕ Add Image", "vpsadmin:add")
+      .text("⚙️ Global Settings", "vpsadmin:settings")
+      .row()
+      .text("🎁 Free Akses", "vpsadmin:free-access")
+      .text("📋 Orders", "vpsadmin:orders:1")
+      .row()
+      .text("⬅️ Panel", "panel:home");
     await ctx.reply(text, { parse_mode: "HTML", reply_markup: kb });
+  });
+
+  bot.callbackQuery("vpsadmin:free-access", adminOnly, async (ctx) => {
+    await ctx.answerCallbackQuery();
+    await renderVpsFreeAccess(ctx);
+  });
+
+  bot.callbackQuery("vpsadmin:free-add", adminOnly, async (ctx) => {
+    await ctx.answerCallbackQuery();
+    ctx.session.adminAction = { type: "vps_free_add" };
+    await ctx.reply(
+      "🎁 <b>TAMBAH FREE AKSES VPS INSTALLER</b>\n\n" +
+      "Kirim format:\n<code>TELEGRAM_ID | DURASI</code>\n(opsional tambah <code>| CATATAN</code>)\n\n" +
+      "Contoh durasi:\n" +
+      "• <code>123456789 | selamanya</code> (permanen)\n" +
+      "• <code>123456789 | 12h</code> (12 jam)\n" +
+      "• <code>123456789 | 7d</code> (7 hari)\n" +
+      "• <code>123456789 | 2w</code> (2 minggu)\n" +
+      "• <code>123456789 | 1mo | VIP</code> (1 bulan)",
+      { parse_mode: "HTML" },
+    );
+  });
+
+  bot.callbackQuery("vpsadmin:free-revoke", adminOnly, async (ctx) => {
+    await ctx.answerCallbackQuery();
+    ctx.session.adminAction = { type: "vps_free_revoke" };
+    await ctx.reply("🗑️ Kirim <b>Telegram ID</b> user yang ingin dicabut free akses VPS-nya.", { parse_mode: "HTML" });
+  });
+
+  bot.callbackQuery(/^vpsadmin:free-del:(\d{4,20})$/, adminOnly, async (ctx) => {
+    await ctx.answerCallbackQuery({ text: "Mencabut free akses..." });
+    const targetId = ctx.match[1] ?? "";
+    const revoked = await revokeVpsFreeAccess(targetId);
+    if (revoked) {
+      await writeAdminAudit({
+        actorId: String(ctx.from?.id ?? "unknown"),
+        action: "VPS_FREE_ACCESS_REVOKE",
+        resource: "vps-free-access",
+        resourceId: targetId,
+      });
+    }
+    await ctx.reply(
+      revoked
+        ? "✅ Free akses untuk <code>" + targetId + "</code> dicabut."
+        : "⚠️ Free akses sudah tidak aktif.",
+      { parse_mode: "HTML" },
+    );
+    await renderVpsFreeAccess(ctx);
   });
 
   bot.callbackQuery("vpsadmin:settings", adminOnly, async (ctx) => {

@@ -18,6 +18,7 @@ import { clearVpsSession } from "./input.js";
 import { formatVpsPreflight } from "./ui.js";
 import { loadVpsInstallerSettings, resolveVpsInstallerPrice, resolveVpsWallpaperUrl } from "../../vps/settings.js";
 import { formatAverageDurationLabel, formatVpsCatalogAverages } from "../../vps/installStats.js";
+import { formatFreeAccessExpiry, getActiveVpsFreeAccess } from "../../vps/freeAccess.js";
 
 export function createVpsJobId(orderId: string): string {
   // A completed BullMQ job may still exist under its old ID. Each explicit
@@ -104,14 +105,19 @@ function optionsKeyboard(orderId?: string): InlineKeyboard {
   return kb;
 }
 
-function checkoutKeyboard(ctx: AdminContext): InlineKeyboard {
+function checkoutKeyboard(ctx: AdminContext, hasFreeAccess = false): InlineKeyboard {
   const selected = (ctx.session as AdminContext["session"] & { vpsInstallChrome?: boolean }).vpsInstallChrome === true;
-  return new InlineKeyboard()
+  const kb = new InlineKeyboard()
     .text(selected ? "✅ Chrome (Gratis)" : "➕ Chrome (Gratis)", "vps:toggle-chrome")
-    .row()
-    .text("💳 Bayar Saldo", "vps:pay")
-    .text("📱 Bayar QRIS", "vps:pay-qris")
-    .row()
+    .row();
+  if (hasFreeAccess) {
+    kb.text("🎁 Install Gratis (Free Akses)", "vps:pay-free").row();
+  } else {
+    kb.text("💳 Bayar Saldo", "vps:pay")
+      .text("📱 Bayar QRIS", "vps:pay-qris")
+      .row();
+  }
+  return kb
     .text("🪟 Ganti Image", "vps:change-image")
     .text("🖥️ Ganti VPS", "vps:change-vps");
 }
@@ -130,12 +136,18 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
     await ctx.answerCallbackQuery();
     const image = await VpsImageModel.findOne({ _id: ctx.match[1], isActive: true }).lean();
     if (!image) return void await ctx.reply("Image tidak tersedia.");
-    const settings = await loadVpsInstallerSettings();
+    const [settings, freeAccess] = await Promise.all([
+      loadVpsInstallerSettings(),
+      ctx.from ? getActiveVpsFreeAccess(String(ctx.from.id)) : Promise.resolve(null),
+    ]);
     const installerPrice = resolveVpsInstallerPrice(image.price, settings.globalPrice);
+    const priceLine = freeAccess
+      ? "💰 Harga: <s>Rp" + installerPrice.toLocaleString("id-ID") + "</s> <b>GRATIS (Free Akses)</b>\n🎁 Berlaku: " + formatFreeAccessExpiry(freeAccess.expiresAt) + "\n"
+      : "💰 Harga: <b>Rp" + installerPrice.toLocaleString("id-ID") + "</b>\n";
     await ctx.reply(
       "🖥️ <b>" + image.name + "</b>\n\n" +
       (image.description ? image.description + "\n\n" : "") +
-      "💰 Harga: <b>Rp" + installerPrice.toLocaleString("id-ID") + "</b>\n" +
+      priceLine +
       "💾 Storage: " + image.minStorageGB + " GB\n" +
       "🧠 RAM: " + image.minRamGB + " GB\n" +
       "⚙️ CPU: " + image.minCpuCores + " core\n" +
@@ -158,11 +170,12 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
         const result = await preflightCurrent(ctx);
         if (!result) return;
         const failures = checkImageCompatibility(result.image, result.preflight);
+        const freeAccess = ctx.from ? await getActiveVpsFreeAccess(String(ctx.from.id)) : null;
         await ctx.reply(formatVpsPreflight(result.image, result.preflight, failures), {
           parse_mode: "HTML",
           reply_markup: failures.length
             ? optionsKeyboard(ctx.session.vpsOrderId)
-            : checkoutKeyboard(ctx),
+            : checkoutKeyboard(ctx, Boolean(freeAccess)),
         });
       } catch (error: unknown) {
         ctx.session.vpsAction = "choose_ip";
@@ -327,6 +340,11 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
     }
     const user = await UserModel.findOne({ telegramId: String(ctx.from.id) }).lean();
     if (!user || String(order.userId) !== String(user._id)) return void await ctx.reply("Order bukan milik akun Anda.");
+    if (order.price <= 0) {
+      await VpsInstallOrderModel.updateOne({ _id: order._id, status: { $in: ["PAID", "PREFLIGHT_FAILED"] } }, { $set: { status: "CANCELLED", currentStep: "cancelled", progress: 0 } });
+      clearVpsSession(ctx);
+      return void await ctx.reply("✅ Order free akses dibatalkan (tidak ada saldo yang dipotong).", { reply_markup: new InlineKeyboard().text("🖥️ VPS Installer", "vps:catalog") });
+    }
     const refunded = await refundVpsBalance(user.telegramId, order.price, order.orderNumber + ":refund");
     if (!refunded) return void await ctx.reply("Refund sudah diproses atau gagal diproses.");
     await VpsInstallOrderModel.updateOne({ _id: order._id, status: { $in: ["PAID", "PREFLIGHT_FAILED"] } }, { $set: { status: "REFUNDED", currentStep: "refunded", progress: 0 } });
@@ -383,9 +401,10 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
         await ctx.reply("✅ VPS diganti. Image tetap. Instalasi dimulai.");
         return;
       }
+      const freeAccess = ctx.from ? await getActiveVpsFreeAccess(String(ctx.from.id)) : null;
       await ctx.reply(formatVpsPreflight(result.image, result.preflight, failures), {
         parse_mode: "HTML",
-        reply_markup: failures.length ? optionsKeyboard() : checkoutKeyboard(ctx),
+        reply_markup: failures.length ? optionsKeyboard() : checkoutKeyboard(ctx, Boolean(freeAccess)),
       });
     } catch (error: unknown) {
       ctx.session.vpsAction = "choose_ip";
@@ -577,9 +596,10 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
     }
     const session = ctx.session as AdminContext["session"] & { vpsInstallChrome?: boolean };
     session.vpsInstallChrome = session.vpsInstallChrome !== true;
+    const freeAccess = ctx.from ? await getActiveVpsFreeAccess(String(ctx.from.id)) : null;
     await ctx.reply(
       session.vpsInstallChrome ? "✅ Chrome dipilih — gratis, tanpa biaya tambahan." : "☑️ Chrome dibatalkan.",
-      { reply_markup: checkoutKeyboard(ctx) },
+      { reply_markup: checkoutKeyboard(ctx, Boolean(freeAccess)) },
     );
   });
 
@@ -899,12 +919,106 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
     );
     await ctx.reply("❌ Pembayaran VPS <code>" + payment.providerReference + "</code> dibatalkan.", { parse_mode: "HTML" });
   });
+
+  bot.callbackQuery("vps:pay-free", async (ctx) => {
+    await ctx.answerCallbackQuery({ text: "Memverifikasi free akses..." });
+    if (!ctx.from || !ctx.session.vpsImageId || !ctx.session.vpsHost || !ctx.session.vpsUsername || !hasVpsCredentials(ctx.session)) {
+      return void await ctx.reply("Sesi installer tidak lengkap. Mulai ulang.");
+    }
+    const freeAccess = await getActiveVpsFreeAccess(String(ctx.from.id));
+    if (!freeAccess) {
+      return void await ctx.reply(
+        "⚠️ Free akses VPS Installer Anda sudah berakhir atau tidak aktif. Silakan lanjutkan dengan Saldo atau QRIS.",
+        { reply_markup: checkoutKeyboard(ctx, false) },
+      );
+    }
+
+    let final: Awaited<ReturnType<typeof preflightCurrent>>;
+    try {
+      final = await preflightCurrent(ctx);
+    } catch (error: unknown) {
+      ctx.session.vpsAction = "choose_ip";
+      await ctx.reply(
+        "⛔ <b>SSH/PREFLIGHT GAGAL</b>\n\n" +
+        (error instanceof Error ? error.message : String(error)) +
+        "\n\nInstalasi belum dimulai. Perbaiki koneksi atau ganti VPS.",
+        {
+          parse_mode: "HTML",
+          reply_markup: new InlineKeyboard().text("🔄 Ganti IP / Port SSH", "vps:change-vps").text("❌ Batal", "vps:cancel"),
+        },
+      );
+      return;
+    }
+    if (!final) return;
+    const failures = checkImageCompatibility(final.image, final.preflight);
+    if (failures.length) {
+      return void await ctx.reply(formatVpsPreflight(final.image, final.preflight, failures), { parse_mode: "HTML", reply_markup: optionsKeyboard() });
+    }
+
+    const user = await UserModel.findOne({ telegramId: String(ctx.from.id) }).lean();
+    if (!user) return void await ctx.reply("Akun tidak ditemukan.");
+
+    const installerSettings = await loadVpsInstallerSettings();
+    const wallpaperUrl = resolveVpsWallpaperUrl(installerSettings.globalWallpaperUrl, final.image.wallpaperUrl);
+    const orderNumber = "VPS-FREE-" + randomUUID().replaceAll("-", "").slice(0, 8).toUpperCase();
+    const encryptedSsh = buildEncryptedSshFields(ctx.session);
+
+    let order: VpsInstallOrderRecord;
+    try {
+      order = (await VpsInstallOrderModel.create({
+        orderNumber,
+        userId: user._id,
+        imageId: final.image._id,
+        imageName: final.image.name,
+        imageUrl: imageForFirmware(final.image, final.preflight.firmware),
+        firmware: final.preflight.firmware,
+        price: 0,
+        installChrome: (ctx.session as AdminContext["session"] & { vpsInstallChrome?: boolean }).vpsInstallChrome === true,
+        sshHost: ctx.session.vpsHost,
+        sshPort: ctx.session.vpsPort ?? 22,
+        sshUsername: ctx.session.vpsUsername,
+        ...encryptedSsh.set,
+        status: "PAID",
+        currentStep: "queued",
+        progress: 1,
+        wallpaperUrl,
+        paymentReference: orderNumber,
+        paidAt: new Date(),
+        logs: [],
+      })) as unknown as VpsInstallOrderRecord;
+    } catch {
+      await ctx.reply("❌ Order free akses gagal dibuat. Silakan coba lagi.");
+      return;
+    }
+
+    try {
+      await queue.add("vps-install", { vpsInstallOrderId: String(order._id) }, { jobId: createVpsJobId(String(order._id)), attempts: 1, removeOnComplete: true });
+    } catch (error: unknown) {
+      logger.error({ err: error, orderId: String(order._id), queue: "vps-install" }, "Failed to enqueue free VPS installer job");
+      await VpsInstallOrderModel.updateOne(
+        { _id: order._id },
+        { $set: { status: "FAILED", currentStep: "queue_failed", failureReason: error instanceof Error ? error.message : String(error) } },
+      );
+      clearVpsSession(ctx);
+      await ctx.reply("❌ Queue installer gagal. Silakan coba lagi.");
+      return;
+    }
+
+    clearVpsSession(ctx);
+    await ctx.reply(
+      "🎁 <b>Free akses terverifikasi (Rp0).</b>\n\n" +
+      "🧾 Order: <code>" + orderNumber + "</code>\n" +
+      "🚀 VPS installation dimulai. Progress akan dikirim otomatis.",
+      { parse_mode: "HTML" },
+    );
+  });
 }
 
 export async function showVpsCatalog(ctx: AdminContext): Promise<void> {
-  const [images, settings] = await Promise.all([
+  const [images, settings, freeAccess] = await Promise.all([
     VpsImageModel.find({ isActive: true }).sort({ category: 1, name: 1 }).lean(),
     loadVpsInstallerSettings(),
+    ctx.from ? getActiveVpsFreeAccess(String(ctx.from.id)) : Promise.resolve(null),
   ]);
   if (!images.length) {
     await ctx.reply("Belum ada VPS image yang aktif.", { reply_markup: new InlineKeyboard().text("⬅️ Menu", "shop") });
@@ -921,13 +1035,18 @@ export async function showVpsCatalog(ctx: AdminContext): Promise<void> {
   for (const [category, list] of groups) {
     for (const image of list) {
       const price = resolveVpsInstallerPrice(image.price, settings.globalPrice);
-      kb.text(image.name + " · Rp" + price.toLocaleString("id-ID"), "vps:image:" + image._id).row();
+      const priceLabel = freeAccess ? "🎁 GRATIS" : "Rp" + price.toLocaleString("id-ID");
+      kb.text(image.name + " · " + priceLabel, "vps:image:" + image._id).row();
     }
     if (list.length) kb.text(labels[category] ?? category, "vps:catalog").row();
   }
+  const freeBanner = freeAccess
+    ? "🎁 <b>FREE AKSES AKTIF</b>\n⏱️ Berlaku: <b>" + formatFreeAccessExpiry(freeAccess.expiresAt) + "</b>\n\n"
+    : "";
   const averagesBlock = formatVpsCatalogAverages(images);
   await ctx.reply(
     "🖥️ <b>VPS WINDOWS INSTALLER</b>\n\n" +
+    freeBanner +
     "Pilih image. BIOS/UEFI akan ditentukan otomatis setelah SSH terhubung." +
     (averagesBlock ? "\n\n" + averagesBlock : ""),
     { parse_mode: "HTML", reply_markup: kb },

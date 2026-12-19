@@ -263,8 +263,10 @@ export interface FulfillmentRecord {
 import { BotConfigModel as BotConfigModelFromFile } from "../../models/BotConfig.js";
 import { VpsImageModel as VpsImageModelFromFile } from "../../models/VpsImage.js";
 import { VpsInstallOrderModel as VpsInstallOrderModelFromFile } from "../../models/VpsInstallOrder.js";
+import { VpsFreeAccessModel as VpsFreeAccessModelFromFile } from "../../models/VpsFreeAccess.js";
 export type { VpsImageRecord } from "../../models/VpsImage.js";
 export type { VpsInstallOrderRecord } from "../../models/VpsInstallOrder.js";
+export type { VpsFreeAccessRecord } from "../../models/VpsFreeAccess.js";
 
 export const BotConfigModel = BotConfigModelFromFile;
 export const UserModel = mongoose.model<UserRecord>("User", userSchema);
@@ -277,6 +279,7 @@ export const PaymentModel = mongoose.model<PaymentRecord>("Payment", paymentSche
 export const FulfillmentModel = mongoose.model<FulfillmentRecord>("Fulfillment", fulfillmentSchema);
 export const VpsImageModel = VpsImageModelFromFile;
 export const VpsInstallOrderModel = VpsInstallOrderModelFromFile;
+export const VpsFreeAccessModel = VpsFreeAccessModelFromFile;
 export const AuditLogModel = mongoose.model("AuditLog", auditLogSchema);
 export const WalletLedgerModel = mongoose.model("WalletLedger", walletLedgerSchema);
 export const PromoCodeModel = mongoose.model("PromoCode", promoCodeSchema);
