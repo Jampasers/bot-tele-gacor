@@ -5,7 +5,7 @@ import { PaymentModel, VpsImageModel, VpsInstallOrderModel, UserModel } from "..
 import type { VpsImageRecord, VpsInstallOrderRecord } from "../../database/models/index.js";
 import type { AdminContext } from "../../modules/admin/panel.js";
 import { loadConfig } from "../../config/env.js";
-import type { GoBizGateway } from "../../integrations/payment/gobiz.js";
+import type { DynamicGoBizGateway } from "../../modules/payments/settings.js";
 import { allocateUniqueAmount } from "../../modules/payments/settlement.js";
 import { applyVpsQrisSettlement } from "../../modules/payments/apply-settlement.js";
 import { encryptSecret } from "../../vps/crypto.js";
@@ -116,7 +116,7 @@ function checkoutKeyboard(ctx: AdminContext): InlineKeyboard {
     .text("🖥️ Ganti VPS", "vps:change-vps");
 }
 
-export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayload>, gateway?: GoBizGateway): void {
+export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayload>, gateway?: DynamicGoBizGateway): void {
   bot.command("vps", async (ctx) => {
     await showVpsCatalog(ctx);
   });
@@ -737,7 +737,13 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
     const installerSettings = await loadVpsInstallerSettings();
     const installerPrice = resolveVpsInstallerPrice(final.image.price, installerSettings.globalPrice);
     const wallpaperUrl = resolveVpsWallpaperUrl(installerSettings.globalWallpaperUrl, final.image.wallpaperUrl);
-    const config = loadConfig();
+
+    let activeMerchantId: string;
+    try {
+      activeMerchantId = await gateway.getActiveMerchantId();
+    } catch (error: unknown) {
+      return void await ctx.reply("❌ " + (error instanceof Error ? error.message : String(error)));
+    }
 
     const existingPending = await PaymentModel.find({
       status: "PENDING",
@@ -747,7 +753,7 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
     const uniqueCode = amount - installerPrice;
     const orderNumber = "VPS-" + randomUUID().replaceAll("-", "").slice(0, 10).toUpperCase();
 
-    let invoice: Awaited<ReturnType<GoBizGateway["createInvoice"]>>;
+    let invoice: Awaited<ReturnType<DynamicGoBizGateway["createInvoice"]>>;
     try {
       invoice = await gateway.createInvoice({ amount, reference: orderNumber });
     } catch (error: unknown) {
@@ -783,7 +789,7 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
       telegramId: user.telegramId,
       provider: "gobiz",
       providerReference: orderNumber,
-      merchantId: config.GOPAY_MERCHANT_ID,
+      merchantId: activeMerchantId,
       amount,
       baseAmount: installerPrice,
       uniqueCode,
@@ -843,7 +849,7 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
       await VpsInstallOrderModel.updateOne({ _id: payment.vpsOrderId, status: "PENDING_PAYMENT" }, { $set: { status: "CANCELLED", currentStep: "expired" } });
       return void await ctx.reply("⏱ Invoice VPS sudah kedaluwarsa. Silakan ulangi dari menu VPS Installer.");
     }
-    let settlement: Awaited<ReturnType<GoBizGateway["getPaymentStatus"]>>;
+    let settlement: Awaited<ReturnType<DynamicGoBizGateway["getPaymentStatus"]>>;
     try {
       settlement = await gateway.getPaymentStatus({
         amount: payment.amount,

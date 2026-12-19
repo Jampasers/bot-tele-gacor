@@ -33,6 +33,13 @@ const botConfigSchema = new Schema(
     auditLogLink: { type: String, default: "", trim: true },
     vpsInstallerPrice: { type: Number, default: null, min: 1, validate: Number.isSafeInteger },
     vpsGlobalWallpaperUrl: { type: String, default: "", trim: true },
+    paymentMerchantId: { type: String, default: "", trim: true },
+    paymentGobizEmail: { type: String, default: "", trim: true },
+    paymentGobizPasswordEncrypted: { type: String, default: "", select: false },
+    paymentAccessTokenEncrypted: { type: String, default: "", select: false },
+    paymentQrisStaticPayload: { type: String, default: "", trim: true },
+    paymentExpiryMinutes: { type: Number, default: null, min: 1, max: 60 },
+    paymentConfigVersion: { type: Number, default: 1 },
   },
   { timestamps: true, versionKey: false },
 );
@@ -49,6 +56,13 @@ export interface BotConfigRecord {
   auditLogLink: string;
   vpsInstallerPrice: number | null;
   vpsGlobalWallpaperUrl: string;
+  paymentMerchantId?: string;
+  paymentGobizEmail?: string;
+  paymentGobizPasswordEncrypted?: string;
+  paymentAccessTokenEncrypted?: string;
+  paymentQrisStaticPayload?: string;
+  paymentExpiryMinutes?: number | null;
+  paymentConfigVersion?: number;
 }
 
 botConfigSchema.statics.getOrCreate = async function () {

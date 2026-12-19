@@ -3,7 +3,7 @@ import crypto from "node:crypto";
 import mongoose from "mongoose";
 import { loadConfig } from "../config/env.js";
 import { UserModel, ProductModel, DigitalStockModel, OrderModel, PaymentModel, FulfillmentModel, AuditLogModel, PromoCodeModel } from "../database/models/index.js";
-import { createGoBizGatewayFromConfig } from "../integrations/payment/gobiz.js";
+import { DynamicGoBizGateway } from "../modules/payments/settings.js";
 import { allocateUniqueAmount } from "../modules/payments/settlement.js";
 import { applySettlement } from "../modules/payments/apply-settlement.js";
 import { adminOnly, writeAdminAudit } from "../modules/admin/auth.js";
@@ -25,7 +25,7 @@ const telegramBot = new Bot<AdminContext>(config.BOT_TOKEN);
 const redis = createRedisConnection(config.REDIS_URL);
 const queueRedis = createQueueConnection(config.REDIS_URL);
 const queues = createQueues(queueRedis);
-const gateway = createGoBizGatewayFromConfig(config);
+const gateway = new DynamicGoBizGateway();
 
 telegramBot.use(session({ initial: (): AdminSession => ({}) }));
 telegramBot.use(forceSubMiddleware);
@@ -517,17 +517,18 @@ async function startCheckout(ctx: Context, requestedItems: {productId:string; qu
       );
       console.log("[checkout:transaction:balance-check]", { orderNumber, modifiedCount: balanceDebit.modifiedCount });
       if (balanceDebit.modifiedCount === 1) {        const payment = await PaymentModel.create([{
-          orderId: order[0]!._id, provider:"balance", providerReference:orderNumber, merchantId:config.GOPAY_MERCHANT_ID,
+          orderId: order[0]!._id, provider:"balance", providerReference:orderNumber, merchantId:config.GOPAY_MERCHANT_ID || "balance",
           amount:discountedBaseAmount, baseAmount:discountedBaseAmount, uniqueCode:0, status:"PAID", paidAt:new Date(), expiresAt, qrisPayload:"", qrisImage:"",
         }], {session:sessionDb});
         await OrderModel.updateOne({_id:order[0]!._id},{$set:{paymentId:payment[0]!._id,status:"PAID"}},{session:sessionDb});
         paidFromBalance = true;
       } else {
+        const activeMerchantId = await gateway.getActiveMerchantId();
         const existingAmounts = await PaymentModel.distinct("amount", {status:"PENDING",expiresAt:{$gt:new Date()}});
         const amount = allocateUniqueAmount(discountedBaseAmount, new Set(existingAmounts));
         baseAmount = discountedBaseAmount;
         const payment = await PaymentModel.create([{
-          orderId: order[0]!._id, provider:"gobiz", providerReference:orderNumber, merchantId:config.GOPAY_MERCHANT_ID,
+          orderId: order[0]!._id, provider:"gobiz", providerReference:orderNumber, merchantId:activeMerchantId,
           amount, baseAmount, uniqueCode:amount-baseAmount, expiresAt, qrisPayload:"", qrisImage:"",
         }], {session:sessionDb});
         await OrderModel.updateOne({_id:order[0]!._id},{$set:{paymentId:payment[0]!._id}},{session:sessionDb});
@@ -784,7 +785,7 @@ telegramBot.callbackQuery("admin-panel", adminOnly, async (ctx) => {
 });
 registerTopupHandlers(telegramBot, gateway);
 registerVpsUser(telegramBot, queues["vps-install"], gateway);
-registerAdminPanel(telegramBot);
+registerAdminPanel(telegramBot, gateway);
 
 telegramBot.on("callback_query:data", async (ctx) => {
   console.error("[telegram:unhandled-callback]", ctx.callbackQuery.data);

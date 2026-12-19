@@ -28,7 +28,7 @@ const envSchema = z.object({
   ),
   ADMIN_TELEGRAM_IDS: z.string().default(""),
   PAYMENT_PROVIDER: z.literal("gobiz").default("gobiz"),
-  GOPAY_MERCHANT_ID: z.string().min(1),
+  GOPAY_MERCHANT_ID: z.string().default(""),
   GOJEK_EMAIL: optionalEmail(),
   GOJEK_PASSWORD: optionalString(),
   GOPAY_ACCESS_TOKEN: optionalString(),
@@ -45,27 +45,6 @@ const envSchema = z.object({
   GPT_API_KEY: optionalString(),
   GPT_MAX_CREATE_RETRIES: z.coerce.number().int().min(1).max(20).default(5),
   GPT_POLL_TIMEOUT_MS: z.coerce.number().int().min(10_000).default(600_000),
-}).superRefine((env, ctx) => {
-  const hasGojekCredentials = Boolean(env.GOJEK_EMAIL && env.GOJEK_PASSWORD);
-  const hasAccessToken = Boolean(env.GOPAY_ACCESS_TOKEN);
-  const hasQrisPayload = Boolean(env.QRIS_STATIC_PAYLOAD);
-  const hasQrisImage = Boolean(env.QRIS_IMAGE_PATH);
-
-  if (!hasGojekCredentials && !hasAccessToken) {
-    ctx.addIssue({
-      code: "custom",
-      path: ["GOPAY_ACCESS_TOKEN"],
-      message: "Provide either GoJek email + password or GoPay access token",
-    });
-  }
-
-  if (!hasQrisPayload && !hasQrisImage) {
-    ctx.addIssue({
-      code: "custom",
-      path: ["QRIS_STATIC_PAYLOAD"],
-      message: "Provide either QRIS static payload or QRIS image path",
-    });
-  }
 });
 
 export type AppConfig = z.infer<typeof envSchema> & { adminTelegramIds: ReadonlySet<string> };

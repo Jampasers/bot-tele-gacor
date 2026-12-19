@@ -3,6 +3,8 @@ import { AuditLogModel, OrderModel, ProductModel, UserModel, PromoCodeModel, Dig
 import { adminOnly, writeAdminAudit } from "./auth.js";
 import { parseProductInput, parseStockInput } from "./input.js";
 import { handleVpsAdminAction, registerVpsAdminPanel } from "../../plugins/vpsadmin/index.js";
+import { handlePaymentAdminAction, registerPaymentAdminPanel, type PaymentAdminAction } from "../../plugins/payadmin/index.js";
+import type { DynamicGoBizGateway } from "../payments/settings.js";
 import type { VpsUserAction } from "../../plugins/vps/contracts.js";
 import { addStock, addBulkDiscount, addOrUpdateBulkDiscount, deleteBulkDiscount, clearBulkDiscounts, clearStock, removeStock, resolveWarrantyClaim, getProductWithStock, getUnsoldStockPaginated, getSingleStockItem, takeStockItem, deleteStockItem, takeStockBulk, getAllProducts, getPlatformStats, getRestockSubscribers, clearRestockSubscribers } from "../products/service.js";
 import { WarrantyClaimModel } from "../../database/models/index.js";
@@ -39,7 +41,8 @@ export type AdminPanelAction =
   | { type: "vps_postinstall"; imageId: string }
   | { type: "vps_advanced"; imageId: string }
   | { type: "vps_global_price" }
-  | { type: "vps_global_wallpaper" };
+  | { type: "vps_global_wallpaper" }
+  | PaymentAdminAction;
 
 export interface AdminSession {
   userAction?:
@@ -93,6 +96,7 @@ function mainKeyboard(): InlineKeyboard {
     .text("🎟️ Promo", "panel:promo")
     .row()
     .text("🖥️ VPS Installer", "vpsadmin:list")
+    .text("💳 Payment / QRIS", "payadmin:settings")
     .row()
     .text("🔄 Refresh", "panel:home")
     .row()
@@ -434,7 +438,7 @@ async function ask(ctx: AdminContext, action: AdminPanelAction, text: string): P
   });
 }
 
-async function handleAction(ctx: AdminContext, input: string): Promise<boolean> {
+async function handleAction(ctx: AdminContext, input: string, gateway?: DynamicGoBizGateway): Promise<boolean> {
   const action = ctx.session.adminAction;
   if (!action) return false;
 
@@ -924,6 +928,7 @@ async function handleAction(ctx: AdminContext, input: string): Promise<boolean> 
     return true;
   }
 
+  if (gateway && await handlePaymentAdminAction(ctx, input, gateway)) return true;
   if (await handleVpsAdminAction(ctx, input)) return true;
   return false;
 }
@@ -932,7 +937,7 @@ export async function openAdminPanel(ctx: AdminContext): Promise<void> {
   await renderHome(ctx);
 }
 
-export function registerAdminPanel(bot: Bot<AdminContext>): void {
+export function registerAdminPanel(bot: Bot<AdminContext>, gateway?: DynamicGoBizGateway): void {
   bot.command("panel", adminOnly, async (ctx) => {
     await renderHome(ctx);
   });
@@ -1397,11 +1402,12 @@ bot.callbackQuery(/^panel:products:(\d+)$/i, adminOnly, async (ctx) => {
     await renderProduct(ctx, id);
   });
 
+  if (gateway) registerPaymentAdminPanel(bot, gateway);
   registerVpsAdminPanel(bot);
 
   bot.on("message:text", adminOnly, async (ctx) => {
     if (!ctx.from || ctx.message.text.startsWith("/")) return;
     if (!ctx.session.adminAction) return;
-    await handleAction(ctx, ctx.message.text);
+    await handleAction(ctx, ctx.message.text, gateway);
   });
 }

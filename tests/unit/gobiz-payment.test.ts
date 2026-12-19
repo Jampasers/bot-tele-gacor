@@ -6,7 +6,9 @@ import { describe, expect, it } from "vitest";
 import { GobizAuthService } from "../../src/integrations/payment/gobiz-auth.js";
 import { GoBizGateway, dynamicPayload } from "../../src/integrations/payment/gobiz.js";
 import { readQrCodeImage } from "../../src/integrations/payment/qr-reader.js";
+import { resolvePaymentSettingsFromSources } from "../../src/modules/payments/settings.js";
 import { parseTopupAmount } from "../../src/plugins/topup/index.js";
+import { encryptSecret } from "../../src/vps/crypto.js";
 
 const SAMPLE_STATIC_QRIS =
   "00020101021126570011ID.DANA.WWW011893600915300000000002090000000000303UMI5204549953033605802ID5910TEST STORE6007JAKARTA6105123456304ABCD";
@@ -125,5 +127,73 @@ describe("GoBiz payment integration", () => {
     expect(parseTopupAmount("Rp 50.000")).toBe(50_000);
     expect(parseTopupAmount("999")).toBeNull();
     expect(parseTopupAmount("abc")).toBeNull();
+  });
+
+  it("prefers Admin Panel payment settings over .env fallback and decrypts secrets", () => {
+    const savedEnv = {
+      BOT_TOKEN: process.env.BOT_TOKEN,
+      MONGODB_URI: process.env.MONGODB_URI,
+      MONGODB_DATABASE_NAME: process.env.MONGODB_DATABASE_NAME,
+      REDIS_URL: process.env.REDIS_URL,
+      VPS_CREDENTIAL_SECRET: process.env.VPS_CREDENTIAL_SECRET,
+    };
+    process.env.BOT_TOKEN = "test-bot-token";
+    process.env.MONGODB_URI = "mongodb://localhost:27017";
+    process.env.MONGODB_DATABASE_NAME = "testdb";
+    process.env.REDIS_URL = "redis://localhost:6379";
+    process.env.VPS_CREDENTIAL_SECRET = "test-credential-secret-32-chars!!";
+    try {
+      const envFallback = {
+        GOPAY_MERCHANT_ID: "ENV-M1",
+        GOJEK_EMAIL: "env@example.com",
+        GOJEK_PASSWORD: "env-password",
+        GOPAY_ACCESS_TOKEN: undefined,
+        QRIS_STATIC_PAYLOAD: undefined,
+        QRIS_IMAGE_PATH: "./qris.png",
+        PAYMENT_EXPIRY_MINUTES: 15,
+      };
+
+      const fromEnv = resolvePaymentSettingsFromSources(null, envFallback);
+      expect(fromEnv.merchantId).toBe("ENV-M1");
+      expect(fromEnv.gobizEmail).toBe("env@example.com");
+      expect(fromEnv.gobizPassword).toBe("env-password");
+      expect(fromEnv.qrisImagePath).toBe("./qris.png");
+      expect(fromEnv.sources).toEqual({
+        merchantId: "env",
+        auth: "env_login",
+        qris: "env_image",
+        expiry: "env",
+      });
+
+      const fromPanel = resolvePaymentSettingsFromSources(
+        {
+          paymentMerchantId: "PANEL-M9",
+          paymentGobizEmail: "panel@example.com",
+          paymentGobizPasswordEncrypted: encryptSecret("panel-secret"),
+          paymentQrisStaticPayload: SAMPLE_STATIC_QRIS,
+          paymentExpiryMinutes: 20,
+          paymentConfigVersion: 4,
+        },
+        envFallback,
+      );
+      expect(fromPanel.merchantId).toBe("PANEL-M9");
+      expect(fromPanel.gobizEmail).toBe("panel@example.com");
+      expect(fromPanel.gobizPassword).toBe("panel-secret");
+      expect(fromPanel.qrisStaticPayload).toBe(SAMPLE_STATIC_QRIS);
+      expect(fromPanel.qrisImagePath).toBe("");
+      expect(fromPanel.expiryMinutes).toBe(20);
+      expect(fromPanel.version).toBe(4);
+      expect(fromPanel.sources).toEqual({
+        merchantId: "panel",
+        auth: "panel_login",
+        qris: "panel",
+        expiry: "panel",
+      });
+    } finally {
+      for (const [key, value] of Object.entries(savedEnv)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
   });
 });

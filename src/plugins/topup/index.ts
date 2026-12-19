@@ -1,9 +1,8 @@
 import crypto from "node:crypto";
 import mongoose from "mongoose";
 import { Bot, InlineKeyboard, InputFile } from "grammy";
-import { loadConfig } from "../../config/env.js";
 import { PaymentModel, UserModel } from "../../database/models/index.js";
-import type { GoBizGateway } from "../../integrations/payment/gobiz.js";
+import type { DynamicGoBizGateway } from "../../modules/payments/settings.js";
 import type { AdminContext } from "../../modules/admin/panel.js";
 import { allocateUniqueAmount } from "../../modules/payments/settlement.js";
 import { applyTopupSettlement } from "../../modules/payments/apply-settlement.js";
@@ -50,10 +49,17 @@ export async function showTopupMenu(ctx: AdminContext): Promise<void> {
   );
 }
 
-async function createTopupInvoice(ctx: AdminContext, gateway: GoBizGateway, baseAmount: number): Promise<void> {
+async function createTopupInvoice(ctx: AdminContext, gateway: DynamicGoBizGateway, baseAmount: number): Promise<void> {
   if (!ctx.from) return;
   const telegramId = String(ctx.from.id);
-  const config = loadConfig();
+
+  let activeMerchantId: string;
+  try {
+    activeMerchantId = await gateway.getActiveMerchantId();
+  } catch (error: unknown) {
+    await ctx.reply("❌ " + (error instanceof Error ? error.message : String(error)));
+    return;
+  }
 
   const existing = await PaymentModel.find({
     status: "PENDING",
@@ -64,7 +70,7 @@ async function createTopupInvoice(ctx: AdminContext, gateway: GoBizGateway, base
   const uniqueCode = amount - baseAmount;
   const reference = "TOPUP-" + crypto.randomUUID().replaceAll("-", "").slice(0, 10).toUpperCase();
 
-  let invoice: Awaited<ReturnType<GoBizGateway["createInvoice"]>>;
+  let invoice: Awaited<ReturnType<DynamicGoBizGateway["createInvoice"]>>;
   try {
     invoice = await gateway.createInvoice({ amount, reference });
   } catch (error: unknown) {
@@ -80,7 +86,7 @@ async function createTopupInvoice(ctx: AdminContext, gateway: GoBizGateway, base
     telegramId,
     provider: "gobiz",
     providerReference: reference,
-    merchantId: config.GOPAY_MERCHANT_ID,
+    merchantId: activeMerchantId,
     amount,
     baseAmount,
     uniqueCode,
@@ -114,7 +120,7 @@ async function createTopupInvoice(ctx: AdminContext, gateway: GoBizGateway, base
   );
 }
 
-export function registerTopupHandlers(bot: Bot<AdminContext>, gateway: GoBizGateway): void {
+export function registerTopupHandlers(bot: Bot<AdminContext>, gateway: DynamicGoBizGateway): void {
   bot.callbackQuery("menu_topup", async (ctx) => {
     await ctx.answerCallbackQuery();
     await showTopupMenu(ctx);
@@ -157,7 +163,7 @@ export function registerTopupHandlers(bot: Bot<AdminContext>, gateway: GoBizGate
       await PaymentModel.updateOne({ _id: payment._id, status: "PENDING" }, { $set: { status: "EXPIRED" } });
       return void await ctx.reply("⏱ Invoice topup sudah kedaluwarsa. Silakan buat topup baru.");
     }
-    let settlement: Awaited<ReturnType<GoBizGateway["getPaymentStatus"]>>;
+    let settlement: Awaited<ReturnType<DynamicGoBizGateway["getPaymentStatus"]>>;
     try {
       settlement = await gateway.getPaymentStatus({
         amount: payment.amount,

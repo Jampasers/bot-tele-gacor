@@ -7,7 +7,7 @@ import {
   DigitalStockModel,
   VpsInstallOrderModel,
 } from "../../database/models/index.js";
-import type { GoBizGateway } from "../../integrations/payment/gobiz.js";
+import type { PaymentGateway } from "../../integrations/payment/gobiz.js";
 import {
   applySettlement,
   applyTopupSettlement,
@@ -28,7 +28,7 @@ export async function schedulePaymentPolling(queue: Queue<QueuePayload>, interva
 
 export function startPaymentVerificationWorker(
   connection: Redis,
-  gateway: GoBizGateway,
+  gateway: PaymentGateway,
   callbacks: PaymentWorkerCallbacks | ((orderId: string) => Promise<void>),
 ): Worker<QueuePayload> {
   const hooks: PaymentWorkerCallbacks = typeof callbacks === "function"
@@ -61,7 +61,7 @@ export function startPaymentVerificationWorker(
           continue;
         }
 
-        let settlement: Awaited<ReturnType<GoBizGateway["getPaymentStatus"]>>;
+        let settlement: Awaited<ReturnType<PaymentGateway["getPaymentStatus"]>>;
         try {
           settlement = await gateway.getPaymentStatus({
             amount: payment.amount,
