@@ -1,10 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { logger } from "../../shared/logger.js";
-import { Bot, InlineKeyboard } from "grammy";
-import { VpsImageModel, VpsInstallOrderModel, UserModel } from "../../database/models/index.js";
+import { Bot, InlineKeyboard, InputFile } from "grammy";
+import { PaymentModel, VpsImageModel, VpsInstallOrderModel, UserModel } from "../../database/models/index.js";
 import type { VpsImageRecord, VpsInstallOrderRecord } from "../../database/models/index.js";
 import type { AdminContext } from "../../modules/admin/panel.js";
 import { loadConfig } from "../../config/env.js";
+import type { GoBizGateway } from "../../integrations/payment/gobiz.js";
+import { allocateUniqueAmount } from "../../modules/payments/settlement.js";
+import { applyVpsQrisSettlement } from "../../modules/payments/apply-settlement.js";
 import { encryptSecret } from "../../vps/crypto.js";
 import { checkImageCompatibility, imageForFirmware, preflightVps, type VpsPreflight } from "../../vps/installer.js";
 import { validateSshPrivateKey } from "../../vps/ssh.js";
@@ -16,7 +19,7 @@ import { formatVpsPreflight } from "./ui.js";
 import { loadVpsInstallerSettings, resolveVpsInstallerPrice, resolveVpsWallpaperUrl } from "../../vps/settings.js";
 import { formatAverageDurationLabel, formatVpsCatalogAverages } from "../../vps/installStats.js";
 
-function createVpsJobId(orderId: string): string {
+export function createVpsJobId(orderId: string): string {
   // A completed BullMQ job may still exist under its old ID. Each explicit
   // user retry gets a fresh ID so a corrected credential set is actually queued.
   return "vps-" + orderId + "-" + randomUUID().slice(0, 8);
@@ -106,13 +109,14 @@ function checkoutKeyboard(ctx: AdminContext): InlineKeyboard {
   return new InlineKeyboard()
     .text(selected ? "✅ Chrome (Gratis)" : "➕ Chrome (Gratis)", "vps:toggle-chrome")
     .row()
-    .text("💳 Bayar & Install", "vps:pay")
+    .text("💳 Bayar Saldo", "vps:pay")
+    .text("📱 Bayar QRIS", "vps:pay-qris")
     .row()
     .text("🪟 Ganti Image", "vps:change-image")
     .text("🖥️ Ganti VPS", "vps:change-vps");
 }
 
-export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayload>): void {
+export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayload>, gateway?: GoBizGateway): void {
   bot.command("vps", async (ctx) => {
     await showVpsCatalog(ctx);
   });
@@ -634,7 +638,15 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
     const installerPrice = resolveVpsInstallerPrice(final.image.price, installerSettings.globalPrice);
     const wallpaperUrl = resolveVpsWallpaperUrl(installerSettings.globalWallpaperUrl, final.image.wallpaperUrl);
     if (user.balance < installerPrice) {
-      return void await ctx.reply("💰 Saldo tidak cukup. Harga install: Rp" + installerPrice.toLocaleString("id-ID") + "\nSaldo: Rp" + user.balance.toLocaleString("id-ID"));
+      return void await ctx.reply(
+        "💰 Saldo tidak cukup.\nHarga install: <b>Rp" + installerPrice.toLocaleString("id-ID") + "</b>\nSaldo: <b>Rp" + user.balance.toLocaleString("id-ID") + "</b>\n\nAnda bisa langsung bayar via QRIS atau topup saldo dulu:",
+        {
+          parse_mode: "HTML",
+          reply_markup: new InlineKeyboard()
+            .text("📱 Bayar QRIS", "vps:pay-qris")
+            .text("💳 Topup Saldo", "menu_topup"),
+        },
+      );
     }
 
     const orderNumber = "VPS-" + randomUUID().replaceAll("-", "").slice(0, 10).toUpperCase();
@@ -687,6 +699,199 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
     }
     clearVpsSession(ctx);
     await ctx.reply("💳 Pembayaran berhasil.\n\n🚀 VPS installation dimulai. Progress akan dikirim otomatis.");
+  });
+
+  bot.callbackQuery("vps:pay-qris", async (ctx) => {
+    await ctx.answerCallbackQuery({ text: "Menyiapkan QRIS..." });
+    if (!gateway) {
+      return void await ctx.reply("⚠️ Pembayaran QRIS belum diaktifkan di server bot.");
+    }
+    if (!ctx.from || !ctx.session.vpsImageId || !ctx.session.vpsHost || !ctx.session.vpsUsername || !hasVpsCredentials(ctx.session)) {
+      return void await ctx.reply("Sesi installer tidak lengkap. Mulai ulang.");
+    }
+    let final: Awaited<ReturnType<typeof preflightCurrent>>;
+    try {
+      final = await preflightCurrent(ctx);
+    } catch (error: unknown) {
+      ctx.session.vpsAction = "choose_ip";
+      await ctx.reply(
+        "⛔ <b>SSH/PREFLIGHT GAGAL</b>\n\n" +
+        (error instanceof Error ? error.message : String(error)) +
+        "\n\nInvoice QRIS belum dibuat. Perbaiki koneksi atau ganti VPS.",
+        {
+          parse_mode: "HTML",
+          reply_markup: new InlineKeyboard().text("🔄 Ganti IP / Port SSH", "vps:change-vps").text("❌ Batal", "vps:cancel"),
+        },
+      );
+      return;
+    }
+    if (!final) return;
+    const failures = checkImageCompatibility(final.image, final.preflight);
+    if (failures.length) {
+      return void await ctx.reply(formatVpsPreflight(final.image, final.preflight, failures), { parse_mode: "HTML", reply_markup: optionsKeyboard() });
+    }
+
+    const user = await UserModel.findOne({ telegramId: String(ctx.from.id) }).lean();
+    if (!user) return void await ctx.reply("Akun tidak ditemukan.");
+
+    const installerSettings = await loadVpsInstallerSettings();
+    const installerPrice = resolveVpsInstallerPrice(final.image.price, installerSettings.globalPrice);
+    const wallpaperUrl = resolveVpsWallpaperUrl(installerSettings.globalWallpaperUrl, final.image.wallpaperUrl);
+    const config = loadConfig();
+
+    const existingPending = await PaymentModel.find({
+      status: "PENDING",
+      expiresAt: { $gt: new Date() },
+    }).select("amount").lean();
+    const amount = allocateUniqueAmount(installerPrice, new Set(existingPending.map((p) => p.amount)));
+    const uniqueCode = amount - installerPrice;
+    const orderNumber = "VPS-" + randomUUID().replaceAll("-", "").slice(0, 10).toUpperCase();
+
+    let invoice: Awaited<ReturnType<GoBizGateway["createInvoice"]>>;
+    try {
+      invoice = await gateway.createInvoice({ amount, reference: orderNumber });
+    } catch (error: unknown) {
+      return void await ctx.reply("❌ Gagal membuat QRIS VPS: " + (error instanceof Error ? error.message : String(error)));
+    }
+
+    const encryptedSsh = buildEncryptedSshFields(ctx.session);
+    const order = (await VpsInstallOrderModel.create({
+      orderNumber,
+      userId: user._id,
+      imageId: final.image._id,
+      imageName: final.image.name,
+      imageUrl: imageForFirmware(final.image, final.preflight.firmware),
+      firmware: final.preflight.firmware,
+      price: installerPrice,
+      installChrome: (ctx.session as AdminContext["session"] & { vpsInstallChrome?: boolean }).vpsInstallChrome === true,
+      sshHost: ctx.session.vpsHost,
+      sshPort: ctx.session.vpsPort ?? 22,
+      sshUsername: ctx.session.vpsUsername,
+      ...encryptedSsh.set,
+      status: "PENDING_PAYMENT",
+      currentStep: "waiting_payment",
+      progress: 0,
+      wallpaperUrl,
+      paymentReference: orderNumber,
+      logs: [],
+    })) as unknown as VpsInstallOrderRecord;
+
+    const payment = await PaymentModel.create({
+      orderId: order._id,
+      vpsOrderId: order._id,
+      kind: "VPS",
+      telegramId: user.telegramId,
+      provider: "gobiz",
+      providerReference: orderNumber,
+      merchantId: config.GOPAY_MERCHANT_ID,
+      amount,
+      baseAmount: installerPrice,
+      uniqueCode,
+      status: "PENDING",
+      expiresAt: invoice.expiresAt,
+      qrisPayload: invoice.payload,
+      qrisImage: invoice.imageDataUri,
+    });
+
+    clearVpsSession(ctx);
+
+    const caption =
+      "📱 <b>PEMBAYARAN VPS VIA QRIS</b>\n" +
+      "━━━━━━━━━━━━━━━━━━━━\n\n" +
+      "🧾 Order: <code>" + orderNumber + "</code>\n" +
+      "🪟 Image: <b>" + final.image.name + "</b>\n" +
+      "🖥️ Target: <code>" + order.sshHost + "</code>\n" +
+      "💵 Harga: Rp" + installerPrice.toLocaleString("id-ID") + "\n" +
+      "🔢 Kode Unik: +Rp" + uniqueCode.toLocaleString("id-ID") + "\n" +
+      "━━━━━━━━━━━━━━━━━━━━\n" +
+      "💳 <b>TOTAL TRANSFER: <code>Rp" + amount.toLocaleString("id-ID") + "</code></b>\n" +
+      "━━━━━━━━━━━━━━━━━━━━\n\n" +
+      "⚠️ Transfer dengan nominal <b>TEPAT Rp" + amount.toLocaleString("id-ID") + "</b>.\n" +
+      "<i>Kelebihan kode unik (+Rp" + uniqueCode.toLocaleString("id-ID") + ") otomatis masuk ke saldo akun Anda.</i>\n" +
+      "⏱ Berlaku sampai: " + invoice.expiresAt.toLocaleString("id-ID") + "\n\n" +
+      "🚀 Begitu terbayar, instalasi Windows langsung dimulai otomatis!";
+
+    await ctx.replyWithPhoto(
+      new InputFile(Buffer.from(invoice.imageDataUri.split(",")[1] ?? "", "base64"), "vps-qris.png"),
+      {
+        caption,
+        parse_mode: "HTML",
+        reply_markup: new InlineKeyboard()
+          .text("✅ Saya Sudah Bayar", "vps:check-qris:" + String(payment._id))
+          .row()
+          .text("❌ Batal", "vps:cancel-qris:" + String(payment._id)),
+      },
+    );
+  });
+
+  bot.callbackQuery(/^vps:check-qris:([a-f\d]{24})$/i, async (ctx) => {
+    await ctx.answerCallbackQuery({ text: "Mengecek pembayaran..." });
+    if (!ctx.from || !gateway) return;
+    const telegramId = String(ctx.from.id);
+    const payment = await PaymentModel.findOne({ _id: ctx.match[1], kind: "VPS" }).lean();
+    if (!payment || payment.telegramId !== telegramId || !payment.vpsOrderId) {
+      return void await ctx.reply("Invoice VPS tidak ditemukan.");
+    }
+    if (payment.status === "PAID") {
+      return void await ctx.reply("✅ Pembayaran VPS ini sudah terkonfirmasi. Instalasi sedang diproses.");
+    }
+    if (payment.status !== "PENDING") {
+      return void await ctx.reply("⚠️ Invoice VPS sudah tidak aktif (" + payment.status + ").");
+    }
+    if (payment.expiresAt.getTime() <= Date.now()) {
+      await PaymentModel.updateOne({ _id: payment._id, status: "PENDING" }, { $set: { status: "EXPIRED" } });
+      await VpsInstallOrderModel.updateOne({ _id: payment.vpsOrderId, status: "PENDING_PAYMENT" }, { $set: { status: "CANCELLED", currentStep: "expired" } });
+      return void await ctx.reply("⏱ Invoice VPS sudah kedaluwarsa. Silakan ulangi dari menu VPS Installer.");
+    }
+    let settlement: Awaited<ReturnType<GoBizGateway["getPaymentStatus"]>>;
+    try {
+      settlement = await gateway.getPaymentStatus({
+        amount: payment.amount,
+        createdAt: payment.createdAt,
+        expiresAt: payment.expiresAt,
+        merchantId: payment.merchantId,
+      });
+    } catch (error: unknown) {
+      return void await ctx.reply("⚠️ Gagal menghubungi GoBiz: " + (error instanceof Error ? error.message : String(error)));
+    }
+    if (!settlement) {
+      return void await ctx.reply("⏳ Pembayaran belum terdeteksi. Pastikan nominal transfer tepat Rp" + payment.amount.toLocaleString("id-ID") + ".");
+    }
+    const applied = await applyVpsQrisSettlement({
+      paymentId: String(payment._id),
+      vpsOrderId: String(payment.vpsOrderId),
+      telegramId,
+      transactionId: settlement.transactionId,
+      settlement,
+    });
+    if (!applied) {
+      return void await ctx.reply("⚠️ Pembayaran sudah diproses sebelumnya.");
+    }
+    await queue.add(
+      "vps-install",
+      { vpsInstallOrderId: String(payment.vpsOrderId) },
+      { jobId: createVpsJobId(String(payment.vpsOrderId)), attempts: 1, removeOnComplete: true },
+    );
+    await ctx.reply("✅ <b>Pembayaran VPS terkonfirmasi!</b>\n\n🚀 Instalasi Windows dimulai otomatis. Progress akan dikirim ke sini.", { parse_mode: "HTML" });
+  });
+
+  bot.callbackQuery(/^vps:cancel-qris:([a-f\d]{24})$/i, async (ctx) => {
+    await ctx.answerCallbackQuery({ text: "Membatalkan invoice..." });
+    if (!ctx.from) return;
+    const telegramId = String(ctx.from.id);
+    const payment = await PaymentModel.findOneAndUpdate(
+      { _id: ctx.match[1], kind: "VPS", telegramId, status: "PENDING" },
+      { $set: { status: "CANCELLED" } },
+      { new: true },
+    ).lean();
+    if (!payment || !payment.vpsOrderId) {
+      return void await ctx.reply("⚠️ Invoice VPS ini sudah tidak bisa dibatalkan.");
+    }
+    await VpsInstallOrderModel.updateOne(
+      { _id: payment.vpsOrderId, status: "PENDING_PAYMENT" },
+      { $set: { status: "CANCELLED", currentStep: "cancelled" } },
+    );
+    await ctx.reply("❌ Pembayaran VPS <code>" + payment.providerReference + "</code> dibatalkan.", { parse_mode: "HTML" });
   });
 }
 

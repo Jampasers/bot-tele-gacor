@@ -45,7 +45,8 @@ export interface AdminSession {
   userAction?:
     | { type: "warranty_claim"; orderId: string; productId: string }
     | { type: "product_quantity"; productId: string; category?: string }
-    | { type: "product_promo"; productId: string; quantity: number };
+    | { type: "product_promo"; productId: string; quantity: number }
+    | { type: "topup_amount" };
   adminAction?: AdminPanelAction;
   vpsAction?: VpsUserAction;
   vpsImageId?: string;

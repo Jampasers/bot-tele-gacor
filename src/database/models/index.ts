@@ -101,6 +101,9 @@ const orderSchema = new Schema({
 
 const paymentSchema = new Schema({
   orderId: { type: Schema.Types.ObjectId, ref: "Order", required: true, unique: true },
+  kind: { type: String, enum: ["ORDER", "TOPUP", "VPS"], default: "ORDER", index: true },
+  telegramId: { type: String, index: true },
+  vpsOrderId: { type: Schema.Types.ObjectId, ref: "VpsInstallOrder", unique: true, sparse: true },
   provider: { type: String, default: "gobiz" },
   providerReference: { type: String, required: true, unique: true },
   merchantId: { type: String, required: true },
@@ -162,7 +165,7 @@ const walletLedgerSchema = new Schema({
   telegramId: { type: String, required: true, index: true },
   paymentId: { type: Schema.Types.ObjectId, ref: "Payment", unique: true, sparse: true },
   amount: { type: Number, required: true },
-  kind: { type: String, enum: ["UNIQUE_CODE_CREDIT", "VPS_INSTALL_CHARGE", "VPS_INSTALL_REFUND"], required: true },
+  kind: { type: String, enum: ["UNIQUE_CODE_CREDIT", "TOPUP_CREDIT", "VPS_INSTALL_CHARGE", "VPS_INSTALL_REFUND"], required: true },
   referenceId: { type: String, unique: true, sparse: true },
 }, { timestamps: { createdAt: true, updatedAt: false } });
 
@@ -231,6 +234,9 @@ export interface OrderRecord {
 export interface PaymentRecord {
   _id: Types.ObjectId;
   orderId: Types.ObjectId;
+  kind?: "ORDER" | "TOPUP" | "VPS";
+  telegramId?: string;
+  vpsOrderId?: Types.ObjectId;
   provider: string;
   providerReference: string;
   merchantId: string;

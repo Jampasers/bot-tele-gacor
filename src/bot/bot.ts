@@ -3,13 +3,14 @@ import crypto from "node:crypto";
 import mongoose from "mongoose";
 import { loadConfig } from "../config/env.js";
 import { UserModel, ProductModel, DigitalStockModel, OrderModel, PaymentModel, FulfillmentModel, AuditLogModel, PromoCodeModel } from "../database/models/index.js";
-import { GoBizGateway } from "../integrations/payment/gobiz.js";
+import { createGoBizGatewayFromConfig } from "../integrations/payment/gobiz.js";
 import { allocateUniqueAmount } from "../modules/payments/settlement.js";
 import { applySettlement } from "../modules/payments/apply-settlement.js";
 import { adminOnly, writeAdminAudit } from "../modules/admin/auth.js";
 import { openAdminPanel, registerAdminPanel, type AdminContext, type AdminSession } from "../modules/admin/panel.js";
 import { createQueues, createRedisConnection, createQueueConnection } from "../workers/queues/index.js";
 import { registerVpsUser, showVpsCatalog } from "../plugins/vps/index.js";
+import { registerTopupHandlers, showTopupMenu } from "../plugins/topup/index.js";
 import { mainKeyboard } from "./keyboards.js";
 import { getTotpForStock } from "../modules/products/totp.js";
 import { forceSubMiddleware } from "../middlewares/force-sub.js";
@@ -24,11 +25,7 @@ const telegramBot = new Bot<AdminContext>(config.BOT_TOKEN);
 const redis = createRedisConnection(config.REDIS_URL);
 const queueRedis = createQueueConnection(config.REDIS_URL);
 const queues = createQueues(queueRedis);
-const gateway = new GoBizGateway({
-  merchantId: config.GOPAY_MERCHANT_ID,
-  staticPayload: config.QRIS_STATIC_PAYLOAD ?? "",
-  accessToken: async () => config.GOPAY_ACCESS_TOKEN ?? "",
-});
+const gateway = createGoBizGatewayFromConfig(config);
 
 telegramBot.use(session({ initial: (): AdminSession => ({}) }));
 telegramBot.use(forceSubMiddleware);
@@ -243,10 +240,7 @@ telegramBot.hears("👤 Info User", async (ctx) => {
 telegramBot.hears("🛍️ Catalog", async (ctx) => { await showCatalog(ctx); });
 telegramBot.hears("🛒 Keranjang", async (ctx) => { const telegramId = ctx.from?.id; if (telegramId === undefined) return; const user = await UserModel.findOne({ telegramId: String(telegramId) }).select("_id").lean(); if (!user) return void await ctx.reply("Data user belum tersedia."); const cart = await getCart(String(user._id)); if (!cart?.items.length) return void await ctx.reply("🛒 Keranjang masih kosong.", { reply_markup: mainKeyboard(config.adminTelegramIds.has(String(telegramId))) }); const products = await ProductModel.find({ _id: { $in: cart.items.map((item) => item.productId) }, isActive: true }).lean(); const byId = new Map(products.map((p) => [String(p._id), p])); let total = 0; const lines = ["🛒 <b>KERANJANG</b>", ""]; for (const item of cart.items) { const p = byId.get(String(item.productId)); if (!p) continue; const subtotal = getUnitPrice(p, item.quantity) * item.quantity; total += subtotal; lines.push(p.name + " × " + item.quantity + " — Rp" + subtotal.toLocaleString("id-ID")); } lines.push("", "Total: <b>Rp" + total.toLocaleString("id-ID") + "</b>"); await ctx.reply(lines.join("\n"), { parse_mode: "HTML", reply_markup: new InlineKeyboard().text("🛍️ Checkout Item", "cart:checkout:first").row().text("🗑️ Kosongkan", "cart:clear") }); });
 telegramBot.hears("💳 Topup", async (ctx) => {
-  await ctx.reply("💳 <b>TOPUP</b>\n\nFitur topup saldo belum tersedia di versi ini.", {
-    parse_mode: "HTML",
-    reply_markup: mainKeyboard(config.adminTelegramIds.has(String(ctx.from?.id))),
-  });
+  await showTopupMenu(ctx);
 });
 telegramBot.hears("👥 Afiliasi", async (ctx) => {
   await ctx.reply("👥 <b>AFILIASI</b>\n\nFitur afiliasi belum tersedia di versi ini.", {
@@ -788,7 +782,8 @@ telegramBot.callbackQuery("admin-panel", adminOnly, async (ctx) => {
   });
   await openAdminPanel(ctx);
 });
-registerVpsUser(telegramBot, queues["vps-install"]);
+registerTopupHandlers(telegramBot, gateway);
+registerVpsUser(telegramBot, queues["vps-install"], gateway);
 registerAdminPanel(telegramBot);
 
 telegramBot.on("callback_query:data", async (ctx) => {

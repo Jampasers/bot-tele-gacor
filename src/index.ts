@@ -216,11 +216,17 @@ async function start(): Promise<void> {
     const enqueueFulfillment = async (orderId: string): Promise<void> => {
       await queues["order-fulfillment"].add("fulfill-order", { orderId }, { jobId: `fulfill-${orderId}` });
     };
+    const enqueueVpsInstall = async (vpsOrderId: string): Promise<void> => {
+      await queues["vps-install"].add("vps-install", { vpsInstallOrderId: vpsOrderId }, { jobId: `vps-${vpsOrderId}`, attempts: 1, removeOnComplete: true });
+    };
+    const notifyUser = async (telegramId: string, htmlMessage: string): Promise<void> => {
+      await telegramBot.api.sendMessage(Number(telegramId), htmlMessage, { parse_mode: "HTML" });
+    };
     await schedulePaymentPolling(queues["payment-verification"], config.PAYMENT_INTERVAL_MS);
     await queues["order-recovery"].add("recover-orders", { task: "recover" }, { repeat: { every: 60_000 }, jobId: "recover-orders" });
     logger.info("Starting background workers");
     workers.push(
-      startPaymentVerificationWorker(redis, gateway, enqueueFulfillment),
+      startPaymentVerificationWorker(redis, gateway, { enqueueFulfillment, enqueueVpsInstall, notifyUser }),
       startRecoveryWorker(redis, enqueueFulfillment),
       startFulfillmentWorker(redis, telegramBot),
       startNotificationWorker(redis, telegramBot),

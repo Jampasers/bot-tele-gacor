@@ -1,44 +1,151 @@
 import { Queue, Worker } from "bullmq";
 import { Redis } from "ioredis";
-import { PaymentModel, OrderModel, UserModel, DigitalStockModel } from "../../database/models/index.js";
+import {
+  PaymentModel,
+  OrderModel,
+  UserModel,
+  DigitalStockModel,
+  VpsInstallOrderModel,
+} from "../../database/models/index.js";
 import type { GoBizGateway } from "../../integrations/payment/gobiz.js";
-import { applySettlement } from "../../modules/payments/apply-settlement.js";
+import {
+  applySettlement,
+  applyTopupSettlement,
+  applyVpsQrisSettlement,
+} from "../../modules/payments/apply-settlement.js";
 import { logger } from "../../shared/logger.js";
 import { createWorker, type QueuePayload } from "../queues/index.js";
+
+export interface PaymentWorkerCallbacks {
+  enqueueFulfillment: (orderId: string) => Promise<void>;
+  enqueueVpsInstall?: (vpsOrderId: string) => Promise<void>;
+  notifyUser?: (telegramId: string, htmlMessage: string) => Promise<void>;
+}
 
 export async function schedulePaymentPolling(queue: Queue<QueuePayload>, intervalMs: number): Promise<void> {
   await queue.add("poll-pending-payments", { task: "poll" }, { repeat: { every: intervalMs }, jobId: "poll-pending-payments" });
 }
 
-export function startPaymentVerificationWorker(connection: Redis, gateway: GoBizGateway, enqueueFulfillment: (orderId: string) => Promise<void>): Worker<QueuePayload> {
-  return createWorker({ name: "payment-verification", connection, concurrency: 4, processor: async (payload) => {
-    if (!("task" in payload) || payload.task !== "poll") return;
-    const payments = await PaymentModel.find({ status: "PENDING" }).sort({ createdAt: 1 }).limit(20);
-    for (const payment of payments) {
-      if (payment.expiresAt.getTime() <= Date.now()) {
-        await PaymentModel.updateOne({ _id: payment._id, status: "PENDING" }, { $set: { status: "EXPIRED" } });
-        await DigitalStockModel.updateMany({ orderId: payment.orderId, status: "RESERVED" }, { $set: { status: "AVAILABLE" }, $unset: { orderId: 1, reservedAt: 1 } });
-        await OrderModel.updateOne({ _id: payment.orderId, status: "PENDING_PAYMENT" }, { $set: { status: "EXPIRED" } });
-        continue;
+export function startPaymentVerificationWorker(
+  connection: Redis,
+  gateway: GoBizGateway,
+  callbacks: PaymentWorkerCallbacks | ((orderId: string) => Promise<void>),
+): Worker<QueuePayload> {
+  const hooks: PaymentWorkerCallbacks = typeof callbacks === "function"
+    ? { enqueueFulfillment: callbacks }
+    : callbacks;
+
+  return createWorker({
+    name: "payment-verification",
+    connection,
+    concurrency: 4,
+    processor: async (payload) => {
+      if (!("task" in payload) || payload.task !== "poll") return;
+      const payments = await PaymentModel.find({ status: "PENDING" }).sort({ createdAt: 1 }).limit(30);
+      for (const payment of payments) {
+        const kind = payment.kind ?? "ORDER";
+        if (payment.expiresAt.getTime() <= Date.now()) {
+          await PaymentModel.updateOne({ _id: payment._id, status: "PENDING" }, { $set: { status: "EXPIRED" } });
+          if (kind === "ORDER") {
+            await DigitalStockModel.updateMany(
+              { orderId: payment.orderId, status: "RESERVED" },
+              { $set: { status: "AVAILABLE" }, $unset: { orderId: 1, reservedAt: 1 } },
+            );
+            await OrderModel.updateOne({ _id: payment.orderId, status: "PENDING_PAYMENT" }, { $set: { status: "EXPIRED" } });
+          } else if (kind === "VPS" && payment.vpsOrderId) {
+            await VpsInstallOrderModel.updateOne(
+              { _id: payment.vpsOrderId, status: "PENDING_PAYMENT" },
+              { $set: { status: "CANCELLED", currentStep: "expired" } },
+            );
+          }
+          continue;
+        }
+
+        let settlement: Awaited<ReturnType<GoBizGateway["getPaymentStatus"]>>;
+        try {
+          settlement = await gateway.getPaymentStatus({
+            amount: payment.amount,
+            createdAt: payment.createdAt,
+            expiresAt: payment.expiresAt,
+            merchantId: payment.merchantId,
+          });
+        } catch (error: unknown) {
+          logger.warn({ err: error, paymentId: String(payment._id), kind }, "GoBiz settlement poll failed");
+          continue;
+        }
+        if (!settlement) continue;
+
+        if (kind === "TOPUP") {
+          const telegramId = payment.telegramId;
+          if (!telegramId) {
+            logger.error({ paymentId: String(payment._id) }, "Topup payment is missing telegramId");
+            continue;
+          }
+          const result = await applyTopupSettlement({
+            paymentId: String(payment._id),
+            telegramId,
+            transactionId: settlement.transactionId,
+            settlement,
+          });
+          if (result.applied && hooks.notifyUser) {
+            await hooks.notifyUser(
+              telegramId,
+              "✅ <b>TOPUP BERHASIL!</b>\n\n" +
+              "🧾 Ref: <code>" + payment.providerReference + "</code>\n" +
+              "💵 Saldo masuk: <b>+Rp" + result.creditedAmount.toLocaleString("id-ID") + "</b>\n" +
+              "💰 Saldo sekarang: <b>Rp" + result.newBalance.toLocaleString("id-ID") + "</b>",
+            ).catch(() => undefined);
+          }
+          continue;
+        }
+
+        if (kind === "VPS") {
+          const telegramId = payment.telegramId;
+          const vpsOrderId = payment.vpsOrderId ? String(payment.vpsOrderId) : "";
+          if (!telegramId || !vpsOrderId) {
+            logger.error({ paymentId: String(payment._id) }, "VPS payment is missing telegramId or vpsOrderId");
+            continue;
+          }
+          const applied = await applyVpsQrisSettlement({
+            paymentId: String(payment._id),
+            vpsOrderId,
+            telegramId,
+            transactionId: settlement.transactionId,
+            settlement,
+          });
+          if (applied) {
+            if (hooks.enqueueVpsInstall) {
+              await hooks.enqueueVpsInstall(vpsOrderId);
+            }
+            if (hooks.notifyUser) {
+              await hooks.notifyUser(
+                telegramId,
+                "✅ <b>Pembayaran VPS terkonfirmasi!</b>\n\n" +
+                "🧾 Order: <code>" + payment.providerReference + "</code>\n" +
+                "🚀 Instalasi Windows dimulai otomatis. Progress akan dikirim ke sini.",
+              ).catch(() => undefined);
+            }
+          }
+          continue;
+        }
+
+        const order = await OrderModel.findById(payment.orderId).select("userId").lean();
+        const owner = order ? await UserModel.findById(order.userId).select("telegramId").lean() : null;
+        if (!owner?.telegramId) {
+          logger.error({ orderId: String(payment.orderId) }, "Payment order owner is missing");
+          continue;
+        }
+        const applied = await applySettlement({
+          paymentId: String(payment._id),
+          orderId: String(payment.orderId),
+          telegramId: owner.telegramId,
+          transactionId: settlement.transactionId,
+          settlement,
+        });
+        if (applied) await hooks.enqueueFulfillment(String(payment.orderId));
       }
-      const settlement = await gateway.getPaymentStatus({ amount: payment.amount, createdAt: payment.createdAt, expiresAt: payment.expiresAt, merchantId: payment.merchantId });
-      if (!settlement) continue;
-      const order = await OrderModel.findById(payment.orderId).select("userId").lean();
-      const owner = order ? await UserModel.findById(order.userId).select("telegramId").lean() : null;
-      if (!owner?.telegramId) {
-        logger.error({ orderId: String(payment.orderId) }, "Payment order owner is missing");
-        continue;
-      }
-      const applied = await applySettlement({
-        paymentId: String(payment._id),
-        orderId: String(payment.orderId),
-        telegramId: owner.telegramId,
-        transactionId: settlement.transactionId,
-        settlement,
-      });
-      if (applied) await enqueueFulfillment(String(payment.orderId));
-    }
-  } });
+    },
+  });
 }
 
 export function startRecoveryWorker(connection: Redis, enqueueFulfillment: (orderId: string) => Promise<void>): Worker<QueuePayload> {

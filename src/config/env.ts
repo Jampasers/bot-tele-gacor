@@ -71,7 +71,12 @@ const envSchema = z.object({
 export type AppConfig = z.infer<typeof envSchema> & { adminTelegramIds: ReadonlySet<string> };
 
 export function loadConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
-  const parsed = envSchema.parse(source);
+  const normalizedSource: NodeJS.ProcessEnv = {
+    ...source,
+    GOJEK_EMAIL: source.GOJEK_EMAIL || source.GOBIZ_EMAIL,
+    GOJEK_PASSWORD: source.GOJEK_PASSWORD || source.GOBIZ_PASSWORD,
+  };
+  const parsed = envSchema.parse(normalizedSource);
   return {
     ...parsed,
     adminTelegramIds: new Set(
