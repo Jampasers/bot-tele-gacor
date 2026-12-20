@@ -319,7 +319,8 @@ async function renderVpsGlobalSettings(ctx: AdminContext): Promise<void> {
   await ctx.reply(
     "⚙️ VPS INSTALLER GLOBAL SETTINGS\n\n" +
     "💰 Harga installer: " + price + "\n" +
-    "🖼️ Wallpaper global: " + wallpaper + "\n\n" +
+    "🖼️ Wallpaper global: " + wallpaper + "\n" +
+    "☁️ DO Buyer Installer: " + (settings.doBuyerEnabled ? "AKTIF" : "NONAKTIF") + "\n\n" +
     "Harga global berlaku untuk semua image dan order baru. Order yang sudah dibayar tetap memakai harga saat order dibuat.\n" +
     "Wallpaper global dipakai untuk semua order baru; jika belum diatur, installer memakai wallpaper fallback milik image.",
     { reply_markup: kb },
