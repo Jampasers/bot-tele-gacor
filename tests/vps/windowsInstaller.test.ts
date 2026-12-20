@@ -195,6 +195,9 @@ describe("bot-tele Windows installer compatibility", () => {
     expect(modernScript).toContain('if [ "$_magic8" = "conectix" ] || [ "$_magic8" = "vhdxfile" ]; then');
     expect(modernScript).toContain('if first[:8] == b"conectix":');
     expect(modernScript).toContain('elif first[:8] == b"vhdxfile":');
+    expect(modernScript).toContain("fDisableClip");
+    expect(modernScript).toContain("fDisableCdm");
+    expect(modernScript).toContain("rdpclip.exe");
   });
 
   it("schedules one guarded reboot only after preparation is complete", async () => {
