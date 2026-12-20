@@ -32,6 +32,7 @@ const botConfigSchema = new Schema(
     auditLogChannel: { type: String, default: "", trim: true },
     auditLogLink: { type: String, default: "", trim: true },
     vpsInstallerPrice: { type: Number, default: null, min: 1, validate: Number.isSafeInteger },
+    vpsDoBuyerEnabled: { type: Boolean, default: true },
     vpsGlobalWallpaperUrl: { type: String, default: "", trim: true },
     cloudTosText: { type: String, default: "", trim: true, maxlength: 3500 },
     cloudTosVersion: { type: Number, default: 0 },
@@ -57,6 +58,7 @@ export interface BotConfigRecord {
   auditLogChannel: string;
   auditLogLink: string;
   vpsInstallerPrice: number | null;
+  vpsDoBuyerEnabled?: boolean;
   vpsGlobalWallpaperUrl: string;
   cloudTosText?: string;
   cloudTosVersion?: number;
