@@ -286,7 +286,12 @@ export function checkImageCompatibility(image: { minStorageGB: number; minRamGB:
 
 const REINSTALL_COMMIT = "6a0a2c9b3c678728fe63bc8bbb0ab82c86717830";
 
-export async function installVps(orderId: string, report: (progress: number, step: string, log: string) => Promise<void>): Promise<{ rdpUsername: string; rdpPassword: string; rdpRegion: string; timeline: VpsInstallTimelineItem[] } | null> {
+export async function installVps(
+  orderId: string,
+  report: (progress: number, step: string, log: string) => Promise<void>,
+  /** Lets a caller store the RDP password before the disk is written, so a restart cannot lose it. */
+  options: { windowsPassword?: string; hostManagedBoot?: boolean } = {},
+): Promise<{ rdpUsername: string; rdpPassword: string; rdpRegion: string; timeline: VpsInstallTimelineItem[] } | null> {
   const order = await VpsInstallOrderModel.findById(orderId)
     .select("+sshPasswordEncrypted +sshPrivateKeyEncrypted +sshPassphraseEncrypted")
     .lean();
@@ -386,7 +391,7 @@ export async function installVps(orderId: string, report: (progress: number, ste
 
   await reportStep(13, "installer_image_check", "Checking that the selected Windows image is reachable from the VPS");
   registerOs({ key: "gacor-windows", name: image.name, family: "windows", image: "ubuntu-24-04-x64" });
-  const installerPassword = generatePassword();
+  const installerPassword = options.windowsPassword ?? generatePassword();
   const installerDeps: InstallerDependencies = {
     ssh: async (input) => {
       try {
@@ -491,6 +496,7 @@ export async function installVps(orderId: string, report: (progress: number, ste
       bootMode: preflight.firmware === "uefi" ? "efi" : "bios",
       imageUrl: selectedImage,
       targetDisk: preflight.rootDisk,
+      hostManagedBoot: options.hostManagedBoot === true,
       installChrome: order.installChrome === true,
       wallpaperBase64: wallpaperPayload?.base64,
       wallpaperExtension: wallpaperPayload?.extension,

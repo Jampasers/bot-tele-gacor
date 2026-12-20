@@ -602,9 +602,9 @@ export function registerVpsAdminPanel(bot: Bot<AdminContext>): void {
     await ctx.answerCallbackQuery();
     const page = Math.max(1, Number(ctx.match[1]));
     const size = 10;
-    const total = await VpsInstallOrderModel.countDocuments();
+    const total = await VpsInstallOrderModel.countDocuments({ source: { $ne: "cloud" } });
     const pages = Math.max(1, Math.ceil(total / size));
-    const orders = await VpsInstallOrderModel.find().sort({ createdAt: -1 }).skip((page - 1) * size).limit(size).lean();
+    const orders = await VpsInstallOrderModel.find({ source: { $ne: "cloud" } }).sort({ createdAt: -1 }).skip((page - 1) * size).limit(size).lean();
     const lines = orders.map((x) => `${x.orderNumber} · ${x.status} · ${x.imageName} · ${x.sshHost} · ${x.progress}%`);
     const kb = new InlineKeyboard();
     if (page > 1) kb.text("‹ Prev", "vpsadmin:orders:" + (page - 1));

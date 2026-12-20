@@ -10,6 +10,9 @@ import { adminOnly, writeAdminAudit } from "../modules/admin/auth.js";
 import { openAdminPanel, registerAdminPanel, type AdminContext, type AdminSession } from "../modules/admin/panel.js";
 import { createQueues, createRedisConnection, createQueueConnection } from "../workers/queues/index.js";
 import { registerVpsUser, showVpsCatalog } from "../plugins/vps/index.js";
+import { registerCloudUser, showCloudCatalog, showMyServers } from "../plugins/cloud/index.js";
+import { registerCloudAdmin } from "../plugins/cloudadmin/index.js";
+import { createCloudDeps } from "../cloud/runtime.js";
 import { registerTopupHandlers, showTopupMenu } from "../plugins/topup/index.js";
 import { mainKeyboard } from "./keyboards.js";
 import { getTotpForStock } from "../modules/products/totp.js";
@@ -257,6 +260,8 @@ telegramBot.hears("❓ Help", async (ctx) => {
 telegramBot.hears("🖥️ VPS Installer", async (ctx) => {
   await showVpsCatalog(ctx);
 });
+telegramBot.chatType("private").hears("☁️ Beli VPS/RDP", async (ctx) => { await showCloudCatalog(ctx); });
+telegramBot.chatType("private").hears("🗄️ VPS Saya", async (ctx) => { await showMyServers(ctx); });
 telegramBot.hears("⚙️ Admin Panel", adminOnly, async (ctx) => {
   if (!ctx.from) return;
   await writeAdminAudit({
@@ -785,6 +790,9 @@ telegramBot.callbackQuery("admin-panel", adminOnly, async (ctx) => {
 });
 registerTopupHandlers(telegramBot, gateway);
 registerVpsUser(telegramBot, queues["vps-install"], gateway);
+const cloudDeps = createCloudDeps(telegramBot, queues);
+registerCloudUser(telegramBot, cloudDeps, gateway);
+registerCloudAdmin(telegramBot, cloudDeps);
 registerAdminPanel(telegramBot, gateway);
 
 telegramBot.on("callback_query:data", async (ctx) => {
@@ -807,4 +815,4 @@ telegramBot.catch(async (error) => {
   }).catch(() => undefined);
 });
 
-export { telegramBot, redis, queueRedis, queues, gateway };
+export { telegramBot, redis, queueRedis, queues, gateway, cloudDeps };

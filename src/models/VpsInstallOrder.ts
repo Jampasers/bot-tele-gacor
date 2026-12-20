@@ -2,6 +2,8 @@ import mongoose, { Schema, type Types } from "mongoose";
 
 const vpsInstallOrderSchema = new Schema({
   orderNumber: { type: String, required: true, unique: true, index: true },
+  /** "cloud" marks internal installs for servers sold by the bot; they are not installer orders. */
+  source: { type: String, enum: ["installer", "cloud"], default: "installer" },
   userId: { type: Schema.Types.ObjectId, ref: "User", required: true, index: true },
   imageId: { type: Schema.Types.ObjectId, ref: "VpsImage", required: true },
   imageName: { type: String, required: true },
@@ -32,6 +34,7 @@ const vpsInstallOrderSchema = new Schema({
 export interface VpsInstallOrderRecord {
   _id: Types.ObjectId;
   orderNumber: string;
+  source?: "installer" | "cloud";
   userId: Types.ObjectId;
   imageId: Types.ObjectId;
   imageName: string;

@@ -13,12 +13,14 @@ import {
   applyTopupSettlement,
   applyVpsQrisSettlement,
 } from "../../modules/payments/apply-settlement.js";
+import { applyCloudSettlement, cancelUnpaidCloudOrder } from "../../cloud/orders.js";
 import { logger } from "../../shared/logger.js";
 import { createWorker, type QueuePayload } from "../queues/index.js";
 
 export interface PaymentWorkerCallbacks {
   enqueueFulfillment: (orderId: string) => Promise<void>;
   enqueueVpsInstall?: (vpsOrderId: string) => Promise<void>;
+  enqueueCloudServer?: (serverId: string) => Promise<void>;
   notifyUser?: (telegramId: string, htmlMessage: string) => Promise<void>;
 }
 
@@ -45,6 +47,10 @@ export function startPaymentVerificationWorker(
       for (const payment of payments) {
         const kind = payment.kind ?? "ORDER";
         if (payment.expiresAt.getTime() <= Date.now()) {
+          if (kind === "CLOUD") {
+            await cancelUnpaidCloudOrder(String(payment._id), "EXPIRED");
+            continue;
+          }
           await PaymentModel.updateOne({ _id: payment._id, status: "PENDING" }, { $set: { status: "EXPIRED" } });
           if (kind === "ORDER") {
             await DigitalStockModel.updateMany(
@@ -96,6 +102,13 @@ export function startPaymentVerificationWorker(
               "💰 Saldo sekarang: <b>Rp" + result.newBalance.toLocaleString("id-ID") + "</b>",
             ).catch(() => undefined);
           }
+          continue;
+        }
+
+        if (kind === "CLOUD") {
+          const serverId = await applyCloudSettlement({ paymentId: String(payment._id), transactionId: settlement.transactionId, settlement });
+          // If enqueueing fails the minute sweep picks the server up; the payment itself is already committed.
+          if (serverId) await hooks.enqueueCloudServer?.(serverId);
           continue;
         }
 

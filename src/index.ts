@@ -2,12 +2,13 @@ import { createServer, type Server } from "node:http";
 import type { Worker } from "bullmq";
 import mongoose from "mongoose";
 import { loadConfig } from "./config/env.js";
-import { telegramBot, redis, queueRedis, queues, gateway } from "./bot/bot.js";
+import { telegramBot, redis, queueRedis, queues, gateway, cloudDeps } from "./bot/bot.js";
 import { logger } from "./shared/logger.js";
 import type { QueuePayload } from "./workers/queues/index.js";
 import { startPaymentVerificationWorker, startRecoveryWorker, schedulePaymentPolling } from "./workers/processors/payments.js";
 import { startFulfillmentWorker, startNotificationWorker } from "./workers/processors/orders.js";
 import { startVpsWorker } from "./workers/processors/vps.js";
+import { scheduleCloudTasks, startCloudWorkers } from "./workers/processors/cloud.js";
 import { seedVpsImages } from "./vps/catalog.js";
 import { ProductModel, ensureWalletLedgerIndexes } from "./database/models/index.js";
 
@@ -224,13 +225,15 @@ async function start(): Promise<void> {
     };
     await schedulePaymentPolling(queues["payment-verification"], config.PAYMENT_INTERVAL_MS);
     await queues["order-recovery"].add("recover-orders", { task: "recover" }, { repeat: { every: 60_000 }, jobId: "recover-orders" });
+    await scheduleCloudTasks(queues["cloud-ops"]);
     logger.info("Starting background workers");
     workers.push(
-      startPaymentVerificationWorker(redis, gateway, { enqueueFulfillment, enqueueVpsInstall, notifyUser }),
+      startPaymentVerificationWorker(redis, gateway, { enqueueFulfillment, enqueueVpsInstall, enqueueCloudServer: cloudDeps.enqueueProvision, notifyUser }),
       startRecoveryWorker(redis, enqueueFulfillment),
       startFulfillmentWorker(redis, telegramBot),
       startNotificationWorker(redis, telegramBot),
       startVpsWorker(redis, telegramBot),
+      ...startCloudWorkers(redis, cloudDeps),
     );
     logger.info({ workers: workers.length }, "Background workers started");
   }

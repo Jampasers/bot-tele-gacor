@@ -5,6 +5,8 @@ import { parseProductInput, parseStockInput } from "./input.js";
 import { handleVpsAdminAction, registerVpsAdminPanel } from "../../plugins/vpsadmin/index.js";
 import { handlePaymentAdminAction, registerPaymentAdminPanel, type PaymentAdminAction } from "../../plugins/payadmin/index.js";
 import type { DynamicGoBizGateway } from "../payments/settings.js";
+import type { CloudSelection } from "../../plugins/cloud/index.js";
+import type { CloudAdminAction } from "../../plugins/cloudadmin/index.js";
 import type { VpsUserAction } from "../../plugins/vps/contracts.js";
 import { addStock, addBulkDiscount, addOrUpdateBulkDiscount, deleteBulkDiscount, clearBulkDiscounts, clearStock, removeStock, resolveWarrantyClaim, getProductWithStock, getUnsoldStockPaginated, getSingleStockItem, takeStockItem, deleteStockItem, takeStockBulk, getAllProducts, getPlatformStats, getRestockSubscribers, clearRestockSubscribers } from "../products/service.js";
 import { WarrantyClaimModel } from "../../database/models/index.js";
@@ -44,6 +46,7 @@ export type AdminPanelAction =
   | { type: "vps_global_wallpaper" }
   | { type: "vps_free_add" }
   | { type: "vps_free_revoke" }
+  | CloudAdminAction
   | PaymentAdminAction;
 
 export interface AdminSession {
@@ -53,6 +56,7 @@ export interface AdminSession {
     | { type: "product_promo"; productId: string; quantity: number }
     | { type: "topup_amount" };
   adminAction?: AdminPanelAction;
+  cloud?: CloudSelection;
   vpsAction?: VpsUserAction;
   vpsImageId?: string;
   vpsHost?: string;
@@ -99,6 +103,8 @@ function mainKeyboard(): InlineKeyboard {
     .row()
     .text("🖥️ VPS Installer", "vpsadmin:list")
     .text("💳 Payment / QRIS", "payadmin:settings")
+    .row()
+    .text("☁️ Cloud VPS (DO/Linode)", "cvadm:home")
     .row()
     .text("🔄 Refresh", "panel:home")
     .row()

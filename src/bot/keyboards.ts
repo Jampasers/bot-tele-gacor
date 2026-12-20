@@ -10,6 +10,9 @@ export function mainKeyboard(isAdmin = false): Keyboard {
     .row()
     .text("❓ Help")
     .row()
+    .text("☁️ Beli VPS/RDP")
+    .text("🗄️ VPS Saya")
+    .row()
     .text("🖥️ VPS Installer");
 
   if (isAdmin) keyboard.row().text("⚙️ Admin Panel");

@@ -291,12 +291,40 @@ export function extractInstallerLogUrl(text: string, ip: string): string | undef
  * does not currently map that Microsoft signature to raw. Apply a guarded,
  * idempotent compatibility patch before invoking reinstall.sh.
  */
-export interface WindowsInstallInput { ip: string; password: string; username?: string; windowsPassword: string; os: string; orderId: string; bootMode: WindowsBootMode; imageUrl: string; targetDisk?: string; installChrome?: boolean; wallpaperPath?: string; wallpaperBase64?: string; wallpaperExtension?: "jpg" | "png" | "bmp"; wallpaperUrl?: string; }
+export interface WindowsInstallInput { ip: string; password: string; username?: string; windowsPassword: string; os: string; orderId: string; bootMode: WindowsBootMode; imageUrl: string; targetDisk?: string; installChrome?: boolean; wallpaperPath?: string; wallpaperBase64?: string; wallpaperExtension?: "jpg" | "png" | "bmp"; wallpaperUrl?: string;
+    /** The host (Linode) boots the kernel itself from an unpartitioned disk, so it must switch boot mode between install and first Windows boot. */
+    hostManagedBoot?: boolean; }
 export interface WindowsInstallResult { state: "prepared" | "running" | "failed"; logUrl?: string; errorDetail?: string; bootMode: WindowsBootMode; imageUrl: string; }
+/**
+ * reinstall.sh finds the disk again by its MBR id, which an unpartitioned disk does not have.
+ * The first 1024 bytes of ext4 are unused, so an id and an empty partition table can go there safely.
+ */
+export function diskIdentityScript(disk: string): string {
+    if (!targetDiskPattern.test(disk)) throw new InstallerError("validation");
+    return `python3 - ${quote(disk)} <<'EOF_DISK_ID'
+import os, sys
+with open(sys.argv[1], 'r+b', buffering=0) as disk:
+    head = disk.read(2048)
+    if head[510:512] == b'\\x55\\xaa':
+        print('[PATCH] Disk already has an MBR signature')
+    elif any(head[440:512]) or head[1080:1082] != b'\\x53\\xef':
+        raise SystemExit('Unpartitioned ext4 disk not recognised; refusing to write a disk id')
+    else:
+        sector = bytearray(head[:512])
+        sector[440:444] = os.urandom(3) + b'\\x01'
+        sector[510:512] = b'\\x55\\xaa'
+        disk.seek(0)
+        disk.write(sector)
+        os.fsync(disk.fileno())
+        print('[PATCH] Disk id written')
+EOF_DISK_ID
+`;
+}
 export async function launchWindows(input: WindowsInstallInput, signal?: AbortSignal, deps: InstallerDependencies = {}): Promise<WindowsInstallResult> {
     const os = getOs(input.os); validatePassword(input.windowsPassword); validIp(input.ip);
     if (os?.family !== "windows" || (input.bootMode !== "bios" && input.bootMode !== "efi")) throw new InstallerError("validation");
     if (input.targetDisk && !targetDiskPattern.test(input.targetDisk)) throw new InstallerError("validation");
+    if (input.hostManagedBoot && !input.targetDisk) throw new InstallerError("validation");
     const imageUrl = validateWindowsImageUrl(input.imageUrl);
     const passwordBase64 = Buffer.from(input.windowsPassword, "utf8").toString("base64");
     const adminPasswordBase64 = Buffer.from(`${input.windowsPassword}AdministratorPassword`, "utf16le").toString("base64");
@@ -1929,7 +1957,7 @@ if [ "$distro" = dd ] && [ -n "\${_bot_tele_windows_mount:-}" ]; then
     echo "[PATCH] Windows DD partition cleanly unmounted and persisted assets verified"
 fi
 sync
-reboot
+${input.hostManagedBoot ? "poweroff" : "reboot"}
 '''
 patched_trans = patched_trans.replace(reboot_tail, windows_reboot_tail, 1)
 
@@ -1963,7 +1991,7 @@ with open("/root/reinstall.sh", "w", encoding="utf-8") as f:
 print("[PATCH] Hook patch_trans.py + VHD/VHDX file_enhanced aktif di reinstall.sh")
 '
 
-bash /root/reinstall.sh dd \\
+${input.hostManagedBoot ? diskIdentityScript(input.targetDisk!) : ""}bash /root/reinstall.sh dd \\
   ${input.targetDisk ? `--target-disk ${quote(input.targetDisk)} ` : ""}\\
   --img ${quote(imageUrl)} \\
   --username administrator \\

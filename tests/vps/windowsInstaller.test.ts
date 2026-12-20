@@ -112,6 +112,24 @@ describe("bot-tele Windows installer compatibility", () => {
     expect(remoteScript).toContain(`<Value>${encodedAdminPassword}</Value>`);
   });
 
+  it("powers off instead of rebooting, and gives the disk an id, only when the host manages the boot", async () => {
+    registerOs({ key: "test-windows", name: "Windows test image", family: "windows", image: "ubuntu-24-04-x64" });
+    const scriptFor = async (hostManagedBoot: boolean): Promise<string> => {
+      let script = "";
+      await launchWindows({
+        ip: "192.0.2.10", password: "source-password", windowsPassword: "MockWindowsPassword123!", os: "test-windows", orderId: "test-order-host-boot",
+        bootMode: "bios", imageUrl: "https://images.example.test/windows.xz", targetDisk: "/dev/sda", hostManagedBoot,
+      }, undefined, { ssh: async (input) => { script = input.stdin ?? ""; return { code: 0, output: "__VPS_PREPARED__" }; } });
+      return script;
+    };
+    const hosted = await scriptFor(true), normal = await scriptFor(false);
+    expect(hosted).toContain("fi\nsync\npoweroff\n'''");
+    expect(hosted.indexOf("EOF_DISK_ID")).toBeGreaterThan(0);
+    expect(hosted.lastIndexOf("EOF_DISK_ID")).toBeLessThan(hosted.indexOf("bash /root/reinstall.sh dd"));
+    expect(normal).toContain("fi\nsync\nreboot\n'''");
+    expect(normal).not.toContain("EOF_DISK_ID");
+  });
+
   it("embeds Chrome and wallpaper reliably across Server 2012 R2 and modern Windows", async () => {
     registerOs({ key: "test-w2012", name: "Windows Server 2012 R2", family: "windows", image: "ubuntu-24-04-x64" });
     registerOs({ key: "test-w2022", name: "Windows Server 2022", family: "windows", image: "ubuntu-24-04-x64" });
