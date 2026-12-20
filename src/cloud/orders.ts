@@ -54,7 +54,7 @@ function orderFields(draft: CloudDraft, userId: Types.ObjectId, paymentMethod: "
     idempotencyKey: draft.idempotencyKey, userId, telegramId: draft.telegramId, planId: plan._id,
     provider: plan.provider, size: plan.size, vcpus: plan.vcpus, memoryMb: plan.memoryMb, diskGb: plan.diskGb,
     region: region.slug, regionName: region.name,
-    osFamily: draft.os.osFamily, osKey: draft.os.osKey, osName: draft.os.osName, imageId: draft.os.imageId ?? null,
+    osFamily: draft.os.osFamily, osKey: draft.os.osKey, osName: draft.os.osName, imageId: draft.os.imageId ?? null, installChrome: draft.os.osFamily === "windows" && draft.os.installChrome === true,
     days: chosen.days, warrantyDays: chosen.warrantyDays, maxClaims: plan.maxClaims,
     price: draftTotal(plan, draft.days, draft.os.osFamily), paymentMethod,
   };
@@ -67,7 +67,7 @@ export async function createServerRecord(
   const server = new CloudServerModel({
     orderId: order._id, claimId: claimId ?? null, sequence, name: `${order.orderNumber.toLowerCase()}-${sequence}`,
     provider: order.provider, size: order.size, region: choice.region, regionName: choice.regionName,
-    osFamily: choice.osFamily, osKey: choice.osKey, osName: choice.osName, imageId: choice.imageId ?? null,
+    osFamily: choice.osFamily, osKey: choice.osKey, osName: choice.osName, imageId: choice.imageId ?? null, installChrome: choice.osFamily === "windows" && choice.installChrome === true,
     rootPasswordEncrypted: encryptSecret(generatePassword()),
     ...(choice.osFamily === "windows" ? { windowsPasswordEncrypted: encryptSecret(generatePassword()) } : {}),
   });
@@ -174,6 +174,19 @@ export async function cancelUnpaidCloudOrder(paymentId: string, status: "CANCELL
       { session },
     );
     return true;
+  });
+}
+
+/** Ends an order without giving money back, for buyers who broke the terms. The sweep deletes the servers. */
+export async function terminateCloudOrder(orderId: string | Types.ObjectId, reason: string): Promise<CloudOrderRecord | null> {
+  return transaction(async (session): Promise<CloudOrderRecord | null> => {
+    const order = await CloudOrderModel.findOneAndUpdate(
+      { _id: orderId, status: { $in: ["PAID", "REVIEW", "ACTIVE"] } }, { $set: { status: "DELETING", failureReason: reason } }, { new: true, session },
+    ).lean();
+    if (!order) return null;
+    await CloudServerModel.updateMany({ orderId: order._id, status: { $ne: "DELETED" } }, { $set: { status: "DELETING" } }, { session });
+    await CloudClaimModel.updateMany({ orderId: order._id, open: true }, { $set: { status: "CLOSED", note: reason }, $unset: { open: "" } }, { session });
+    return order;
   });
 }
 

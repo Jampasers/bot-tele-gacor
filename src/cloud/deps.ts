@@ -32,6 +32,8 @@ export interface CloudDeps {
   notify(telegramId: string, html: string, keyboard?: InlineKeyboard): Promise<void>;
   /** Edits the given message, or sends a new one when there is none. Returns the id of the message now showing the text. */
   showProgress(telegramId: string, messageId: number | null, html: string): Promise<number | null>;
+  /** Public channel post; must never contain the IP or login. */
+  postTestimonial(order: CloudOrderRecord): Promise<void>;
   notifyAdmins(html: string, keyboard?: InlineKeyboard): Promise<void>;
   enqueueProvision(serverId: string): Promise<void>;
   enqueueClaim(claimId: string): Promise<void>;

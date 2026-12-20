@@ -1,5 +1,6 @@
 import { InlineKeyboard, InputFile, type Bot } from "grammy";
 import { BotConfigModel } from "../database/models/index.js";
+import type { AdminContext } from "../modules/admin/panel.js";
 import { ReceiptService } from "./receipt.js";
 
 export interface BuyerInfo {
@@ -284,6 +285,51 @@ export async function sendVpsInstallTestimonial(
     const reason = error instanceof Error ? error.message : String(error);
     console.error("[vps-testimonial] failed:", reason);
     return { sent: false, reason: reason };
+  }
+}
+
+/** Deliberately has no fields for the IP, login or provider account. */
+export async function sendCloudVpsTestimonial(
+  bot: Bot<AdminContext>,
+  input: { orderNumber: string; spec: string; osName: string; region: string; days: number; price: number; method: string; buyer?: BuyerInfo; date?: Date },
+): Promise<{ sent: boolean; messageId?: number; reason?: string }> {
+  const config = await getConfig();
+  const channel = config.testimonialChannel?.trim();
+  if (!config.testimonialEnabled) return { sent: false, reason: "Testimoni otomatis sedang OFF." };
+  if (!channel) return { sent: false, reason: "Channel testimoni belum diatur." };
+
+  const formattedDate = formatDateWIB(input.date || new Date());
+  const text =
+    "🌟 <b>TESTIMONI PEMBELIAN VPS/RDP BERHASIL</b> 🌟\n" +
+    "━━━━━━━━━━━━━━━━━━━━━━━━━━\n" +
+    "👤 <b>Pembeli:</b> " + (input.buyer ? formatBuyerHtml(input.buyer) : "<i>Pelanggan</i>") + "\n" +
+    "🏷️ <b>Layanan:</b> <b>Sewa VPS/RDP</b>\n" +
+    "🖥️ <b>Paket Spek:</b> <b>" + escapeHtml(input.spec) + "</b>\n" +
+    "📍 <b>Region:</b> <code>" + escapeHtml(input.region) + "</code>\n" +
+    "💿 <b>Sistem Operasi:</b> <code>" + escapeHtml(input.osName) + "</code>\n" +
+    "⏱️ <b>Durasi:</b> " + input.days + " hari\n" +
+    "💰 <b>Total Transaksi:</b> <b>" + formatPrice(input.price) + "</b>\n" +
+    "💳 <b>Metode Pembayaran:</b> <code>" + escapeHtml(input.method) + "</code>\n" +
+    "🆔 <b>Order ID:</b> <code>" + escapeHtml(input.orderNumber) + "</code>\n" +
+    "📅 <b>Waktu:</b> " + formattedDate + "\n" +
+    "⚡ <b>Status:</b> ✅ <b>Selesai &amp; Siap Digunakan</b>\n" +
+    "━━━━━━━━━━━━━━━━━━━━━━━━━━\n" +
+    "<i>✨ Server dibuat otomatis oleh sistem bot. Terima kasih atas kepercayaannya! 🙏</i>";
+
+  try {
+    const messageId = await sendReceiptOrText(bot, channel, text, {
+      orderId: input.orderNumber,
+      method: input.method,
+      product: input.osName + " — " + input.spec,
+      category: "Sewa VPS/RDP",
+      date: formattedDate,
+      totalIdr: input.price,
+      status: "SUCCESS",
+      buyerName: input.buyer ? formatBuyerPlain(input.buyer) : "Pelanggan",
+    }, "vps");
+    return { sent: true, messageId };
+  } catch (error) {
+    return { sent: false, reason: error instanceof Error ? error.message : String(error) };
   }
 }
 

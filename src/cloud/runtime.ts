@@ -1,9 +1,10 @@
 import type { Queue } from "bullmq";
 import { GrammyError, type Bot } from "grammy";
 import { loadConfig } from "../config/env.js";
-import { VpsImageModel, VpsInstallOrderModel } from "../database/models/index.js";
+import { UserModel, VpsImageModel, VpsInstallOrderModel } from "../database/models/index.js";
 import { CloudServerModel } from "../models/Cloud.js";
 import type { AdminContext } from "../modules/admin/panel.js";
+import { sendCloudVpsTestimonial } from "../services/testimonial-channel.js";
 import { logger } from "../shared/logger.js";
 import { encryptSecret } from "../vps/crypto.js";
 import { installVps } from "../vps/installer.js";
@@ -11,10 +12,11 @@ import { loadVpsInstallerSettings, resolveVpsWallpaperUrl } from "../vps/setting
 import { SshNoAnswerError, testSsh } from "../vps/ssh.js";
 import type { QueueName, QueuePayload } from "../workers/queues/index.js";
 import type { CloudDeps, WindowsInstallJob } from "./deps.js";
+import { formatSpec } from "./messages.js";
 import { createProvider } from "./providers/index.js";
 import { probeServer, tcpAnswers } from "./reachability.js";
 
-/** Reuses the existing Windows installer directly, so its own queue, refund buttons and testimonials never fire. */
+/** Reuses the existing Windows installer directly, so its own queue, refund buttons and installer testimonial never fire. */
 async function installWindows(job: WindowsInstallJob): Promise<void> {
   const { server, order } = job;
   const image = await VpsImageModel.findById(server.imageId).lean();
@@ -24,7 +26,7 @@ async function installWindows(job: WindowsInstallJob): Promise<void> {
     const settings = await loadVpsInstallerSettings();
     const record = await VpsInstallOrderModel.create({
       orderNumber: server.name, source: "cloud", userId: order.userId, imageId: image._id, imageName: image.name,
-      imageUrl: image.biosUrl || image.uefiUrl, firmware: image.biosUrl ? "bios" : "uefi", price: 0,
+      imageUrl: image.biosUrl || image.uefiUrl, firmware: image.biosUrl ? "bios" : "uefi", price: 0, installChrome: server.installChrome === true,
       sshHost: job.ip, sshPort: 22, sshUsername: "root", sshPasswordEncrypted: encryptSecret(job.rootPassword),
       status: "INSTALLING", currentStep: "starting", wallpaperUrl: resolveVpsWallpaperUrl(settings.globalWallpaperUrl, image.wallpaperUrl),
     });
@@ -75,6 +77,14 @@ export function createCloudDeps(bot: Bot<AdminContext>, queues: Record<QueueName
         }
       }
       return (await bot.api.sendMessage(Number(telegramId), html, { parse_mode: "HTML" })).message_id;
+    },
+    postTestimonial: async (order) => {
+      const user = await UserModel.findById(order.userId).select("telegramId firstName username").lean();
+      const result = await sendCloudVpsTestimonial(bot, {
+        orderNumber: order.orderNumber, spec: formatSpec(order), osName: order.osName + (order.installChrome ? " + Chrome" : ""), region: order.regionName || order.region,
+        days: order.days, price: order.price, method: order.paymentMethod === "qris" ? "QRIS OTOMATIS" : "SALDO BOT", buyer: user ?? undefined, date: order.readyAt,
+      });
+      if (!result.sent) logger.info({ order: order.orderNumber, reason: result.reason }, "Cloud testimonial not sent");
     },
     notifyAdmins: async (html, keyboard) => { for (const id of loadConfig().adminTelegramIds) await notify(id, html, keyboard); },
     enqueueProvision: async (serverId) => { await queues["cloud-provision"].add("provision", { cloudServerId: serverId }, once("cloud-server-" + serverId)); },

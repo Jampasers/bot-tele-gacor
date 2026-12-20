@@ -33,6 +33,8 @@ const botConfigSchema = new Schema(
     auditLogLink: { type: String, default: "", trim: true },
     vpsInstallerPrice: { type: Number, default: null, min: 1, validate: Number.isSafeInteger },
     vpsGlobalWallpaperUrl: { type: String, default: "", trim: true },
+    cloudTosText: { type: String, default: "", trim: true, maxlength: 3500 },
+    cloudTosVersion: { type: Number, default: 0 },
     paymentMerchantId: { type: String, default: "", trim: true },
     paymentGobizEmail: { type: String, default: "", trim: true },
     paymentGobizPasswordEncrypted: { type: String, default: "", select: false },
@@ -56,6 +58,8 @@ export interface BotConfigRecord {
   auditLogLink: string;
   vpsInstallerPrice: number | null;
   vpsGlobalWallpaperUrl: string;
+  cloudTosText?: string;
+  cloudTosVersion?: number;
   paymentMerchantId?: string;
   paymentGobizEmail?: string;
   paymentGobizPasswordEncrypted?: string;

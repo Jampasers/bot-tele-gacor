@@ -7,6 +7,8 @@ const userSchema = new Schema({
   firstName: { type: String, required: true },
   lastName: String,
   balance: { type: Number, default: 0, min: 0 },
+  cloudTosVersion: Number,
+  cloudTosAcceptedAt: Date,
 }, { timestamps: true });
 
 const productSchema = new Schema({
@@ -176,6 +178,9 @@ export interface UserRecord {
   firstName: string;
   lastName?: string;
   balance: number;
+  /** Version of the cloud VPS terms this buyer agreed to; absent when never agreed. */
+  cloudTosVersion?: number;
+  cloudTosAcceptedAt?: Date;
   createdAt: Date;
   updatedAt: Date;
 }

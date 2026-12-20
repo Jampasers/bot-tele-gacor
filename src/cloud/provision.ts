@@ -237,7 +237,7 @@ async function activate(server: CloudServerRecord, from: CloudServerStatus, deps
     // A replacement keeps the original expiry and warranty dates on purpose.
     const replaced = await CloudOrderModel.findOneAndUpdate(
       { _id: server.orderId, status: "ACTIVE" },
-      { $set: { currentServerId: server._id, region: server.region, regionName: server.regionName, osKey: server.osKey, osName: server.osName, imageId: server.imageId ?? null }, $inc: { replacements: 1 } },
+      { $set: { currentServerId: server._id, region: server.region, regionName: server.regionName, osKey: server.osKey, osName: server.osName, imageId: server.imageId ?? null, installChrome: server.installChrome === true }, $inc: { replacements: 1 } },
       { new: true, session },
     ).lean();
     if (!replaced) return null;
@@ -259,6 +259,8 @@ async function activate(server: CloudServerRecord, from: CloudServerStatus, deps
     order.warrantyUntil ? `🛡️ Garansi sampai: ${formatDate(order.warrantyUntil)}` : "🛡️ Tanpa garansi",
     "", "⚠️ Server dan semua datanya dihapus permanen saat masa aktif habis.",
   ].join("\n"));
+  // Activation happens once per purchase, so this cannot post twice. A warranty replacement is not a new sale.
+  if (!server.claimId) await deps.postTestimonial(order).catch((error: unknown) => logEvent(server, "Testimoni gagal dikirim: " + reasonOf(error), deps));
 }
 
 /** A definite failure: the buyer gets the money back, or the warranty claim goes to the admin. */

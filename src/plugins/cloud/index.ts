@@ -6,6 +6,7 @@ import { escapeHtml, formatCredentials, formatDate, formatOrderSummary, formatSp
 import { applyCloudSettlement, cancelUnpaidCloudOrder, createBalanceOrder, createQrisOrder, draftTotal, type CloudDraft } from "../../cloud/orders.js";
 import { stageLabel } from "../../cloud/progress.js";
 import { canClaim, formatBytes, formatTimeLeft } from "../../cloud/rules.js";
+import { acceptCloudTos, getCloudTos, hasAcceptedTos } from "../../cloud/tos.js";
 import { PROVIDER_LABELS } from "../../cloud/types.js";
 import { acceptReplacement, openClaim } from "../../cloud/warranty.js";
 import { PaymentModel, UserModel } from "../../database/models/index.js";
@@ -21,6 +22,7 @@ export interface CloudSelection {
   claimId?: string;
   osButton?: string;
   region?: string;
+  chrome?: boolean;
   nonce?: string;
   total?: number;
 }
@@ -33,8 +35,18 @@ const EXPIRED_TEXT = "Pilihan ini sudah tidak berlaku. Mulai lagi dari menu.";
 
 type Gateway = Pick<DynamicGoBizGateway, "getActiveMerchantId" | "createInvoice" | "getPaymentStatus">;
 
+/** True when the buyer still has to agree to the current terms, which are then on screen. */
+async function askTos(ctx: AdminContext): Promise<boolean> {
+  const tos = await getCloudTos();
+  if (await hasAcceptedTos(String(ctx.from?.id), tos.version)) return false;
+  await show(ctx, "📜 <b>KETENTUAN LAYANAN (TOS)</b>\n━━━━━━━━━━━━━━━━━━━━\n\n" + escapeHtml(tos.text) + "\n\n<b>Setujui ketentuan ini dulu untuk membeli VPS/RDP.</b>",
+    new InlineKeyboard().text("✅ Saya Setuju", "cv:tos:" + tos.version).row().text("❌ Tidak Setuju", "main-menu"));
+  return true;
+}
+
 export async function showCloudCatalog(ctx: AdminContext): Promise<void> {
   ctx.session.cloud = undefined;
+  if (await askTos(ctx)) return;
   const plans = (await CloudPlanModel.find({ isActive: true }).lean()).filter((plan) => plan.prices.length)
     .sort((a, b) => a.prices[0]!.price - b.prices[0]!.price);
   const kb = new InlineKeyboard();
@@ -119,10 +131,15 @@ async function showSummary(ctx: AdminContext): Promise<void> {
   const region = current?.regions.find((item) => item.slug === selection?.region);
   if (!selection || !current || !os || !region) return show(ctx, EXPIRED_TEXT, home());
   selection.nonce = randomUUID();
-  const common = [`☁️ ${PROVIDER_LABELS[current.spec.provider]} · ${formatSpec(current.spec)}`, `🖥️ OS: ${escapeHtml(os.osName)}`, `📍 Region: ${escapeHtml(region.name)}`];
+  const windows = os.osFamily === "windows";
+  const chrome = windows && (selection.chrome ?? current.order?.installChrome ?? false);
+  selection.chrome = chrome;
+  const kb = new InlineKeyboard();
+  if (windows) kb.text(chrome ? "✅ Chrome (Gratis)" : "➕ Chrome (Gratis)", "cv:chr").row();
+  const common = [`☁️ ${PROVIDER_LABELS[current.spec.provider]} · ${formatSpec(current.spec)}`, `🖥️ OS: ${escapeHtml(os.osName)}`, ...(windows ? [`🌐 Google Chrome: ${chrome ? "dipasang" : "tidak dipasang"}`] : []), `📍 Region: ${escapeHtml(region.name)}`];
   if (current.order) {
     return show(ctx, ["🔁 <b>VPS PENGGANTI</b>", "", ...common, `📅 Tetap berakhir: <b>${formatDate(current.order.expiresAt!)}</b>`, "", "⚠️ Data di VPS lama akan hilang. Ini memakai 1 jatah klaim garansi."].join("\n"),
-      new InlineKeyboard().text("✅ Buat Sekarang", "cv:go:" + selection.nonce).row().text("⬅️ Batal", "cv:my"));
+      kb.text("✅ Buat Sekarang", "cv:go:" + selection.nonce).row().text("⬅️ Batal", "cv:my"));
   }
   const plan = (await activePlan(selection.planId))!;
   const price = plan.prices.find((item) => item.days === selection.days);
@@ -135,7 +152,7 @@ async function showSummary(ctx: AdminContext): Promise<void> {
     ...(os.osFamily === "windows" && plan.windowsFee ? [`🪟 Biaya Windows: ${rupiah(plan.windowsFee)}`] : []),
     "", `💰 Total: <b>${rupiah(selection.total)}</b>`, `👛 Saldo: ${rupiah(user?.balance ?? 0)}`, "",
     "⚠️ Tidak bisa diperpanjang. Saat masa aktif habis, server dan datanya dihapus permanen.",
-  ].join("\n"), new InlineKeyboard().text("👛 Bayar Saldo", "cv:pay:" + selection.nonce).text("📱 Bayar QRIS", "cv:qr:" + selection.nonce).row().text("⬅️ Batal", "cv:menu"));
+  ].join("\n"), kb.text("👛 Bayar Saldo", "cv:pay:" + selection.nonce).text("📱 Bayar QRIS", "cv:qr:" + selection.nonce).row().text("⬅️ Batal", "cv:menu"));
 }
 
 /** Rebuilds the order from current data and refuses when anything differs from the summary on screen. */
@@ -146,7 +163,7 @@ async function confirmedDraft(ctx: AdminContext, nonce: string): Promise<CloudDr
   const os = plan && (await osChoices(plan)).find((item) => item.button === selection.osButton);
   if (!plan || !os || !plan.regions.some((item) => item.slug === selection.region) || !plan.prices.some((item) => item.days === selection.days)) return null;
   if (draftTotal(plan, selection.days, os.osFamily) !== selection.total) return null;
-  return { telegramId: String(ctx.from?.id), idempotencyKey: nonce, plan, days: selection.days, region: selection.region!, os };
+  return { telegramId: String(ctx.from?.id), idempotencyKey: nonce, plan, days: selection.days, region: selection.region!, os: { ...os, installChrome: selection.chrome === true } };
 }
 
 export function registerCloudUser(bot: Bot<AdminContext>, deps: CloudDeps, gateway: Gateway): void {
@@ -156,11 +173,19 @@ export function registerCloudUser(bot: Bot<AdminContext>, deps: CloudDeps, gatew
     await ctx.answerCallbackQuery({ text: "Buka menu ini di chat pribadi dengan bot.", show_alert: true });
   });
   bot.callbackQuery("cv:menu", async (ctx) => { await ctx.answerCallbackQuery(); await showCloudCatalog(ctx); });
+  bot.callbackQuery(/^cv:tos:(\d{1,15})$/, async (ctx) => {
+    await ctx.answerCallbackQuery();
+    const version = Number(ctx.match[1]);
+    // Terms edited while this message was open are shown again by the catalog instead of being accepted unseen.
+    if (version === (await getCloudTos()).version && !(await acceptCloudTos(String(ctx.from.id), version))) return void await ctx.reply("Akun tidak ditemukan. Kirim /start dulu.");
+    await showCloudCatalog(ctx);
+  });
   bot.callbackQuery("cv:my", async (ctx) => { await ctx.answerCallbackQuery(); await showMyServers(ctx); });
   bot.callbackQuery(/^cv:o:([a-f\d]{24})$/, async (ctx) => { await ctx.answerCallbackQuery(); await showOrder(ctx, ctx.match[1]!); });
 
   bot.callbackQuery(/^cv:p:([a-f\d]{24})$/, async (ctx) => {
     await ctx.answerCallbackQuery();
+    if (await askTos(ctx)) return;
     const plan = await activePlan(ctx.match[1]);
     if (!plan) return show(ctx, EXPIRED_TEXT, home());
     const kb = new InlineKeyboard();
@@ -170,6 +195,7 @@ export function registerCloudUser(bot: Bot<AdminContext>, deps: CloudDeps, gatew
   });
   bot.callbackQuery(/^cv:d:([a-f\d]{24}):(\d{1,3})$/, async (ctx) => {
     await ctx.answerCallbackQuery();
+    if (await askTos(ctx)) return;
     ctx.session.cloud = { planId: ctx.match[1]!, days: Number(ctx.match[2]) };
     await showOs(ctx);
   });
@@ -194,8 +220,15 @@ export function registerCloudUser(bot: Bot<AdminContext>, deps: CloudDeps, gatew
     await showSummary(ctx);
   });
 
+  bot.callbackQuery("cv:chr", async (ctx) => {
+    await ctx.answerCallbackQuery();
+    if (ctx.session.cloud) ctx.session.cloud.chrome = !ctx.session.cloud.chrome;
+    await showSummary(ctx);
+  });
+
   bot.callbackQuery(/^cv:(pay|qr):([a-f\d-]{36})$/, async (ctx) => {
     await ctx.answerCallbackQuery({ text: "Memproses..." });
+    if (await askTos(ctx)) return;
     const draft = await confirmedDraft(ctx, ctx.match[2]!);
     if (!draft) return show(ctx, "Harga atau pilihan sudah berubah, jadi belum ada yang dibayar. Ulangi dari menu.", home());
     if (!(await hasCapacity(draft.plan.provider))) return show(ctx, "😔 Stok server sedang penuh. Belum ada yang dibayar, coba lagi nanti.", home());
@@ -272,7 +305,7 @@ export function registerCloudUser(bot: Bot<AdminContext>, deps: CloudDeps, gatew
     const os = current?.order && (await osChoices(current.spec, current.family)).find((item) => item.button === selection?.osButton);
     const region = current?.regions.find((item) => item.slug === selection?.region);
     if (!selection?.claimId || !os || !region) return show(ctx, EXPIRED_TEXT, home());
-    const accepted = await acceptReplacement(selection.claimId, String(ctx.from.id), { ...os, region: region.slug, regionName: region.name }, deps).catch(() => false);
+    const accepted = await acceptReplacement(selection.claimId, String(ctx.from.id), { ...os, installChrome: selection.chrome === true, region: region.slug, regionName: region.name }, deps).catch(() => false);
     ctx.session.cloud = undefined;
     await show(ctx, accepted ? "🚀 VPS pengganti sedang dibuat. Data login dikirim ke sini begitu siap." : "Penggantian ini sudah tidak bisa diproses. Cek VPS Saya.", home());
   });

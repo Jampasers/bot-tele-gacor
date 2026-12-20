@@ -86,12 +86,13 @@ planSchema.index({ provider: 1, size: 1 }, { unique: true });
 export const cloudOrderStatuses = ["PENDING_PAYMENT", "PAID", "ACTIVE", "REVIEW", "DELETING", "EXPIRED", "REFUNDED", "CANCELLED"] as const;
 export type CloudOrderStatus = (typeof cloudOrderStatuses)[number];
 
-export interface CloudOsChoice { osFamily: "linux" | "windows"; osKey: string; osName: string; imageId?: Types.ObjectId | null }
+export interface CloudOsChoice { osFamily: "linux" | "windows"; osKey: string; osName: string; imageId?: Types.ObjectId | null; installChrome?: boolean }
 const osFields = {
   osFamily: { type: String, enum: ["linux", "windows"], required: true },
   osKey: { type: String, required: true },
   osName: { type: String, required: true },
   imageId: { type: Schema.Types.ObjectId, ref: "VpsImage", default: null },
+  installChrome: { type: Boolean, default: false },
 } as const;
 
 export interface CloudOrderRecord extends CloudOsChoice {

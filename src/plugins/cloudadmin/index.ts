@@ -4,9 +4,10 @@ import { addCredential, credentialFreeSlots, deleteCredential, effectiveLimit, p
 import type { CloudDeps } from "../../cloud/deps.js";
 import { escapeHtml, formatDate, formatOrderSummary, formatSpec, rupiah } from "../../cloud/messages.js";
 import { stageLabel } from "../../cloud/progress.js";
-import { refundCloudOrder } from "../../cloud/orders.js";
+import { refundCloudOrder, terminateCloudOrder } from "../../cloud/orders.js";
 import { retryReviewedServer } from "../../cloud/provision.js";
 import { formatBytes, formatTimeLeft, parsePriceInput } from "../../cloud/rules.js";
+import { getCloudTos, MAX_TOS_LENGTH, saveCloudTos } from "../../cloud/tos.js";
 import { CloudProviderError, PROVIDER_LABELS, type CloudProviderName, type CloudRegion, type CloudSize } from "../../cloud/types.js";
 import { resolveClaimByAdmin } from "../../cloud/warranty.js";
 import { CloudClaimModel, CloudCredentialModel, CloudOrderModel, CloudPlanModel, CloudServerModel, type CloudCredentialRecord } from "../../models/Cloud.js";
@@ -16,6 +17,7 @@ import { show } from "../cloud/shared.js";
 
 export type CloudAdminAction =
   | { type: "cloud_key"; provider: CloudProviderName }
+  | { type: "cloud_tos" }
   | { type: "cloud_limit"; credentialId: string }
   | { type: "cloud_prices" | "cloud_claims" | "cloud_winfee"; planId: string };
 
@@ -72,7 +74,11 @@ export function registerCloudAdmin(bot: Bot<AdminContext>, deps: CloudDeps): voi
       ...(credentials.length ? credentials.map((item) => `${item.enabled && !item.lastError && item.status !== "locked" ? "🟢" : "🔴"} <b>${escapeHtml(item.label)}</b> · ${PROVIDER_LABELS[item.provider]}\n   Server: ${limitText(item)}\n   Traffic: ${trafficText(item)}`) : ["<i>Belum ada API key.</i>"]),
       "", `🗄️ VPS aktif: <b>${active}</b> · dibuat: ${busy}`, `🔎 Perlu dicek: <b>${review}</b> · 🛡️ Klaim: <b>${claims}</b>`,
     ].join("\n"), new InlineKeyboard().text("🔑 API Key", "cvadm:acc").text("📦 Produk", "cvadm:prod").row()
-      .text("🧾 Pesanan", "cvadm:ord:1").text("🛡️ Klaim Garansi", "cvadm:claims").row().text("📈 Traffic VPS", "cvadm:traffic").row().text("⬅️ Panel", "panel:home"));
+      .text("🧾 Pesanan", "cvadm:ord:1").text("🛡️ Klaim Garansi", "cvadm:claims").row().text("📈 Traffic VPS", "cvadm:traffic").text("📜 Edit TOS", "cvadm:tos").row().text("⬅️ Panel", "panel:home"));
+  }
+  async function showTos(ctx: AdminContext): Promise<void> {
+    await show(ctx, "📜 <b>TOS VPS/RDP</b>\nIni yang harus disetujui buyer sebelum memilih spek:\n\n" + escapeHtml((await getCloudTos()).text),
+      new InlineKeyboard().text("✏️ Ubah TOS", "cvadm:tosed").row().text("⬅️ Cloud VPS", "cvadm:home"));
   }
   async function showAccount(ctx: AdminContext, id: string): Promise<void> {
     const item = await CloudCredentialModel.findById(id).lean();
@@ -120,7 +126,7 @@ export function registerCloudAdmin(bot: Bot<AdminContext>, deps: CloudDeps): voi
       if (["PAID", "REVIEW", "ACTIVE"].includes(order.status)) kb.text("🔁 Coba Lagi #" + server.sequence, "cvadm:retry:" + String(server._id)).row();
       else kb.text("✅ Server #" + server.sequence + " sudah dihapus manual", "cvadm:gone:" + String(server._id)).row();
     }
-    if (["PAID", "REVIEW", "ACTIVE"].includes(order.status)) kb.text("💸 Refund & Hapus Server", "cvadm:rf:" + id).row();
+    if (["PAID", "REVIEW", "ACTIVE"].includes(order.status)) kb.text("💸 Refund & Hapus Server", "cvadm:rf:" + id).row().text("🚫 Hapus Tanpa Refund", "cvadm:tm:" + id).row();
     const latest = servers.at(-1);
     const building = latest && ["QUEUED", "CREATING", "BOOTING", "INSTALLING"].includes(latest.status);
     const log = (latest?.events ?? []).slice(-8).map((event) => `<code>${event.at.toLocaleTimeString("id-ID", { timeZone: "Asia/Jakarta" })}</code> ${escapeHtml(event.text)}`);
@@ -141,6 +147,9 @@ export function registerCloudAdmin(bot: Bot<AdminContext>, deps: CloudDeps): voi
     await next();
   });
   bot.callbackQuery("cvadm:home", showHome);
+
+  bot.callbackQuery("cvadm:tos", showTos);
+  bot.callbackQuery("cvadm:tosed", (ctx) => ask(ctx, { type: "cloud_tos" }, `📜 Kirim teks TOS yang baru, maksimal ${MAX_TOS_LENGTH} karakter dalam satu pesan.\n\nSemua buyer akan diminta menyetujui ulang sebelum membeli lagi.`, "cvadm:tos"));
 
   // Accounts
   bot.callbackQuery("cvadm:acc", async (ctx) => {
@@ -277,6 +286,18 @@ export function registerCloudAdmin(bot: Bot<AdminContext>, deps: CloudDeps): voi
     }
     await showOrder(ctx, ctx.match[1]!);
   });
+  bot.callbackQuery(new RegExp(`^cvadm:tm:${ID}$`), async (ctx) => {
+    const order = await CloudOrderModel.findById(ctx.match[1]).lean();
+    if (order) await show(ctx, `🚫 <b>Hapus permanen</b> server order <code>${order.orderNumber}</code> karena melanggar TOS?\n\nBuyer <b>tidak</b> dapat refund ${rupiah(order.price)} dan langsung diberi tahu alasannya. Ini tidak bisa dibatalkan.`, new InlineKeyboard().text("Ya, hapus tanpa refund", "cvadm:tmok:" + ctx.match[1]).row().text("Batal", "cvadm:o:" + ctx.match[1]));
+  });
+  bot.callbackQuery(new RegExp(`^cvadm:tmok:${ID}$`), async (ctx) => {
+    const order = await terminateCloudOrder(ctx.match[1]!, "Dihapus admin tanpa refund: melanggar TOS");
+    if (order) {
+      await audit(ctx, "CLOUD_ORDER_TERMINATED", "cloud_order", ctx.match[1]!, { amount: order.price });
+      await deps.notify(order.telegramId, `🚫 VPS order <code>${order.orderNumber}</code> dihapus admin karena melanggar Ketentuan Layanan (TOS). Sesuai ketentuan, dana tidak dikembalikan.`);
+    }
+    await showOrder(ctx, ctx.match[1]!);
+  });
   bot.callbackQuery("cvadm:traffic", async (ctx) => {
     const servers = (await CloudServerModel.find({ status: "READY" }).lean()).sort((a, b) => b.trafficInBytes + b.trafficOutBytes - a.trafficInBytes - a.trafficOutBytes);
     const kb = new InlineKeyboard();
@@ -329,6 +350,14 @@ export function registerCloudAdmin(bot: Bot<AdminContext>, deps: CloudDeps): voi
         await ctx.reply("❌ " + error.message, { reply_markup: back("API Key", "cvadm:acc") });
       }
       return;
+    }
+    if (action.type === "cloud_tos") {
+      if (input.length > MAX_TOS_LENGTH) return void await ctx.reply(`Teksnya ${input.length} karakter, maksimal ${MAX_TOS_LENGTH}. Kirim versi yang lebih pendek.`);
+      ctx.session.adminAction = undefined;
+      await saveCloudTos(input);
+      await audit(ctx, "CLOUD_TOS_UPDATED", "bot_config", "cloud_tos", { length: input.length });
+      await ctx.reply("✅ TOS disimpan.");
+      return showTos(ctx);
     }
     if (action.type === "cloud_limit") {
       const limit = input === "-" ? null : /^\d{1,5}$/.test(input) ? Number(input) : undefined;

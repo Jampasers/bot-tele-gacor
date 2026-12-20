@@ -15,13 +15,15 @@ import type { CloudDeps } from "../../src/cloud/deps.js";
 import { provisionServer } from "../../src/cloud/provision.js";
 import { CloudProviderError, type CloudProvider, type CloudServerInfo } from "../../src/cloud/types.js";
 import { AuditLogModel, PaymentModel, UserModel, VpsImageModel, WalletLedgerModel } from "../../src/database/models/index.js";
+import { BotConfigModel } from "../../src/models/BotConfig.js";
+import { sendCloudVpsTestimonial } from "../../src/services/testimonial-channel.js";
 import { CloudClaimModel, CloudCredentialModel, CloudOrderModel, CloudPlanModel, CloudServerModel } from "../../src/models/Cloud.js";
 import type { AdminContext, AdminSession } from "../../src/modules/admin/panel.js";
 import { registerCloudAdmin } from "../../src/plugins/cloudadmin/index.js";
 import { registerCloudUser } from "../../src/plugins/cloud/index.js";
 
 const KEY = "dop_v1_0123456789abcdef0123456789";
-const models = [UserModel, PaymentModel, WalletLedgerModel, AuditLogModel, VpsImageModel, CloudCredentialModel, CloudOrderModel, CloudServerModel, CloudClaimModel, CloudPlanModel];
+const models = [BotConfigModel, UserModel, PaymentModel, WalletLedgerModel, AuditLogModel, VpsImageModel, CloudCredentialModel, CloudOrderModel, CloudServerModel, CloudClaimModel, CloudPlanModel];
 interface Sent { method: string; text: string; buttons: { text: string; data: string }[] }
 let sent: Sent[];
 let servers: Map<string, CloudServerInfo>;
@@ -44,7 +46,7 @@ const queued: string[] = [];
 const deps: CloudDeps = {
   now: () => new Date(), sleep: async () => undefined, probe: async () => "open", sshProblem: async () => null, showProgress: async () => 1, installWindows: async () => undefined, installerOnline: async () => false,
   createProvider: (_name, token) => { if (token !== KEY) throw new CloudProviderError("invalid_token"); return provider; },
-  notify: async (_id, html) => { sent.push({ method: "notify", text: html, buttons: [] }); }, notifyAdmins: async () => undefined,
+  notify: async (_id, html) => { sent.push({ method: "notify", text: html, buttons: [] }); }, notifyAdmins: async () => undefined, postTestimonial: async () => undefined,
   enqueueProvision: async (id) => { queued.push(id); }, enqueueClaim: async () => undefined,
 };
 const gateway = { getActiveMerchantId: async () => "m", createInvoice: async (input: { amount: number; reference: string }) => ({ ...input, payload: "p", imageDataUri: "data:image/png;base64,AAAA", expiresAt: new Date(Date.now() + 900_000) }), getPaymentStatus: async () => null };
@@ -81,8 +83,12 @@ async function setUpStore(): Promise<string> {
   await press(1, "cvadm:ptg:" + planId);
   return planId;
 }
+async function openCatalog(): Promise<Sent> {
+  const view = await press(77, "cv:menu");
+  return view.buttons.some((item) => item.text.includes("Saya Setuju")) ? press(77, button(view, "Saya Setuju")) : view;
+}
 async function buyerSummary(days = "30 hari", os = "Ubuntu 24.04"): Promise<Sent> {
-  let view = await press(77, "cv:menu");
+  let view = await openCatalog();
   view = await press(77, button(view, "2 vCPU"));
   view = await press(77, button(view, days));
   view = await press(77, button(view, os));
@@ -182,7 +188,7 @@ describe.skipIf(!uri)("cloud VPS menus", () => {
     await setUpStore();
     const image = { category: "windows-client", price: 1, minCpuCores: 1, minStorageGB: 25, biosUrl: "https://example.test/w.gz" };
     await VpsImageModel.create([{ ...image, name: "Windows Muat", minRamGB: 2 }, { ...image, name: "Windows Besar", minRamGB: 16 }, { ...image, name: "Windows Tanpa BIOS", minRamGB: 2, biosUrl: "", uefiUrl: "https://example.test/u.gz" }]);
-    const planView = await press(77, button(await press(77, "cv:menu"), "2 vCPU"));
+    const planView = await press(77, button(await openCatalog(), "2 vCPU"));
     const labels = (await press(77, button(planView, "30 hari"))).buttons.map((item) => item.text).join("|");
     expect(labels).toContain("Windows Muat");
     expect(labels).not.toContain("Windows Besar");
@@ -190,6 +196,67 @@ describe.skipIf(!uri)("cloud VPS menus", () => {
     const planId = button(planView, "30 hari").split(":")[2]!;
     expect((await press(1, button(await press(1, "cvadm:plan:" + planId), "Windows: ON"))).text).toContain("Windows tidak dijual");
     expect((await press(77, button(planView, "30 hari"))).buttons.map((item) => item.text).join("|")).not.toContain("Windows Muat");
+  });
+
+  it("asks for the terms before showing plans, and again after the admin edits them", async () => {
+    const planId = await setUpStore();
+    const first = await press(77, "cv:menu");
+    expect(first.text).toContain("KETENTUAN LAYANAN");
+    expect(first.buttons.some((item) => item.text.includes("vCPU"))).toBe(false);
+    // Old or hand-made buttons must not skip the terms.
+    expect((await press(77, "cv:p:" + planId)).text).toContain("KETENTUAN LAYANAN");
+    expect((await press(77, `cv:d:${planId}:30`)).text).toContain("KETENTUAN LAYANAN");
+    const summary = await buyerSummary();
+    expect((await press(77, "cv:menu")).text).not.toContain("KETENTUAN");
+    await press(1, button(await press(1, button(await press(1, "cvadm:home"), "Edit TOS")), "Ubah TOS"));
+    expect((await write(1, "x".repeat(3501))).text).toContain("maksimal 3500");
+    expect((await write(1, "Dilarang <mining> & spam")).text).toContain("Dilarang &lt;mining&gt; &amp; spam");
+    expect((await press(77, button(summary, "Bayar Saldo"))).text).toContain("Dilarang &lt;mining&gt;");
+    expect(await CloudOrderModel.countDocuments()).toBe(0);
+    // Agreeing on the old message must not accept the new text unseen.
+    expect((await press(77, button(first, "Saya Setuju"))).text).toContain("Dilarang &lt;mining&gt;");
+    expect((await openCatalog()).text).toContain("Pilih spek");
+  });
+
+  it("lets a Windows buyer add Chrome, and never offers it for Linux", async () => {
+    await setUpStore();
+    await VpsImageModel.create({ name: "Windows Muat", category: "windows-client", price: 1, minCpuCores: 1, minStorageGB: 25, minRamGB: 2, biosUrl: "https://example.test/w.gz" });
+    expect((await buyerSummary()).buttons.some((item) => item.text.includes("Chrome"))).toBe(false);
+    const off = await buyerSummary("30 hari", "Windows Muat");
+    expect(off.text).toContain("Chrome: tidak dipasang");
+    const on = await press(77, button(off, "Chrome"));
+    expect(on.text).toContain("Chrome: dipasang");
+    // The button from before the change belongs to a summary that is no longer valid.
+    await press(77, button(off, "Bayar Saldo"));
+    expect(await CloudOrderModel.countDocuments()).toBe(0);
+    await press(77, button(on, "Bayar Saldo"));
+    expect([(await CloudOrderModel.findOne().lean())!.installChrome, (await CloudServerModel.findOne().lean())!.installChrome]).toEqual([true, true]);
+  });
+
+  it("lets the admin delete a server without a refund after confirming", async () => {
+    await setUpStore();
+    await press(77, button(await buyerSummary(), "Bayar Saldo"));
+    await provisionServer(queued[0]!, deps);
+    const orderId = String((await CloudOrderModel.findOne().lean())!._id);
+    await press(77, "cvadm:tmok:" + orderId);
+    expect((await CloudOrderModel.findOne().lean())!.status).toBe("ACTIVE");
+    const confirm = await press(1, button(await press(1, "cvadm:o:" + orderId), "Hapus Tanpa Refund"));
+    expect((await CloudOrderModel.findOne().lean())!.status).toBe("ACTIVE");
+    await press(1, button(confirm, "Ya, hapus tanpa refund"));
+    expect(sent.some((item) => item.method === "notify" && item.text.includes("melanggar Ketentuan Layanan"))).toBe(true);
+    expect((await CloudOrderModel.findOne().lean())!.status).toBe("DELETING");
+    expect((await UserModel.findOne({ telegramId: "77" }).lean())!.balance).toBe(50_000);
+  });
+
+  it("posts a testimonial with a masked buyer id, only when switched on", async () => {
+    const input = { orderNumber: "CVM-1", spec: "2 vCPU", osName: "Windows 10 + Chrome", region: "Singapore", days: 30, price: 150_000, method: "SALDO BOT", buyer: { telegramId: "123456789", firstName: "Budi <b>" } };
+    expect((await sendCloudVpsTestimonial(bot, input)).sent).toBe(false);
+    await BotConfigModel.findOneAndUpdate({}, { $set: { testimonialEnabled: true, testimonialChannel: "@testi" } }, { upsert: true });
+    expect((await sendCloudVpsTestimonial(bot, input)).sent).toBe(true);
+    const post = sent.find((item) => item.method === "sendPhoto")!;
+    expect(post.text).toContain("Windows 10 + Chrome");
+    expect(post.text).toContain("Budi &lt;b&gt;");
+    expect(post.text).not.toContain("123456789");
   });
 
   it("stays silent about orders in group chats", async () => {

@@ -16,7 +16,7 @@ import { destroyServer, sweepCloud } from "../../src/cloud/cleanup.js";
 import { addCredential, deleteCredential, reserveSlot } from "../../src/cloud/credentials.js";
 import type { CloudDeps } from "../../src/cloud/deps.js";
 import { monitorAccounts, sampleTraffic } from "../../src/cloud/monitor.js";
-import { applyCloudSettlement, cancelUnpaidCloudOrder, createBalanceOrder, createQrisOrder, refundCloudOrder, type CloudDraft } from "../../src/cloud/orders.js";
+import { applyCloudSettlement, cancelUnpaidCloudOrder, createBalanceOrder, createQrisOrder, refundCloudOrder, terminateCloudOrder, type CloudDraft } from "../../src/cloud/orders.js";
 import { provisionServer, retryReviewedServer } from "../../src/cloud/provision.js";
 import type { Reachability } from "../../src/cloud/rules.js";
 import { CloudProviderError, type CloudAccountStatus, type CloudProvider, type CloudServerInfo } from "../../src/cloud/types.js";
@@ -73,6 +73,7 @@ let access: Reachability;
 let messages: string[];
 let adminMessages: string[];
 let progress: { messageId: number | null; html: string }[];
+let posts: string[];
 let installs: number;
 let failInstall: boolean;
 let plan: CloudPlanRecord;
@@ -87,6 +88,7 @@ const deps: CloudDeps = {
   showProgress: async (_id, messageId, html) => { progress.push({ messageId, html }); return messageId ?? 900; },
   installWindows: async (job) => { installs += 1; if (failInstall) throw new Error("boom"); job.onStep("installer_prepare"); await job.onReboot(); job.onStep("waiting_boot"); job.onStep("windows_first_boot"); },
   notify: async (_id, html) => { messages.push(html); },
+  postTestimonial: async (order) => { posts.push(order.orderNumber); },
   notifyAdmins: async (html) => { adminMessages.push(html); },
   enqueueProvision: async () => undefined,
   enqueueClaim: async () => undefined,
@@ -124,7 +126,7 @@ describe.skipIf(!uri)("cloud VPS lifecycle on MongoDB", () => {
     for (const model of [UserModel, PaymentModel, WalletLedgerModel, CloudCredentialModel, CloudOrderModel, CloudServerModel, CloudClaimModel, CloudPlanModel]) await model.deleteMany({});
     clock = Date.parse("2026-12-01T00:00:00Z");
     clouds = { main: new FakeCloud("main") };
-    access = "open"; messages = []; adminMessages = []; progress = []; installs = 0; failInstall = false;
+    access = "open"; messages = []; adminMessages = []; progress = []; posts = []; installs = 0; failInstall = false;
     await UserModel.create({ telegramId: "77", firstName: "Budi", balance: 500_000 });
     plan = (await CloudPlanModel.create({
       provider: "digitalocean", size: "s-2vcpu-4gb", vcpus: 2, memoryMb: 4096, diskGb: 80, monthlyUsd: 24, regions: [{ slug: "sgp1", name: "Singapore" }, { slug: "nyc1", name: "New York" }],
@@ -360,6 +362,7 @@ describe.skipIf(!uri)("cloud VPS lifecycle on MongoDB", () => {
         await sweepCloud(deps);
         const order = (await CloudOrderModel.findById(orderId).lean())!;
         const claim = (await CloudClaimModel.findById(claimId).lean())!;
+        expect(posts).toHaveLength(1);
         expect([order.replacements, claim.status, String(claim.newServerId)]).toEqual([1, "REPLACED", String(order.currentServerId)]);
         expect([...clouds.main!.servers.values()].map((server) => server.ip)).toEqual(["203.0.113.3"]);
       });
@@ -395,6 +398,19 @@ describe.skipIf(!uri)("cloud VPS lifecycle on MongoDB", () => {
       deps.showProgress = async () => { throw new Error("blocked"); };
       await buyReady();
       deps.showProgress = showProgress;
+    });
+
+    it("posts one testimonial per delivered purchase, none for a failed one, and survives a failing channel", async () => {
+      const { orderId } = await buyReady();
+      expect(posts).toEqual([(await CloudOrderModel.findById(orderId).lean())!.orderNumber]);
+      failInstall = true;
+      const failed = await buy({ os: WINDOWS });
+      await provisionServer(failed.serverId, deps);
+      expect(posts).toHaveLength(1);
+      const postTestimonial = deps.postTestimonial;
+      deps.postTestimonial = async () => { throw new Error("channel gone"); };
+      await buyReady();
+      deps.postTestimonial = postTestimonial;
     });
 
     it("installs Windows once and only waits for RDP after a restart", async () => {
@@ -468,6 +484,27 @@ describe.skipIf(!uri)("cloud VPS lifecycle on MongoDB", () => {
       expect((await CloudOrderModel.findById(orderId).lean())!.status).toBe("EXPIRED");
       expect((await CloudServerModel.findById(serverId).select("+rootPasswordEncrypted").lean())!.rootPasswordEncrypted).toBeUndefined();
       expect((await CloudCredentialModel.findOne().lean())!.reservations).toEqual([]);
+    });
+
+    it("terminates without a refund, and cannot be refunded afterwards", async () => {
+      const { orderId, serverId } = await buyReady();
+      const claimId = await claimFor(orderId);
+      const ended = await Promise.all([terminateCloudOrder(orderId, "TOS"), terminateCloudOrder(orderId, "TOS")]);
+      expect(ended.filter(Boolean)).toHaveLength(1);
+      expect(await refundCloudOrder(orderId, "late")).toBeNull();
+      await sweepCloud(deps);
+      expect([await balance(), clouds.main!.servers.size]).toEqual([350_000, 0]);
+      expect((await CloudServerModel.findById(serverId).lean())!.status).toBe("DELETED");
+      expect((await CloudOrderModel.findById(orderId).lean())!).toMatchObject({ status: "EXPIRED", failureReason: "TOS" });
+      expect((await CloudClaimModel.findById(claimId).lean())!.status).toBe("CLOSED");
+    });
+
+    it("stops a server that is still being prepared when the order is terminated", async () => {
+      const { orderId, serverId } = await buy();
+      await terminateCloudOrder(orderId, "TOS");
+      await provisionServer(serverId, deps);
+      await sweepCloud(deps);
+      expect([await balance(), clouds.main!.creates, (await CloudOrderModel.findById(orderId).lean())!.status]).toEqual([350_000, 0, "EXPIRED"]);
     });
 
     it("sends one reminder per threshold", async () => {
