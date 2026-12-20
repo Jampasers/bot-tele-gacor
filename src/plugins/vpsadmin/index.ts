@@ -313,11 +313,14 @@ async function renderVpsGlobalSettings(ctx: AdminContext): Promise<void> {
     .text("🖼️ Atur Wallpaper Global", "vpsadmin:global-wallpaper")
     .text("👁️ Cek Wallpaper", "vpsadmin:preview-wallpaper")
     .row()
+    .text(settings.doBuyerEnabled ? "🔴 Matikan DO Buyer Installer" : "🟢 Aktifkan DO Buyer Installer", "vpsadmin:toggle-do-buyer")
+    .row()
     .text("⬅️ VPS Images", "vpsadmin:list");
   await ctx.reply(
     "⚙️ VPS INSTALLER GLOBAL SETTINGS\n\n" +
     "💰 Harga installer: " + price + "\n" +
-    "🖼️ Wallpaper global: " + wallpaper + "\n\n" +
+    "🖼️ Wallpaper global: " + wallpaper + "\n" +
+    "☁️ DO Buyer Installer: " + (settings.doBuyerEnabled ? "AKTIF" : "NONAKTIF") + "\n\n" +
     "Harga global berlaku untuk semua image dan order baru. Order yang sudah dibayar tetap memakai harga saat order dibuat.\n" +
     "Wallpaper global dipakai untuk semua order baru; jika belum diatur, installer memakai wallpaper fallback milik image.",
     { reply_markup: kb },
@@ -356,6 +359,7 @@ export function registerVpsAdminPanel(bot: Bot<AdminContext>): void {
       "━━━━━━━━━━━━━━━━━━━━",
       "",
       globalPriceLabel,
+      "DO Buyer Installer: " + (settings.doBuyerEnabled ? "AKTIF" : "NONAKTIF"),
       "",
       ...lines,
       "",
@@ -369,6 +373,8 @@ export function registerVpsAdminPanel(bot: Bot<AdminContext>): void {
       .row()
       .text("🎁 Free Akses", "vpsadmin:free-access")
       .text("📋 Orders", "vpsadmin:orders:1")
+      .row()
+      .text(settings.doBuyerEnabled ? "🔴 DO Buyer OFF" : "🟢 DO Buyer ON", "vpsadmin:toggle-do-buyer")
       .row()
       .text("⬅️ Panel", "panel:home");
     await ctx.reply(text, { parse_mode: "HTML", reply_markup: kb });
@@ -424,6 +430,26 @@ export function registerVpsAdminPanel(bot: Bot<AdminContext>): void {
 
   bot.callbackQuery("vpsadmin:settings", adminOnly, async (ctx) => {
     await ctx.answerCallbackQuery();
+    await renderVpsGlobalSettings(ctx);
+  });
+
+  bot.callbackQuery("vpsadmin:toggle-do-buyer", adminOnly, async (ctx) => {
+    await ctx.answerCallbackQuery({ text: "Mengubah status DO Buyer Installer..." });
+    const current = await loadVpsInstallerSettings();
+    const enabled = !current.doBuyerEnabled;
+    await BotConfigModel.updateOne({}, { $set: { vpsDoBuyerEnabled: enabled } }, { upsert: true });
+    await writeAdminAudit({
+      actorId: String(ctx.from?.id ?? "unknown"),
+      action: "VPS_DO_BUYER_FEATURE_TOGGLE",
+      resource: "vps-feature",
+      resourceId: "digitalocean-buyer-installer",
+      metadata: { enabled },
+    });
+    await ctx.reply(
+      enabled
+        ? "✅ Fitur DO Buyer Installer berhasil diaktifkan. Buyer bisa membuat VPS dari akun DigitalOcean mereka."
+        : "🔴 Fitur DO Buyer Installer dinonaktifkan. Buyer tidak bisa memulai atau melanjutkan wizard baru.",
+    );
     await renderVpsGlobalSettings(ctx);
   });
 
