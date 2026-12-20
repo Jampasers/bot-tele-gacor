@@ -1,5 +1,5 @@
 import mongoose from "mongoose";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 // Needs a disposable replica set: MONGODB_TEST_URI=mongodb://127.0.0.1:27099/?replicaSet=rs0
 const uri = process.env.MONGODB_TEST_URI;
@@ -72,6 +72,7 @@ let clouds: Record<string, FakeCloud>;
 let access: Reachability;
 let messages: string[];
 let adminMessages: string[];
+let progress: { messageId: number | null; html: string }[];
 let installs: number;
 let failInstall: boolean;
 let plan: CloudPlanRecord;
@@ -82,8 +83,9 @@ const deps: CloudDeps = {
   createProvider: (_name, token) => clouds[token]!.client(),
   probe: async () => access,
   installerOnline: async () => true,
-  checkSsh: async () => true,
-  installWindows: async (job) => { installs += 1; if (failInstall) throw new Error("boom"); await job.onReboot(); },
+  sshProblem: async () => null,
+  showProgress: async (_id, messageId, html) => { progress.push({ messageId, html }); return messageId ?? 900; },
+  installWindows: async (job) => { installs += 1; if (failInstall) throw new Error("boom"); job.onStep("installer_prepare"); await job.onReboot(); job.onStep("waiting_boot"); job.onStep("windows_first_boot"); },
   notify: async (_id, html) => { messages.push(html); },
   notifyAdmins: async (html) => { adminMessages.push(html); },
   enqueueProvision: async () => undefined,
@@ -122,7 +124,7 @@ describe.skipIf(!uri)("cloud VPS lifecycle on MongoDB", () => {
     for (const model of [UserModel, PaymentModel, WalletLedgerModel, CloudCredentialModel, CloudOrderModel, CloudServerModel, CloudClaimModel, CloudPlanModel]) await model.deleteMany({});
     clock = Date.parse("2026-12-01T00:00:00Z");
     clouds = { main: new FakeCloud("main") };
-    access = "open"; messages = []; adminMessages = []; installs = 0; failInstall = false;
+    access = "open"; messages = []; adminMessages = []; progress = []; installs = 0; failInstall = false;
     await UserModel.create({ telegramId: "77", firstName: "Budi", balance: 500_000 });
     plan = (await CloudPlanModel.create({
       provider: "digitalocean", size: "s-2vcpu-4gb", vcpus: 2, memoryMb: 4096, diskGb: 80, monthlyUsd: 24, regions: [{ slug: "sgp1", name: "Singapore" }, { slug: "nyc1", name: "New York" }],
@@ -248,6 +250,151 @@ describe.skipIf(!uri)("cloud VPS lifecycle on MongoDB", () => {
       await sweepCloud(deps);
       expect(clouds.main!.servers.size).toBe(0);
       expect((await CloudServerModel.findById(serverId).lean())!.status).toBe("DELETED");
+    });
+
+    it("shows the buyer each stage in one message that ends as finished", async () => {
+      const { serverId } = await buy({ os: WINDOWS });
+      await provisionServer(serverId, deps);
+      expect(progress.filter((item) => item.messageId === null)).toHaveLength(1);
+      expect(progress.slice(1).every((item) => item.messageId === 900)).toBe(true);
+      expect(progress.at(-1)!.html).toContain("Selesai");
+      expect(progress.at(-1)!.html).not.toMatch(/⏳|▫️/);
+      const events = (await CloudServerModel.findById(serverId).lean())!.events!.map((event) => event.text);
+      expect(events).toEqual(["Membuat server", expect.stringContaining("Server dibuat"), "Menunggu server bisa diakses", "Menyiapkan instalasi Windows", "Menulis Windows ke disk", "Menyalakan Windows pertama kali", "Siap dipakai"]);
+    });
+
+    describe("when the server cannot be reached", () => {
+      const original = { ...deps };
+      const TIMEOUT = { text: "Port 22 tidak merespons", noAnswer: true }, REFUSED = { text: "ECONNREFUSED", noAnswer: false };
+      let maxAlive: number;
+      beforeEach(() => {
+        maxAlive = 0;
+        access = "closed";
+        deps.enqueueProvision = async (id) => { await provisionServer(id, deps); };
+        // Stands in for the once-a-minute sweep running next to provisioning.
+        deps.sleep = async (ms) => {
+          clock += ms;
+          maxAlive = Math.max(maxAlive, clouds.main!.servers.size);
+          for (const old of await CloudServerModel.find({ status: "DELETING" }).lean()) await destroyServer(String(old._id), deps);
+        };
+      });
+      afterEach(() => { Object.assign(deps, original); });
+      const onlyWorks = (ip: string) => { deps.sshProblem = async (current) => current === ip ? null : TIMEOUT; };
+
+      it("deletes it, creates a new one and charges once", async () => {
+        onlyWorks("203.0.113.2");
+        const { orderId, serverId } = await buy();
+        await provisionServer(serverId, deps);
+        await sweepCloud(deps);
+        const order = (await CloudOrderModel.findById(orderId).lean())!;
+        const current = (await CloudServerModel.findById(order.currentServerId).lean())!;
+        expect([order.status, current.ip, current.sequence, clouds.main!.creates]).toEqual(["ACTIVE", "203.0.113.2", 2, 2]);
+        expect([...clouds.main!.servers.values()].map((server) => server.name)).toEqual([current.name]);
+        expect((await CloudServerModel.findById(serverId).lean())!.status).toBe("DELETED");
+        expect(await balance()).toBe(350_000);
+        expect(progress.filter((item) => item.messageId === null)).toHaveLength(1);
+        expect(progress.at(-1)!.html).toContain("percobaan ke-2");
+        expect((await CloudCredentialModel.findOne().lean())!.reservations).toEqual([current.name]);
+      });
+
+      const script = (answers: (typeof TIMEOUT | null)[]) => { deps.sshProblem = async () => answers.length > 1 ? answers.shift()! : answers[0]!; };
+      const times = <T>(count: number, value: T): T[] => Array.from({ length: count }, () => value);
+
+      it("keeps waiting while the connection is refused, and after a few timeouts during boot", async () => {
+        script([...times(5, TIMEOUT), ...times(40, REFUSED), ...times(5, TIMEOUT), null]);
+        const { orderId, serverId } = await buy();
+        await provisionServer(serverId, deps);
+        expect([(await CloudOrderModel.findById(orderId).lean())!.status, clouds.main!.creates]).toEqual(["ACTIVE", 1]);
+      });
+
+      it("replaces it within two minutes once refused connections turn into timeouts", async () => {
+        script([REFUSED, ...times(6, TIMEOUT), null]);
+        const started = clock;
+        const { orderId, serverId } = await buy();
+        await provisionServer(serverId, deps);
+        expect([(await CloudOrderModel.findById(orderId).lean())!.status, clouds.main!.creates]).toEqual(["ACTIVE", 2]);
+        expect(clock - started).toBeLessThan(2 * 60_000);
+      });
+
+      it("waits for the old slot when the account has room for one server only", async () => {
+        clouds.main!.limit = 1;
+        onlyWorks("203.0.113.2");
+        const { orderId, serverId } = await buy();
+        await provisionServer(serverId, deps);
+        expect((await CloudOrderModel.findById(orderId).lean())!.status).toBe("ACTIVE");
+        expect(maxAlive).toBe(1);
+      });
+
+      it("refunds instead of waiting forever when the old server cannot be deleted", async () => {
+        clouds.main!.limit = 1;
+        clouds.main!.failDelete = true;
+        onlyWorks("203.0.113.2");
+        const { serverId } = await buy();
+        await provisionServer(serverId, deps);
+        expect([await balance(), clouds.main!.creates]).toEqual([500_000, 1]);
+      });
+
+      it("does not create more servers while the bot itself is offline", async () => {
+        access = "bot_offline";
+        onlyWorks("none");
+        const { serverId } = await buy();
+        await provisionServer(serverId, deps);
+        expect([await balance(), clouds.main!.creates]).toEqual([500_000, 1]);
+      });
+
+      it("creates no new server when the order is refunded at that moment", async () => {
+        onlyWorks("none");
+        const { orderId, serverId } = await buy();
+        deps.probe = async () => { await refundCloudOrder(orderId, "dibatalkan admin"); return "closed"; };
+        await provisionServer(serverId, deps);
+        expect([await balance(), clouds.main!.creates, await CloudServerModel.countDocuments()]).toEqual([500_000, 1, 1]);
+      });
+
+      it("keeps the claim on the newest server during a warranty replacement", async () => {
+        deps.sshProblem = async () => null;
+        const { orderId } = await buy().then(async (bought) => { await provisionServer(bought.serverId, deps); return bought; });
+        const claimId = await claimFor(orderId);
+        await runClaim(claimId, deps);
+        onlyWorks("203.0.113.3");
+        expect(await acceptReplacement(claimId, "77", { ...LINUX, region: "sgp1", regionName: "Singapore" }, deps)).toBe(true);
+        await sweepCloud(deps);
+        const order = (await CloudOrderModel.findById(orderId).lean())!;
+        const claim = (await CloudClaimModel.findById(claimId).lean())!;
+        expect([order.replacements, claim.status, String(claim.newServerId)]).toEqual([1, "REPLACED", String(order.currentServerId)]);
+        expect([...clouds.main!.servers.values()].map((server) => server.ip)).toEqual(["203.0.113.3"]);
+      });
+
+      it("stops after three servers, refunds once and leaves none behind", async () => {
+        onlyWorks("none");
+        const { serverId } = await buy();
+        await provisionServer(serverId, deps);
+        await sweepCloud(deps);
+        expect([await balance(), clouds.main!.creates, clouds.main!.servers.size]).toEqual([500_000, 3, 0]);
+        expect(await WalletLedgerModel.countDocuments({ kind: "CLOUD_REFUND" })).toBe(1);
+        expect(adminMessages.at(-1)).toContain("sudah 3 server dicoba");
+      });
+    });
+
+    it("tells the admin why a server without a working login failed, logs the problem once, and refunds", async () => {
+      const sshProblem = deps.sshProblem;
+      deps.sshProblem = async () => ({ text: "Port 22 <tidak> merespons", noAnswer: false });
+      const { serverId } = await buy();
+      await provisionServer(serverId, deps);
+      deps.sshProblem = sshProblem;
+      const server = (await CloudServerModel.findById(serverId).lean())!;
+      expect(server.events!.filter((event) => event.text.startsWith("Port 22"))).toHaveLength(1);
+      expect(server.ip).toBe("203.0.113.1");
+      expect(adminMessages.at(-1)).toContain("Port 22 &lt;tidak&gt; merespons");
+      expect(progress.some((item) => /Menunggu server bisa diakses<\/b> \(\d+ menit\)/.test(item.html))).toBe(true);
+      expect(progress.at(-1)!.html).toContain("Gagal di tahap ini");
+      expect(await balance()).toBe(500_000);
+    });
+
+    it("finishes the server even when Telegram rejects every progress update", async () => {
+      const showProgress = deps.showProgress;
+      deps.showProgress = async () => { throw new Error("blocked"); };
+      await buyReady();
+      deps.showProgress = showProgress;
     });
 
     it("installs Windows once and only waits for RDP after a restart", async () => {
@@ -456,10 +603,10 @@ describe.skipIf(!uri)("cloud VPS lifecycle on MongoDB", () => {
       await runClaim(claimId, deps);
       await acceptReplacement(claimId, "77", { ...LINUX, region: "sgp1", regionName: "Singapore" }, deps);
       const replacement = String((await CloudServerModel.findOne({ sequence: 2 }).lean())!._id);
-      const checkSsh = deps.checkSsh;
-      deps.checkSsh = async () => { clock += 30 * DAY; await sweepCloud(deps); return true; };
+      const sshProblem = deps.sshProblem;
+      deps.sshProblem = async () => { clock += 30 * DAY; await sweepCloud(deps); return null; };
       await provisionServer(replacement, deps);
-      deps.checkSsh = checkSsh;
+      deps.sshProblem = sshProblem;
       await sweepCloud(deps);
       expect(clouds.main!.servers.size).toBe(0);
       expect((await CloudOrderModel.findById(orderId).lean())!.status).toBe("EXPIRED");

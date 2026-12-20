@@ -59,6 +59,9 @@ export type SshProgressStage = "tcp_connect" | "ssh_handshake" | "remote_command
 export type SshProgressCallback = (stage: SshProgressStage) => void | Promise<void>;
 export type SshOutputCallback = (chunk: string) => void;
 
+/** Nothing answered at all, unlike a refused connection, which proves the address itself is reachable. */
+export class SshNoAnswerError extends Error {}
+
 function errorCode(error: unknown): string {
   if (!error || typeof error !== "object" || !("code" in error)) return "";
   return String((error as { code?: unknown }).code ?? "");
@@ -71,7 +74,7 @@ function describeTcpFailure(error: unknown, target: SshTarget): Error {
     return new Error(`Port SSH ${endpoint} menolak koneksi (ECONNREFUSED). Pastikan VPS menyala, sshd aktif, dan port SSH yang dimasukkan benar.`);
   }
   if (code === "ETIMEDOUT") {
-    return new Error(`TCP SSH ke ${endpoint} timeout. Pastikan IP publik benar, VPS menyala, port SSH benar, dan firewall VPS/provider mengizinkan koneksi dari server bot.`);
+    return new SshNoAnswerError(`TCP SSH ke ${endpoint} timeout. Pastikan IP publik benar, VPS menyala, port SSH benar, dan firewall VPS/provider mengizinkan koneksi dari server bot.`);
   }
   if (code === "ENETUNREACH" || code === "EHOSTUNREACH" || code === "EADDRNOTAVAIL") {
     return new Error(`Server bot tidak memiliki jalur jaringan ke ${endpoint} (${code}). Periksa routing atau firewall jaringan server bot.`);
@@ -95,12 +98,12 @@ function assertSshTcpReachable(target: SshTarget): Promise<void> {
       if (error) reject(error);
       else resolve();
     };
-    const timer = setTimeout(() => finish(new Error(
+    const timer = setTimeout(() => finish(new SshNoAnswerError(
       `TCP SSH ke ${target.host}:${target.port} tidak merespons dalam 7 detik. Periksa IP publik, port SSH, status VPS, dan firewall/provider.`,
     )), 7_000);
     socket.setTimeout(7_000);
     socket.once("connect", () => finish());
-    socket.once("timeout", () => finish(new Error(
+    socket.once("timeout", () => finish(new SshNoAnswerError(
       `TCP SSH ke ${target.host}:${target.port} timeout. Periksa IP publik, port SSH, status VPS, dan firewall/provider.`,
     )));
     socket.once("error", (error) => finish(describeTcpFailure(error, target)));

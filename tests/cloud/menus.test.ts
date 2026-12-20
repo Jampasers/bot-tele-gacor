@@ -42,7 +42,7 @@ const provider: CloudProvider = {
 };
 const queued: string[] = [];
 const deps: CloudDeps = {
-  now: () => new Date(), sleep: async () => undefined, probe: async () => "open", checkSsh: async () => true, installWindows: async () => undefined, installerOnline: async () => false,
+  now: () => new Date(), sleep: async () => undefined, probe: async () => "open", sshProblem: async () => null, showProgress: async () => 1, installWindows: async () => undefined, installerOnline: async () => false,
   createProvider: (_name, token) => { if (token !== KEY) throw new CloudProviderError("invalid_token"); return provider; },
   notify: async (_id, html) => { sent.push({ method: "notify", text: html, buttons: [] }); }, notifyAdmins: async () => undefined,
   enqueueProvision: async (id) => { queued.push(id); }, enqueueClaim: async () => undefined,

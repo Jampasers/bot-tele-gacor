@@ -3,6 +3,7 @@ import { markDeletedManually } from "../../cloud/cleanup.js";
 import { addCredential, credentialFreeSlots, deleteCredential, effectiveLimit, providerFor, refreshCredential } from "../../cloud/credentials.js";
 import type { CloudDeps } from "../../cloud/deps.js";
 import { escapeHtml, formatDate, formatOrderSummary, formatSpec, rupiah } from "../../cloud/messages.js";
+import { stageLabel } from "../../cloud/progress.js";
 import { refundCloudOrder } from "../../cloud/orders.js";
 import { retryReviewedServer } from "../../cloud/provision.js";
 import { formatBytes, formatTimeLeft, parsePriceInput } from "../../cloud/rules.js";
@@ -120,10 +121,15 @@ export function registerCloudAdmin(bot: Bot<AdminContext>, deps: CloudDeps): voi
       else kb.text("✅ Server #" + server.sequence + " sudah dihapus manual", "cvadm:gone:" + String(server._id)).row();
     }
     if (["PAID", "REVIEW", "ACTIVE"].includes(order.status)) kb.text("💸 Refund & Hapus Server", "cvadm:rf:" + id).row();
+    const latest = servers.at(-1);
+    const building = latest && ["QUEUED", "CREATING", "BOOTING", "INSTALLING"].includes(latest.status);
+    const log = (latest?.events ?? []).slice(-8).map((event) => `<code>${event.at.toLocaleTimeString("id-ID", { timeZone: "Asia/Jakarta" })}</code> ${escapeHtml(event.text)}`);
     await show(ctx, [
       formatOrderSummary(order), `👤 Buyer: <code>${order.telegramId}</code>`, `💰 ${rupiah(order.price)} · ${order.paymentMethod}`, `📌 Status: <b>${order.status}</b>`,
       order.expiresAt ? `📅 Berakhir: ${formatDate(order.expiresAt)}` : "", order.warrantyUntil ? `🛡️ Garansi: ${formatDate(order.warrantyUntil)} · klaim ${order.replacements}/${order.maxClaims}` : "", order.failureReason ? `⚠️ ${escapeHtml(order.failureReason)}` : "",
       ...servers.map((server) => `\n#${server.sequence} <code>${server.name}</code> · ${server.status}\n   ${accounts.get(String(server.credentialId)) ? escapeHtml(accounts.get(String(server.credentialId))!) : "-"} · IP ${server.ip ?? "-"}\n   Traffic ↓ ${formatBytes(server.trafficInBytes)} ↑ ${formatBytes(server.trafficOutBytes)}${server.trafficEstimated ? " (perkiraan)" : ""}${server.error ? `\n   ⚠️ ${escapeHtml(server.error)}` : ""}`),
+      building ? `\n⏳ Tahap: <b>${stageLabel(latest.stage)}</b>` : "",
+      log.length ? `\n📜 <b>Log server #${latest!.sequence}</b>\n${log.join("\n")}` : "",
     ].filter(Boolean).join("\n"), kb.text("🔄 Refresh", "cvadm:o:" + id).text("⬅️ Pesanan", "cvadm:ord:1"));
   }
 

@@ -4,6 +4,7 @@ import { hasCapacity } from "../../cloud/credentials.js";
 import type { CloudDeps } from "../../cloud/deps.js";
 import { escapeHtml, formatCredentials, formatDate, formatOrderSummary, formatSpec, rupiah } from "../../cloud/messages.js";
 import { applyCloudSettlement, cancelUnpaidCloudOrder, createBalanceOrder, createQrisOrder, draftTotal, type CloudDraft } from "../../cloud/orders.js";
+import { stageLabel } from "../../cloud/progress.js";
 import { canClaim, formatBytes, formatTimeLeft } from "../../cloud/rules.js";
 import { PROVIDER_LABELS } from "../../cloud/types.js";
 import { acceptReplacement, openClaim } from "../../cloud/warranty.js";
@@ -66,6 +67,10 @@ async function showOrder(ctx: AdminContext, orderId: string): Promise<void> {
   ]);
   const lines = ["🗄️ <b>DETAIL VPS</b>", "", formatOrderSummary(order), `📌 Status: ${ORDER_LABELS[order.status] ?? order.status}`];
   const kb = new InlineKeyboard();
+  if (order.status === "PAID") {
+    const building = await CloudServerModel.findOne({ orderId: order._id }).sort({ sequence: -1 }).select("stage").lean();
+    lines.push(`⏳ Tahap: ${stageLabel(building?.stage)}`);
+  }
   if (order.status === "ACTIVE" && server) {
     lines.push(`🌐 IP: <code>${server.ip ?? "-"}</code>`, `📅 Berakhir: <b>${formatDate(order.expiresAt!)}</b> (${formatTimeLeft(new Date(), order.expiresAt!)} lagi)`);
     if (server.trafficAt) lines.push(`📈 Traffic: ↓ ${formatBytes(server.trafficInBytes)} · ↑ ${formatBytes(server.trafficOutBytes)}`);

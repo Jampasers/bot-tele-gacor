@@ -154,11 +154,16 @@ orderSchema.index({ status: 1, expiresAt: 1 });
 export const cloudServerStatuses = ["QUEUED", "CREATING", "BOOTING", "INSTALLING", "READY", "REVIEW", "DELETING", "DELETED"] as const;
 export type CloudServerStatus = (typeof cloudServerStatuses)[number];
 
+export const cloudStages = ["create", "boot", "network", "prepare", "write", "first_boot"] as const;
+export type CloudStage = (typeof cloudStages)[number];
+
 export interface CloudServerRecord extends CloudOsChoice {
   _id: Types.ObjectId;
   orderId: Types.ObjectId;
   claimId?: Types.ObjectId | null;
   sequence: number;
+  /** 1 for the first server of a purchase or claim; higher when it replaces an unreachable one. */
+  attempt?: number;
   name: string;
   provider: CloudProviderName;
   size: string;
@@ -173,10 +178,16 @@ export interface CloudServerRecord extends CloudOsChoice {
   windowsPasswordEncrypted?: string;
   createRequestedAt?: Date | null;
   bootStartedAt?: Date | null;
+  /** SSH timeouts in a row; any other answer resets it. */
+  noAnswerCount?: number;
   installOrderId?: Types.ObjectId | null;
   rebootedAt?: Date | null;
   diskBootAt?: Date | null;
   readyAt?: Date;
+  stage?: CloudStage | null;
+  stageAt?: Date | null;
+  progressMessageId?: number | null;
+  events?: { at: Date; text: string }[];
   error: string;
   alertedAt?: Date | null;
   trafficInBytes: number;
@@ -188,6 +199,7 @@ const serverSchema = new Schema({
   orderId: { type: Schema.Types.ObjectId, ref: "CloudOrder", required: true },
   claimId: { type: Schema.Types.ObjectId, ref: "CloudWarrantyClaim", default: null },
   sequence: { type: Number, required: true, min: 1 },
+  attempt: { type: Number, default: 1, min: 1 },
   name: { type: String, required: true, unique: true },
   provider,
   size: { type: String, required: true },
@@ -203,10 +215,15 @@ const serverSchema = new Schema({
   windowsPasswordEncrypted: { type: String, select: false },
   createRequestedAt: { type: Date, default: null },
   bootStartedAt: { type: Date, default: null },
+  noAnswerCount: { type: Number, default: 0, min: 0 },
   installOrderId: { type: Schema.Types.ObjectId, ref: "VpsInstallOrder", default: null },
   rebootedAt: { type: Date, default: null },
   diskBootAt: { type: Date, default: null },
   readyAt: Date,
+  stage: { type: String, enum: [...cloudStages, null], default: null },
+  stageAt: { type: Date, default: null },
+  progressMessageId: { type: Number, default: null },
+  events: { type: [{ _id: false, at: Date, text: String }], default: [] },
   error: { type: String, default: "" },
   alertedAt: { type: Date, default: null },
   trafficInBytes: { type: Number, default: 0 },

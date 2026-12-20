@@ -5,6 +5,7 @@ import type { CloudDeps } from "../../cloud/deps.js";
 import { monitorAccounts, sampleTraffic } from "../../cloud/monitor.js";
 import { provisionServer } from "../../cloud/provision.js";
 import { runClaim } from "../../cloud/warranty.js";
+import { logger } from "../../shared/logger.js";
 import { createWorker, type QueuePayload } from "../queues/index.js";
 
 const HOUR = 60 * 60_000;
@@ -24,7 +25,7 @@ async function exclusive(id: string, work: () => Promise<void>): Promise<void> {
 
 /** Separate queues: a one-hour Windows install must not delay deletions or warranty checks. */
 export function startCloudWorkers(connection: Redis, deps: CloudDeps): Worker<QueuePayload>[] {
-  return [
+  const workers = [
     createWorker<QueuePayload>({ name: "cloud-provision", connection, concurrency: 2, timeoutMs: 6 * HOUR, processor: async (payload) => {
       if ("cloudServerId" in payload) await exclusive(payload.cloudServerId, () => provisionServer(payload.cloudServerId, deps));
     } }),
@@ -40,4 +41,10 @@ export function startCloudWorkers(connection: Redis, deps: CloudDeps): Worker<Qu
       }
     } }),
   ];
+  // Failed jobs are removed from Redis so the sweep can resume them; without this the reason would be lost.
+  for (const worker of workers) {
+    worker.on("failed", (job, error) => logger.error({ err: error, queue: worker.name, jobId: job?.id }, "Cloud job failed"));
+    worker.on("error", (error) => logger.error({ err: error, queue: worker.name }, "Cloud worker error"));
+  }
+  return workers;
 }

@@ -1,5 +1,5 @@
 import type { Queue } from "bullmq";
-import type { Bot } from "grammy";
+import { GrammyError, type Bot } from "grammy";
 import { loadConfig } from "../config/env.js";
 import { VpsImageModel, VpsInstallOrderModel } from "../database/models/index.js";
 import { CloudServerModel } from "../models/Cloud.js";
@@ -8,19 +8,14 @@ import { logger } from "../shared/logger.js";
 import { encryptSecret } from "../vps/crypto.js";
 import { installVps } from "../vps/installer.js";
 import { loadVpsInstallerSettings, resolveVpsWallpaperUrl } from "../vps/settings.js";
-import { testSsh } from "../vps/ssh.js";
+import { SshNoAnswerError, testSsh } from "../vps/ssh.js";
 import type { QueueName, QueuePayload } from "../workers/queues/index.js";
 import type { CloudDeps, WindowsInstallJob } from "./deps.js";
 import { createProvider } from "./providers/index.js";
 import { probeServer, tcpAnswers } from "./reachability.js";
 
-const NOTICES: Record<string, string> = {
-  installer_prepare: "🪟 Server sudah hidup. Bot sedang menyiapkan instalasi Windows.",
-  waiting_boot: "💿 Windows sedang ditulis ke disk. Biasanya butuh beberapa menit sampai RDP aktif.",
-};
-
 /** Reuses the existing Windows installer directly, so its own queue, refund buttons and testimonials never fire. */
-async function installWindows(job: WindowsInstallJob, notify: CloudDeps["notify"]): Promise<void> {
+async function installWindows(job: WindowsInstallJob): Promise<void> {
   const { server, order } = job;
   const image = await VpsImageModel.findById(server.imageId).lean();
   if (!image) throw new Error("Image Windows sudah tidak ada.");
@@ -36,14 +31,10 @@ async function installWindows(job: WindowsInstallJob, notify: CloudDeps["notify"
     installOrderId = record._id;
     await CloudServerModel.updateOne({ _id: server._id }, { $set: { installOrderId } });
   }
-  const sent = new Set<string>();
   try {
     await installVps(String(installOrderId), async (progress, step, log) => {
       if (step === "reboot") await job.onReboot();
-      if (NOTICES[step] && !sent.has(step)) {
-        sent.add(step);
-        void notify(order.telegramId, `${NOTICES[step]}\n🧾 Order: <code>${order.orderNumber}</code>`);
-      }
+      job.onStep(step);
       void VpsInstallOrderModel.updateOne({ _id: installOrderId }, { $set: { currentStep: step, progress }, $push: { logs: log } }).catch(() => undefined);
     }, { windowsPassword: job.windowsPassword, hostManagedBoot: server.provider === "linode" });
     await VpsInstallOrderModel.updateOne({ _id: installOrderId }, { $set: { status: "READY", completedAt: new Date() }, $unset: { sshPasswordEncrypted: "" } });
@@ -67,10 +58,24 @@ export function createCloudDeps(bot: Bot<AdminContext>, queues: Record<QueueName
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     createProvider: (name, token) => createProvider(name, token),
     probe: probeServer,
-    checkSsh: (ip, password) => testSsh({ host: ip, port: 22, username: "root", password }).then(() => true, () => false),
+    sshProblem: (ip, password) => testSsh({ host: ip, port: 22, username: "root", password })
+      .then(() => null, (error: unknown) => ({ text: error instanceof Error ? error.message : "SSH gagal", noAnswer: error instanceof SshNoAnswerError })),
     installerOnline: (ip) => tcpAnswers(ip, 80),
-    installWindows: (job) => installWindows(job, notify),
+    installWindows,
     notify,
+    showProgress: async (telegramId, messageId, html) => {
+      if (messageId) {
+        try {
+          await bot.api.editMessageText(Number(telegramId), messageId, html, { parse_mode: "HTML" });
+          return messageId;
+        } catch (error: unknown) {
+          if (!(error instanceof GrammyError)) throw error;
+          if (error.description.includes("message is not modified")) return messageId;
+          if (!/message to edit not found|can't be edited/i.test(error.description)) throw error;
+        }
+      }
+      return (await bot.api.sendMessage(Number(telegramId), html, { parse_mode: "HTML" })).message_id;
+    },
     notifyAdmins: async (html, keyboard) => { for (const id of loadConfig().adminTelegramIds) await notify(id, html, keyboard); },
     enqueueProvision: async (serverId) => { await queues["cloud-provision"].add("provision", { cloudServerId: serverId }, once("cloud-server-" + serverId)); },
     enqueueClaim: async (claimId) => { await queues["cloud-claim"].add("claim", { cloudClaimId: claimId }, once("cloud-claim-" + claimId)); },
