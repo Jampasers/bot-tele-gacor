@@ -19,6 +19,8 @@ import { formatVpsPreflight } from "./ui.js";
 import { loadVpsInstallerSettings, resolveVpsInstallerPrice, resolveVpsWallpaperUrl } from "../../vps/settings.js";
 import { formatAverageDurationLabel, formatVpsCatalogAverages } from "../../vps/installStats.js";
 import { formatFreeAccessExpiry, getActiveVpsFreeAccess } from "../../vps/freeAccess.js";
+import { doTokenVault } from "../../vps/doTokenVault.js";
+import { handleDoTokenTextInput, registerDoVpsHandlers } from "./doFlow.js";
 
 export function createVpsJobId(orderId: string): string {
   // A completed BullMQ job may still exist under its old ID. Each explicit
@@ -123,6 +125,8 @@ function checkoutKeyboard(ctx: AdminContext, hasFreeAccess = false): InlineKeybo
 }
 
 export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayload>, gateway?: DynamicGoBizGateway): void {
+  registerDoVpsHandlers(bot, queue, createVpsJobId, gateway);
+
   bot.command("vps", async (ctx) => {
     await showVpsCatalog(ctx);
   });
@@ -130,6 +134,11 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
   bot.callbackQuery("vps:catalog", async (ctx) => {
     await ctx.answerCallbackQuery();
     await showVpsCatalog(ctx);
+  });
+
+  bot.callbackQuery("vps:mode:manual", async (ctx) => {
+    await ctx.answerCallbackQuery();
+    await showManualVpsCatalog(ctx);
   });
 
   bot.callbackQuery(/^vps:image:([a-f\d]{24})$/i, async (ctx) => {
@@ -341,13 +350,21 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
     const user = await UserModel.findOne({ telegramId: String(ctx.from.id) }).lean();
     if (!user || String(order.userId) !== String(user._id)) return void await ctx.reply("Order bukan milik akun Anda.");
     if (order.price <= 0) {
-      await VpsInstallOrderModel.updateOne({ _id: order._id, status: { $in: ["PAID", "PREFLIGHT_FAILED"] } }, { $set: { status: "CANCELLED", currentStep: "cancelled", progress: 0 } });
+      await VpsInstallOrderModel.updateOne(
+        { _id: order._id, status: { $in: ["PAID", "PREFLIGHT_FAILED", "NEEDS_DO_TOKEN"] } },
+        { $set: { status: "CANCELLED", currentStep: "cancelled", progress: 0 } },
+      );
+      doTokenVault.delete(user.telegramId, String(order._id));
       clearVpsSession(ctx);
       return void await ctx.reply("✅ Order free akses dibatalkan (tidak ada saldo yang dipotong).", { reply_markup: new InlineKeyboard().text("🖥️ VPS Installer", "vps:catalog") });
     }
     const refunded = await refundVpsBalance(user.telegramId, order.price, order.orderNumber + ":refund");
     if (!refunded) return void await ctx.reply("Refund sudah diproses atau gagal diproses.");
-    await VpsInstallOrderModel.updateOne({ _id: order._id, status: { $in: ["PAID", "PREFLIGHT_FAILED"] } }, { $set: { status: "REFUNDED", currentStep: "refunded", progress: 0 } });
+    await VpsInstallOrderModel.updateOne(
+      { _id: order._id, status: { $in: ["PAID", "PREFLIGHT_FAILED", "NEEDS_DO_TOKEN"] } },
+      { $set: { status: "REFUNDED", currentStep: "refunded", progress: 0 } },
+    );
+    doTokenVault.delete(user.telegramId, String(order._id));
     clearVpsSession(ctx);
     await ctx.reply("💰 <b>REFUND BERHASIL</b>\n\nRp" + order.price.toLocaleString("id-ID") + " dikembalikan ke saldo bot Anda.", { parse_mode: "HTML", reply_markup: new InlineKeyboard().text("🖥️ VPS Installer", "vps:catalog") });
   });
@@ -506,6 +523,10 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
     const action = ctx.session.vpsAction;
     if (!action || ctx.message.text.startsWith("/")) return next();
     const input = ctx.message.text.trim();
+
+    if (await handleDoTokenTextInput(ctx, input, queue, createVpsJobId)) {
+      return;
+    }
 
     if (action === "choose_ip") {
       if (!/^[a-zA-Z0-9][a-zA-Z0-9.:-]{2,253}$/.test(input)) {
@@ -917,6 +938,7 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
       { _id: payment.vpsOrderId, status: "PENDING_PAYMENT" },
       { $set: { status: "CANCELLED", currentStep: "cancelled" } },
     );
+    doTokenVault.delete(telegramId, String(payment.vpsOrderId));
     await ctx.reply("❌ Pembayaran VPS <code>" + payment.providerReference + "</code> dibatalkan.", { parse_mode: "HTML" });
   });
 
@@ -1015,13 +1037,45 @@ export function registerVpsUser(bot: Bot<AdminContext>, queue: Queue<QueuePayloa
 }
 
 export async function showVpsCatalog(ctx: AdminContext): Promise<void> {
+  const [settings, freeAccess] = await Promise.all([
+    loadVpsInstallerSettings(),
+    ctx.from ? getActiveVpsFreeAccess(String(ctx.from.id)) : Promise.resolve(null),
+  ]);
+
+  const freeBanner = freeAccess
+    ? "🎁 <b>FREE AKSES AKTIF</b>\n⏱️ Berlaku: <b>" + formatFreeAccessExpiry(freeAccess.expiresAt) + "</b>\n\n"
+    : "";
+  const globalPriceLine = !freeAccess && settings.globalPrice !== null
+    ? "💰 Harga Global: <b>Rp" + settings.globalPrice.toLocaleString("id-ID") + "</b>\n\n"
+    : "";
+
+  const kb = new InlineKeyboard()
+    .text("🖥️ Install di VPS Sendiri (SSH)", "vps:mode:manual")
+    .row()
+    .text("☁️ Create VPS DigitalOcean (Akun Buyer)", "vps:mode:do")
+    .row()
+    .text("⬅️ Menu Utama", "main-menu");
+
+  await ctx.reply(
+    "🖥️ <b>VPS INSTALLER</b>\n" +
+    "━━━━━━━━━━━━━━━━━━━━\n\n" +
+    freeBanner +
+    globalPriceLine +
+    "Pilih mode layanan:\n" +
+    "• <b>Install di VPS Sendiri</b> — masukkan IP & SSH VPS Anda untuk install Windows.\n" +
+    "• <b>Create VPS DigitalOcean</b> — buat droplet baru di akun DO Anda (Windows otomatis Ubuntu → install Windows, atau Linux langsung kirim).",
+    { parse_mode: "HTML", reply_markup: kb },
+  );
+}
+
+export async function showManualVpsCatalog(ctx: AdminContext): Promise<void> {
   const [images, settings, freeAccess] = await Promise.all([
     VpsImageModel.find({ isActive: true }).sort({ category: 1, name: 1 }).lean(),
     loadVpsInstallerSettings(),
     ctx.from ? getActiveVpsFreeAccess(String(ctx.from.id)) : Promise.resolve(null),
   ]);
   if (!images.length) {
-    await ctx.reply("Belum ada VPS image yang aktif.", { reply_markup: new InlineKeyboard().text("⬅️ Menu", "shop") });
+    await ctx.reply("Belum ada VPS image yang aktif.", { reply_markup: new InlineKeyboard().text("⬅️ Kembali", "vps:catalog") });
     return;
   }
   const groups = new Map<string, typeof images>();
@@ -1038,14 +1092,15 @@ export async function showVpsCatalog(ctx: AdminContext): Promise<void> {
       const priceLabel = freeAccess ? "🎁 GRATIS" : "Rp" + price.toLocaleString("id-ID");
       kb.text(image.name + " · " + priceLabel, "vps:image:" + image._id).row();
     }
-    if (list.length) kb.text(labels[category] ?? category, "vps:catalog").row();
+    if (list.length) kb.text(labels[category] ?? category, "vps:mode:manual").row();
   }
+  kb.text("⬅️ Kembali", "vps:catalog");
   const freeBanner = freeAccess
     ? "🎁 <b>FREE AKSES AKTIF</b>\n⏱️ Berlaku: <b>" + formatFreeAccessExpiry(freeAccess.expiresAt) + "</b>\n\n"
     : "";
   const averagesBlock = formatVpsCatalogAverages(images);
   await ctx.reply(
-    "🖥️ <b>VPS WINDOWS INSTALLER</b>\n\n" +
+    "🖥️ <b>VPS WINDOWS INSTALLER (VPS SENDIRI)</b>\n\n" +
     freeBanner +
     "Pilih image. BIOS/UEFI akan ditentukan otomatis setelah SSH terhubung." +
     (averagesBlock ? "\n\n" + averagesBlock : ""),

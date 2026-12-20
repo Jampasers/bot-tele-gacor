@@ -5,19 +5,48 @@ const vpsInstallOrderSchema = new Schema({
   /** "cloud" marks internal installs for servers sold by the bot; they are not installer orders. */
   source: { type: String, enum: ["installer", "cloud"], default: "installer" },
   userId: { type: Schema.Types.ObjectId, ref: "User", required: true, index: true },
-  imageId: { type: Schema.Types.ObjectId, ref: "VpsImage", required: true },
+  provisionMode: { type: String, enum: ["MANUAL_SSH", "DIGITALOCEAN"], default: "MANUAL_SSH", index: true },
+  osFamily: { type: String, enum: ["windows", "linux"], default: "windows" },
+  imageId: { type: Schema.Types.ObjectId, ref: "VpsImage", required: false },
   imageName: { type: String, required: true },
-  imageUrl: { type: String, required: true },
-  firmware: { type: String, enum: ["bios", "uefi"], required: true },
+  imageUrl: { type: String, default: "" },
+  firmware: { type: String, enum: ["bios", "uefi", "auto"], default: "auto" },
   price: { type: Number, required: true, min: 0 },
   installChrome: { type: Boolean, default: false },
-  sshHost: { type: String, required: true },
+  sshHost: { type: String, default: "" },
   sshPort: { type: Number, required: true, min: 1, max: 65535, default: 22 },
-  sshUsername: { type: String, required: true },
+  sshUsername: { type: String, default: "root" },
   sshPasswordEncrypted: { type: String, select: false },
   sshPrivateKeyEncrypted: { type: String, select: false },
   sshPassphraseEncrypted: { type: String, select: false },
-  status: { type: String, enum: ["PENDING_PAYMENT", "PAID", "PREFLIGHT_FAILED", "INSTALLING", "WAITING_BOOT", "CHECKING_RDP", "READY", "FAILED", "REFUNDED", "CANCELLED"], default: "PENDING_PAYMENT", index: true },
+  doRegion: { type: String },
+  doRegionName: { type: String },
+  doSize: { type: String },
+  doSizeLabel: { type: String },
+  doImageSlug: { type: String },
+  doDropletId: { type: Number },
+  doDropletName: { type: String },
+  doAccountId: { type: String },
+  doDeletedDropletIds: { type: [Number], default: [] },
+  status: {
+    type: String,
+    enum: [
+      "PENDING_PAYMENT",
+      "PAID",
+      "NEEDS_DO_TOKEN",
+      "PROVISIONING_DO",
+      "PREFLIGHT_FAILED",
+      "INSTALLING",
+      "WAITING_BOOT",
+      "CHECKING_RDP",
+      "READY",
+      "FAILED",
+      "REFUNDED",
+      "CANCELLED",
+    ],
+    default: "PENDING_PAYMENT",
+    index: true,
+  },
   currentStep: { type: String, default: "waiting_payment" },
   progress: { type: Number, default: 0, min: 0, max: 100 },
   logs: { type: [String], default: [] },
@@ -36,10 +65,12 @@ export interface VpsInstallOrderRecord {
   orderNumber: string;
   source?: "installer" | "cloud";
   userId: Types.ObjectId;
-  imageId: Types.ObjectId;
+  provisionMode: "MANUAL_SSH" | "DIGITALOCEAN";
+  osFamily: "windows" | "linux";
+  imageId?: Types.ObjectId;
   imageName: string;
   imageUrl: string;
-  firmware: "bios" | "uefi";
+  firmware: "bios" | "uefi" | "auto";
   price: number;
   installChrome: boolean;
   sshHost: string;
@@ -48,6 +79,15 @@ export interface VpsInstallOrderRecord {
   sshPasswordEncrypted?: string;
   sshPrivateKeyEncrypted?: string;
   sshPassphraseEncrypted?: string;
+  doRegion?: string;
+  doRegionName?: string;
+  doSize?: string;
+  doSizeLabel?: string;
+  doImageSlug?: string;
+  doDropletId?: number;
+  doDropletName?: string;
+  doAccountId?: string;
+  doDeletedDropletIds?: number[];
   status: string;
   currentStep: string;
   progress: number;

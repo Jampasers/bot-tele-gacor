@@ -15,6 +15,7 @@ import {
 } from "../../modules/payments/apply-settlement.js";
 import { applyCloudSettlement, cancelUnpaidCloudOrder } from "../../cloud/orders.js";
 import { logger } from "../../shared/logger.js";
+import { doTokenVault } from "../../vps/doTokenVault.js";
 import { createWorker, type QueuePayload } from "../queues/index.js";
 
 export interface PaymentWorkerCallbacks {
@@ -63,6 +64,9 @@ export function startPaymentVerificationWorker(
               { _id: payment.vpsOrderId, status: "PENDING_PAYMENT" },
               { $set: { status: "CANCELLED", currentStep: "expired" } },
             );
+            if (payment.telegramId) {
+              doTokenVault.delete(payment.telegramId, String(payment.vpsOrderId));
+            }
           }
           continue;
         }
@@ -135,7 +139,7 @@ export function startPaymentVerificationWorker(
                 telegramId,
                 "✅ <b>Pembayaran VPS terkonfirmasi!</b>\n\n" +
                 "🧾 Order: <code>" + payment.providerReference + "</code>\n" +
-                "🚀 Instalasi Windows dimulai otomatis. Progress akan dikirim ke sini.",
+                "🚀 Proses VPS dimulai otomatis. Progress akan dikirim ke sini.",
               ).catch(() => undefined);
             }
           }

@@ -68,6 +68,19 @@ export interface AdminSession {
   vpsPassphrase?: string;
   vpsInstallChrome?: boolean;
   vpsOrderId?: string;
+  vpsProvisionMode?: "manual" | "digitalocean";
+  vpsDoOsFamily?: "windows" | "linux";
+  vpsDoAccountId?: string;
+  vpsDoRegion?: string;
+  vpsDoRegionName?: string;
+  vpsDoImageSlug?: string;
+  vpsDoImageName?: string;
+  vpsDoSize?: string;
+  vpsDoSizeLabel?: string;
+  vpsDoRegionsCache?: Array<{ slug: string; name: string }>;
+  vpsDoImagesCache?: Array<{ slug: string; name: string; distribution: string; minDiskSize: number }>;
+  vpsDoSizesCache?: Array<{ slug: string; label: string; memory: number; vcpus: number; disk: number; priceMonthly: number }>;
+  vpsDoRetryOrderId?: string;
 }
 
 export type AdminContext = Context & SessionFlavor<AdminSession>;
