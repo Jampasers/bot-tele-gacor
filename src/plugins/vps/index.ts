@@ -1051,10 +1051,11 @@ export async function showVpsCatalog(ctx: AdminContext): Promise<void> {
 
   const kb = new InlineKeyboard()
     .text("🖥️ Install di VPS Sendiri (SSH)", "vps:mode:manual")
-    .row()
-    .text("☁️ Create VPS DigitalOcean (Akun Buyer)", "vps:mode:do")
-    .row()
-    .text("⬅️ Menu Utama", "main-menu");
+    .row();
+  if (settings.doBuyerEnabled) {
+    kb.text("☁️ Create VPS DigitalOcean (Akun Buyer)", "vps:mode:do").row();
+  }
+  kb.text("⬅️ Menu Utama", "main-menu");
 
   await ctx.reply(
     "🖥️ <b>VPS INSTALLER</b>\n" +
@@ -1063,7 +1064,9 @@ export async function showVpsCatalog(ctx: AdminContext): Promise<void> {
     globalPriceLine +
     "Pilih mode layanan:\n" +
     "• <b>Install di VPS Sendiri</b> — masukkan IP & SSH VPS Anda untuk install Windows.\n" +
-    "• <b>Create VPS DigitalOcean</b> — buat droplet baru di akun DO Anda (Windows otomatis Ubuntu → install Windows, atau Linux langsung kirim).",
+    (settings.doBuyerEnabled
+      ? "• <b>Create VPS DigitalOcean</b> — buat droplet baru di akun DO Anda (Windows otomatis Ubuntu → install Windows, atau Linux langsung kirim)."
+      : "• <b>Create VPS DigitalOcean</b> — sementara dinonaktifkan oleh admin."),
     { parse_mode: "HTML", reply_markup: kb },
   );
 }
