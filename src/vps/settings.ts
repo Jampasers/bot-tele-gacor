@@ -3,11 +3,12 @@ import { BotConfigModel } from "../database/models/index.js";
 export interface VpsInstallerSettings {
   globalPrice: number | null;
   globalWallpaperUrl: string;
+  doBuyerEnabled: boolean;
 }
 
 export async function loadVpsInstallerSettings(): Promise<VpsInstallerSettings> {
   const config = await BotConfigModel.findOne()
-    .select("vpsInstallerPrice vpsGlobalWallpaperUrl")
+    .select("vpsInstallerPrice vpsGlobalWallpaperUrl vpsDoBuyerEnabled")
     .lean();
 
   const candidate = config?.vpsInstallerPrice;
@@ -20,7 +21,9 @@ export async function loadVpsInstallerSettings(): Promise<VpsInstallerSettings> 
       ? config.vpsGlobalWallpaperUrl.trim()
       : "";
 
-  return { globalPrice, globalWallpaperUrl };
+  const doBuyerEnabled = config?.vpsDoBuyerEnabled !== false;
+
+  return { globalPrice, globalWallpaperUrl, doBuyerEnabled };
 }
 
 export function resolveVpsInstallerPrice(imageFallbackPrice: number, globalPrice: number | null): number {
