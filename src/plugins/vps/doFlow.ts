@@ -26,6 +26,12 @@ import { chargeVpsBalance, refundVpsBalance } from "../../vps/wallet.js";
 import { clearVpsSession } from "./input.js";
 
 const PAGE_SIZE = 8;
+const DO_BUYER_DISABLED_MESSAGE = "Fitur Create VPS DigitalOcean (Akun Buyer) sedang dinonaktifkan oleh admin.";
+
+async function isDoBuyerEnabled(): Promise<boolean> {
+  const settings = await loadVpsInstallerSettings();
+  return settings.doBuyerEnabled;
+}
 
 function escapeHtml(value: string): string {
   return value
@@ -226,6 +232,15 @@ export async function handleDoTokenTextInput(
   // Immediately delete the buyer's token message from Telegram chat.
   await ctx.deleteMessage().catch(() => undefined);
 
+  if (!(await isDoBuyerEnabled())) {
+    if (ctx.session.vpsDoRetryOrderId) {
+      doTokenVault.delete(telegramId, ctx.session.vpsDoRetryOrderId);
+    }
+    clearVpsSession(ctx);
+    await ctx.reply(DO_BUYER_DISABLED_MESSAGE + " Token tidak diproses.");
+    return true;
+  }
+
   const token = input.trim();
   if (!token || token.length < 20) {
     await ctx.reply("❌ Format token DigitalOcean tidak valid. Kirim ulang token API DigitalOcean Anda.");
@@ -354,7 +369,16 @@ export function registerDoVpsHandlers(
   createVpsJobId: (orderId: string) => string,
   gateway?: DynamicGoBizGateway,
 ): void {
+  bot.callbackQuery(/^vps:do:/, async (ctx, next) => {
+    if (await isDoBuyerEnabled()) return await next();
+    await ctx.answerCallbackQuery({ text: DO_BUYER_DISABLED_MESSAGE, show_alert: true });
+  });
+
   bot.callbackQuery("vps:mode:do", async (ctx) => {
+    if (!(await isDoBuyerEnabled())) {
+      await ctx.answerCallbackQuery({ text: DO_BUYER_DISABLED_MESSAGE, show_alert: true });
+      return;
+    }
     await ctx.answerCallbackQuery();
     clearVpsSession(ctx);
     ctx.session.vpsProvisionMode = "digitalocean";
@@ -622,6 +646,11 @@ export function registerDoVpsHandlers(
     payMethod: "balance" | "qris" | "free",
   ): Promise<void> => {
     if (!ctx.from) return;
+    if (!(await isDoBuyerEnabled())) {
+      clearVpsSession(ctx);
+      await ctx.reply(DO_BUYER_DISABLED_MESSAGE);
+      return;
+    }
     const telegramId = String(ctx.from.id);
     const osFamily = ctx.session.vpsDoOsFamily;
     const region = ctx.session.vpsDoRegion;
