@@ -11,7 +11,9 @@ vi.hoisted(() => {
   });
 });
 
+import { clearAvailabilityCache, openRegions } from "../../src/cloud/availability.js";
 import type { CloudDeps } from "../../src/cloud/deps.js";
+import { encryptSecret } from "../../src/vps/crypto.js";
 import { provisionServer } from "../../src/cloud/provision.js";
 import { resetCloudPlansOnce } from "../../src/cloud/reset.js";
 import { CloudProviderError, type CloudProvider, type CloudServerInfo } from "../../src/cloud/types.js";
@@ -129,6 +131,32 @@ describe.skipIf(!uri)("cloud VPS menus", () => {
     expect(stored.tokenEncrypted).not.toContain(KEY);
     expect(stored).toMatchObject({ label: "Toko", serverLimit: 3 });
     expect(JSON.stringify(await AuditLogModel.find().lean())).not.toContain(KEY);
+  });
+
+  it("offers only the Linode regions where the plan can be created now", async () => {
+    clearAvailabilityCache();
+    const regions = [{ slug: "sgp1", name: "Singapore 1" }, { slug: "nyc1", name: "New York 1" }];
+    expect(await openRegions(deps, "linode", "s-2vcpu-4gb", regions)).toEqual(regions);
+    await CloudCredentialModel.create({ provider: "linode", identity: "ln", label: "LN", tokenEncrypted: encryptSecret(KEY) });
+    expect(await openRegions(deps, "linode", "s-2vcpu-4gb", regions)).toEqual([regions[0]]);
+    expect(await openRegions(deps, "linode", "g7-dedicated-4-2", regions)).toEqual([]);
+    expect(await openRegions(deps, "digitalocean", "anything", regions)).toEqual(regions);
+    clearAvailabilityCache();
+  });
+
+  it("shows the key masked, reveals it only when the admin asks, and records that", async () => {
+    await press(1, "cvadm:add:digitalocean");
+    await write(1, KEY);
+    const id = String((await CloudCredentialModel.findOne().lean())!._id);
+    const screen = await press(1, "cvadm:a:" + id);
+    expect(screen.text).toContain("dop_…6789");
+    expect(screen.text).not.toContain(KEY);
+    const shown = await press(1, "cvadm:akey:" + id);
+    expect(shown.text).toContain(KEY);
+    expect(shown.buttons.some((item) => item.data === "cvadm:a:" + id)).toBe(true);
+    expect(await AuditLogModel.countDocuments({ action: "CLOUD_KEY_VIEWED" })).toBe(1);
+    await press(77, "cvadm:akey:" + id);
+    expect(JSON.stringify(sent)).not.toContain(KEY);
   });
 
   it("rejects a bad key and keeps every admin screen away from buyers", async () => {

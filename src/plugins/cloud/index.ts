@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { InlineKeyboard, InputFile, type Bot } from "grammy";
 import { hasCapacity } from "../../cloud/credentials.js";
+import { openRegions } from "../../cloud/availability.js";
 import type { CloudDeps } from "../../cloud/deps.js";
 import { escapeHtml, formatCredentials, formatDate, formatOrderSummary, formatSpec, rupiah } from "../../cloud/messages.js";
 import { applyCloudSettlement, cancelUnpaidCloudOrder, createBalanceOrder, createQrisOrder, draftTotal, type CloudDraft } from "../../cloud/orders.js";
@@ -113,7 +114,7 @@ async function showOrder(ctx: AdminContext, orderId: string): Promise<void> {
 }
 
 /** The spec behind the current selection: a plan being bought, or the order behind a warranty claim. */
-async function selectionSpec(ctx: AdminContext): Promise<{ spec: Parameters<typeof osChoices>[0]; family?: "linux" | "windows"; regions: { slug: string; name: string }[]; order?: CloudOrderRecord } | null> {
+async function selectionSpec(ctx: AdminContext): Promise<{ spec: Parameters<typeof osChoices>[0] & { size: string }; family?: "linux" | "windows"; regions: { slug: string; name: string }[]; order?: CloudOrderRecord } | null> {
   const selection = ctx.session.cloud;
   if (selection?.claimId) {
     const claim = await CloudClaimModel.findOne({ _id: selection.claimId, telegramId: String(ctx.from?.id), open: true, status: "OFFERED" }).lean();
@@ -243,8 +244,10 @@ export function registerCloudUser(bot: Bot<AdminContext>, deps: CloudDeps, gatew
     if (!current || !ctx.session.cloud) return show(ctx, EXPIRED_TEXT, home());
     ctx.session.cloud.osButton = ctx.match[1]!;
     const kb = new InlineKeyboard();
-    current.regions.forEach((region, index) => { kb.text("📍 " + region.name, "cv:rg:" + region.slug); if (index % 2) kb.row(); });
+    const regions = await openRegions(deps, current.spec.provider, current.spec.size, current.regions);
+    regions.forEach((region, index) => { kb.text("📍 " + region.name, "cv:rg:" + region.slug); if (index % 2) kb.row(); });
     kb.row().text("⬅️ Batal", "cv:menu");
+    if (!regions.length) return show(ctx, "😔 <b>Stok sedang habis</b>\n\nSpek ini sedang tidak tersedia di semua lokasi. Coba spek lain atau cek lagi nanti.", kb);
     await show(ctx, "📍 <b>Pilih lokasi server</b>", kb);
   });
   bot.callbackQuery(/^cv:rg:([a-z\d-]{1,40})$/, async (ctx) => {

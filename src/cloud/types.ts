@@ -7,7 +7,7 @@ export const PROVIDER_LABELS: Readonly<Record<CloudProviderName, string>> = {
 };
 
 export type CloudErrorKind =
-  | "invalid_token" | "permission" | "rate_limit" | "limit_reached" | "validation"
+  | "invalid_token" | "permission" | "rate_limit" | "limit_reached" | "validation" | "unavailable"
   | "not_found" | "timeout" | "network" | "api";
 
 const ERROR_MESSAGES: Record<CloudErrorKind, string> = {
@@ -16,21 +16,26 @@ const ERROR_MESSAGES: Record<CloudErrorKind, string> = {
   rate_limit: "Batas request provider tercapai. Coba lagi nanti.",
   limit_reached: "Limit server di akun provider sudah habis.",
   validation: "Provider menolak pilihan spek, region, atau OS.",
+  unavailable: "Spek ini sedang tidak tersedia di region tersebut.",
   not_found: "Server tidak ditemukan di provider.",
   timeout: "Provider tidak menjawab tepat waktu.",
   network: "Koneksi ke provider terputus.",
   api: "Respons provider tidak dapat dipastikan.",
 };
 
-/** Messages are fixed text on purpose: provider bodies and tokens must never reach logs or chats. */
+/**
+ * The message is fixed text plus, when the provider gave one, its short reason with the token and passwords
+ * already removed. Buyers never see these messages; they reach admin screens, admin alerts and logs.
+ */
 export class CloudProviderError extends Error {
   constructor(
     readonly kind: CloudErrorKind,
     /** True when a mutation may have been applied even though it did not succeed visibly. */
     readonly uncertain = false,
     readonly httpStatus?: number,
+    readonly detail = "",
   ) {
-    super(ERROR_MESSAGES[kind]);
+    super(ERROR_MESSAGES[kind] + (detail ? ` (${detail})` : ""));
     this.name = "CloudProviderError";
   }
 }

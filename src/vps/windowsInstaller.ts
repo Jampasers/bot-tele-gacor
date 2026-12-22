@@ -296,8 +296,10 @@ export interface WindowsInstallInput { ip: string; password: string; username?: 
     hostManagedBoot?: boolean; }
 export interface WindowsInstallResult { state: "prepared" | "running" | "failed"; logUrl?: string; errorDetail?: string; bootMode: WindowsBootMode; imageUrl: string; }
 /**
- * reinstall.sh finds the disk again by its MBR id, which an unpartitioned disk does not have.
- * The first 1024 bytes of ext4 are unused, so an id and an empty partition table can go there safely.
+ * Linode boots an unpartitioned ext4 disk with its own GRUB, which reads /boot/grub/grub.cfg from the disk.
+ * reinstall.sh needs two things the empty MBR lacks: a disk id to find the disk again, and the text "GRUB"
+ * in the boot code, or it decides the machine uses extlinux (not installed) and stops.
+ * The first 1024 bytes of ext4 are unused, so the id, the marker and an empty partition table can go there safely.
  */
 export function diskIdentityScript(disk: string): string {
     if (!targetDiskPattern.test(disk)) throw new InstallerError("validation");
@@ -305,18 +307,20 @@ export function diskIdentityScript(disk: string): string {
 import os, sys
 with open(sys.argv[1], 'r+b', buffering=0) as disk:
     head = disk.read(2048)
-    if head[510:512] == b'\\x55\\xaa':
-        print('[PATCH] Disk already has an MBR signature')
-    elif any(head[440:512]) or head[1080:1082] != b'\\x53\\xef':
+    marker = b'GRUB host-managed boot'
+    if head[510:512] == b'\\x55\\xaa' and b'GRUB' in head[:440].upper():
+        print('[PATCH] Disk already has an id and a GRUB marker')
+    elif any(head[:512]) or head[1080:1082] != b'\\x53\\xef':
         raise SystemExit('Unpartitioned ext4 disk not recognised; refusing to write a disk id')
     else:
-        sector = bytearray(head[:512])
+        sector = bytearray(512)
+        sector[0:len(marker)] = marker
         sector[440:444] = os.urandom(3) + b'\\x01'
         sector[510:512] = b'\\x55\\xaa'
         disk.seek(0)
         disk.write(sector)
         os.fsync(disk.fileno())
-        print('[PATCH] Disk id written')
+        print('[PATCH] Disk id and GRUB marker written')
 EOF_DISK_ID
 `;
 }

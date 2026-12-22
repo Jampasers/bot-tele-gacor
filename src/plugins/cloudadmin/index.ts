@@ -13,7 +13,10 @@ import { resolveClaimByAdmin } from "../../cloud/warranty.js";
 import { CloudClaimModel, CloudCredentialModel, CloudOrderModel, CloudPlanModel, CloudServerModel, CloudWarrantyModel, type CloudCredentialRecord } from "../../models/Cloud.js";
 import { adminOnly, writeAdminAudit } from "../../modules/admin/auth.js";
 import type { AdminContext } from "../../modules/admin/panel.js";
+import { decryptSecret } from "../../vps/crypto.js";
 import { show } from "../cloud/shared.js";
+
+const maskKey = (token: string): string => (token.length <= 10 ? "•".repeat(token.length) : `${token.slice(0, 4)}…${token.slice(-4)}`);
 
 export type CloudAdminAction =
   | { type: "cloud_key"; provider: CloudProviderName }
@@ -101,15 +104,21 @@ export function registerCloudAdmin(bot: Bot<AdminContext>, deps: CloudDeps): voi
       .text("🗑️ Hapus", "cvadm:wcdel:" + id).row().text("⬅️ Kategori Garansi", "cvadm:wcl"));
   }
   const WARRANTY_HELP = "Format: <code>nama | hari | maks klaim | biaya</code>\n\nContoh:\n<code>Tanpa Garansi | 0 | 0 | 0</code>\n<code>Garansi 7 Hari | 7 | 2 | 10000</code>\n<code>Full Garansi | full | 3 | 25000</code>\n\n<code>full</code> berarti garansi selama masa aktif.";
-  async function showAccount(ctx: AdminContext, id: string): Promise<void> {
-    const item = await CloudCredentialModel.findById(id).lean();
+  async function showAccount(ctx: AdminContext, id: string, reveal = false): Promise<void> {
+    const item = await CloudCredentialModel.findById(id).select("+tokenEncrypted").lean();
     if (!item) return show(ctx, "API key tidak ditemukan.", back("API Key", "cvadm:acc"));
+    let token = "";
+    try { token = item.tokenEncrypted ? decryptSecret(item.tokenEncrypted) : ""; } catch { token = ""; }
+    const keyLine = !token ? "Key: <i>tidak bisa dibaca</i>"
+      : reveal ? `Key: <code>${escapeHtml(token)}</code>\n<i>Tekan Sembunyikan setelah selesai menyalin.</i>`
+      : `Key: <code>${escapeHtml(maskKey(token))}</code>`;
     await show(ctx, [
-      `🔑 <b>${escapeHtml(item.label)}</b> · ${PROVIDER_LABELS[item.provider]}`, "", `Akun: ${escapeHtml(item.accountName || "-")}`, `Status: ${item.enabled ? "dipakai" : "dimatikan"} · akun ${item.status}`,
+      `🔑 <b>${escapeHtml(item.label)}</b> · ${PROVIDER_LABELS[item.provider]}`, "", keyLine, `Akun: ${escapeHtml(item.accountName || "-")}`, `Status: ${item.enabled ? "dipakai" : "dimatikan"} · akun ${item.status}`,
       `Server: ${limitText(item)}`, `   ${item.reservations.length} dari bot · ${item.foreignServers} di luar bot`, `Limit manual: ${item.manualLimit ?? "tidak diisi"}`, `Pool traffic bulan ini: ${trafficText(item)}`,
       item.checkedAt ? `Dicek: ${formatDate(item.checkedAt)}` : "", item.lastError ? `⚠️ ${escapeHtml(item.lastError)}` : "",
       item.provider === "linode" && item.manualLimit === null ? "\nℹ️ Linode tidak menyediakan data limit lewat API. Isi limit manual supaya bot tahu kapan harus berhenti jual." : "",
-    ].filter(Boolean).join("\n"), new InlineKeyboard().text("🔄 Cek Sekarang", "cvadm:chk:" + id).text("🔢 Limit Manual", "cvadm:lim:" + id).row()
+    ].filter(Boolean).join("\n"), new InlineKeyboard().text(reveal ? "🙈 Sembunyikan Key" : "👁️ Lihat Key", (reveal ? "cvadm:a:" : "cvadm:akey:") + id).row()
+      .text("🔄 Cek Sekarang", "cvadm:chk:" + id).text("🔢 Limit Manual", "cvadm:lim:" + id).row()
       .text(item.enabled ? "🔴 Matikan" : "🟢 Aktifkan", "cvadm:atg:" + id).text("🗑️ Hapus", "cvadm:adel:" + id).row().text("⬅️ API Key", "cvadm:acc"));
   }
   async function showPlan(ctx: AdminContext, id: string): Promise<void> {
@@ -208,6 +217,10 @@ export function registerCloudAdmin(bot: Bot<AdminContext>, deps: CloudDeps): voi
       : "Izin: Linodes Read/Write dan Account Read Only."}\n\nPesan berisi key langsung dihapus bot dan key disimpan terenkripsi.`, "cvadm:acc");
   });
   bot.callbackQuery(new RegExp(`^cvadm:a:${ID}$`), (ctx) => showAccount(ctx, ctx.match[1]!));
+  bot.callbackQuery(new RegExp(`^cvadm:akey:${ID}$`), async (ctx) => {
+    await audit(ctx, "CLOUD_KEY_VIEWED", "cloud_credential", ctx.match[1]!);
+    await showAccount(ctx, ctx.match[1]!, true);
+  });
   bot.callbackQuery(new RegExp(`^cvadm:chk:${ID}$`), async (ctx) => { await refreshCredential(deps, ctx.match[1]!); await showAccount(ctx, ctx.match[1]!); });
   bot.callbackQuery(new RegExp(`^cvadm:lim:${ID}$`), (ctx) => ask(ctx, { type: "cloud_limit", credentialId: ctx.match[1]! }, "🔢 Kirim jumlah maksimal server di akun ini, termasuk server di luar bot.\nKirim <code>-</code> untuk mengosongkan.", "cvadm:a:" + ctx.match[1]));
   bot.callbackQuery(new RegExp(`^cvadm:atg:${ID}$`), async (ctx) => {

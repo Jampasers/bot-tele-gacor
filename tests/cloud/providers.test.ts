@@ -15,6 +15,35 @@ async function failure(promise: Promise<unknown>): Promise<CloudProviderError> {
   return error as CloudProviderError;
 }
 
+describe("linode availability", () => {
+  const types = { data: [
+    { id: "g6-nanode-1", class: "nanode", vcpus: 1, memory: 1024, disk: 25600, price: { monthly: 5 } },
+    { id: "g7-dedicated-4-2", class: "dedicated", vcpus: 2, memory: 4096, disk: 81920, price: { monthly: 36 } },
+    { id: "g6-standard-1", class: "standard", vcpus: 1, memory: 2048, disk: 51200, price: { monthly: 12 } },
+  ], page: 1, pages: 1 };
+  const availability = { data: [
+    { region: "id-cgk", plan: "g6-nanode-1", available: true }, { region: "sg-sin-2", plan: "g6-nanode-1", available: false },
+    { region: "id-cgk", plan: "g7-dedicated-4-2", available: false },
+  ], page: 1, pages: 1 };
+
+  it("limits each plan to its open regions and drops plans open nowhere", async () => {
+    const provider = createProvider("linode", TOKEN, async (url) => json(String(url).includes("/regions/availability") ? availability : types));
+    expect((await provider.sizes()).map((size) => [size.slug, size.regions])).toEqual([["g6-nanode-1", ["id-cgk"]], ["g6-standard-1", []]]);
+  });
+
+  it("hides nothing when Linode does not report availability", async () => {
+    const provider = createProvider("linode", TOKEN, async (url) => String(url).includes("/regions/availability") ? json({}, 500) : json(types));
+    expect((await provider.sizes()).map((size) => size.slug)).toEqual(["g6-nanode-1", "g7-dedicated-4-2", "g6-standard-1"]);
+  });
+
+  it("reports a sold-out plan as unavailable, not as a permission problem", async () => {
+    const body = { errors: [{ reason: "The Linode plan you chose is not currently available in the selected region. Please select another region or plan type, or contact Support for assistance." }] };
+    const error = await failure(createProvider("linode", TOKEN, async () => json(body, 403)).createServer({ name: "ord-1-1", region: "id-cgk", size: "g7-dedicated-4-2", image: "i", rootPassword: PASSWORD }));
+    expect([error.kind, error.uncertain]).toEqual(["unavailable", false]);
+    expect(error.message).toContain("tidak tersedia di region");
+  });
+});
+
 describe("linode disk boot", () => {
   it("switches the only boot profile to the disk's own MBR", async () => {
     const calls: { url: string; method: string; body: unknown }[] = [];
@@ -47,6 +76,23 @@ describe.each([
   it.each([[401, "invalid_token"], [403, "permission"], [429, "rate_limit"], [422, "validation"]] as const)("maps HTTP %i to %s, as a definite failure", async (status, kind) => {
     const error = await failure(createProvider(name, TOKEN, async () => json({ message: "no " + TOKEN }, status)).createServer(create));
     expect([error.kind, error.uncertain]).toEqual([kind, false]);
+  });
+
+  it("keeps the provider's reason for the admin, without the token or the password", async () => {
+    const body = name === "linode"
+      ? { errors: [{ field: "type", reason: "Account is not authorized for " + TOKEN }, { reason: "root_pass " + PASSWORD + " rejected" }] }
+      : { id: "forbidden", message: "You are not authorized\nfor " + PASSWORD };
+    const error = await failure(createProvider(name, TOKEN, async () => json(body, 403)).createServer(create));
+    expect(error.kind).toBe("permission");
+    expect(error.message).toContain("Izin API key tidak cukup");
+    expect(error.message).not.toContain(PASSWORD);
+    expect(error.message).not.toContain("\n");
+    expect(error.detail).toBe(name === "linode" ? "type: Account is not authorized for ***; root_pass *** rejected" : "You are not authorized for ***");
+  });
+
+  it("adds nothing when the provider sends no readable reason", async () => {
+    const error = await failure(createProvider(name, TOKEN, async () => new Response("<html>denied</html>", { status: 403 })).createServer(create));
+    expect(error.message).toBe("Izin API key tidak cukup untuk aksi ini.");
   });
 
   it("recognises an exhausted server limit", async () => {

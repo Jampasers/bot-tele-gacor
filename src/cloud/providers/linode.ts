@@ -41,13 +41,31 @@ export class LinodeProvider implements CloudProvider {
     return { identity, name: asString(account.company).slice(0, 80), status: "active", serverLimit: null };
   }
 
+  /** Regions where this account can create each plan now. Null when Linode does not say, so nothing is hidden. */
+  private async availability(): Promise<Map<string, string[]> | null> {
+    try {
+      const open = new Map<string, string[]>();
+      for (const row of (await this.list("/regions/availability")).map(asRecord)) {
+        const plan = asString(row.plan), region = asString(row.region);
+        if (!open.has(plan)) open.set(plan, []);
+        if (row.available === true && region) open.get(plan)!.push(region);
+      }
+      return open;
+    } catch {
+      return null;
+    }
+  }
+
   async sizes(): Promise<CloudSize[]> {
-    return (await this.list("/linode/types")).map(asRecord)
+    const [types, open] = await Promise.all([this.list("/linode/types"), this.availability()]);
+    return types.map(asRecord)
       .filter((type) => ["nanode", "standard", "dedicated", "highmem", "premium"].includes(asString(type.class)))
       .map((type) => ({
         slug: asString(type.id), vcpus: asNumber(type.vcpus), memoryMb: asNumber(type.memory), diskGb: Math.floor(asNumber(type.disk) / 1024),
-        monthlyUsd: asNumber(asRecord(type.price).monthly), regions: [],
-      }));
+        monthlyUsd: asNumber(asRecord(type.price).monthly), regions: open?.get(asString(type.id)) ?? [],
+      }))
+      // A plan listed by Linode but open in no region cannot be sold at all.
+      .filter((size) => !open?.has(size.slug) || size.regions.length > 0);
   }
 
   async regions(): Promise<CloudRegion[]> {
@@ -74,7 +92,7 @@ export class LinodeProvider implements CloudProvider {
     const body = await this.http.request("/linode/instances", "POST", {
       label: input.name, region: input.region, type: input.size, image: input.image,
       root_pass: input.rootPassword, booted: true, backups_enabled: false, tags: ["bot-store"],
-    });
+   }, [input.rootPassword]);
     try {
       return parseInstance(body);
     } catch {

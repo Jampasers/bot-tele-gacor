@@ -128,6 +128,9 @@ describe("bot-tele Windows installer compatibility", () => {
     expect(hosted.lastIndexOf("EOF_DISK_ID")).toBeLessThan(hosted.indexOf("bash /root/reinstall.sh dd"));
     expect(normal).toContain("fi\nsync\nreboot\n'''");
     expect(normal).not.toContain("EOF_DISK_ID");
+    // Without "GRUB" in the boot code reinstall.sh falls back to extlinux, which Linode images do not have.
+    expect(hosted).toContain("marker = b'GRUB host-managed boot'");
+    expect(hosted).toContain("sector[0:len(marker)] = marker");
   });
 
   it("embeds Chrome and wallpaper reliably across Server 2012 R2 and modern Windows", async () => {

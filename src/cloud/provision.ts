@@ -18,6 +18,11 @@ const SSH_RETRY_MS = 12_000;
 const MAX_NO_ANSWER = 6;
 const MAX_ATTEMPTS = 3;
 const RDP_TIMEOUT_MS = 60 * MINUTE;
+/**
+ * A Windows install restarts the server 3 to 5 times. On Linode every restart from inside the server ends as
+ * "off", and Linode's own watchdog only starts it again after about a minute; powering on sooner saves that wait.
+ */
+const HOST_BOOT_POLL_MS = 5_000;
 
 const reasonOf = (error: unknown): string => (error instanceof Error ? error.message : "Kesalahan tidak dikenal").slice(0, 300);
 
@@ -182,7 +187,7 @@ async function installWindows(server: CloudServerRecord, order: CloudOrderRecord
     const follow = async (): Promise<void> => {
       while (!finished) {
         await followHostBoot(server, deps).catch(() => undefined);
-        await deps.sleep(20_000);
+        await deps.sleep(HOST_BOOT_POLL_MS);
       }
     };
     if (server.provider === "linode") void follow();

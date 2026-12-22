@@ -97,7 +97,7 @@ export class DigitalOceanProvider implements CloudProvider {
     const body = await this.http.request("/droplets", "POST", {
       name: input.name, region: input.region, size: input.size, image: input.image,
       user_data: buildUserData(input.rootPassword), backups: false, ipv6: false, monitoring: true, tags: ["bot-store"],
-    });
+   }, [input.rootPassword]);
     try {
       return parseDroplet(body.droplet);
     } catch {
