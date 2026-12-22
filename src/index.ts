@@ -10,6 +10,7 @@ import { startFulfillmentWorker, startNotificationWorker } from "./workers/proce
 import { startVpsWorker } from "./workers/processors/vps.js";
 import { scheduleCloudTasks, startCloudWorkers } from "./workers/processors/cloud.js";
 import { seedVpsImages } from "./vps/catalog.js";
+import { resetCloudPlansOnce } from "./cloud/reset.js";
 import { ProductModel, ensureWalletLedgerIndexes } from "./database/models/index.js";
 
 const config = loadConfig();
@@ -176,6 +177,8 @@ async function start(): Promise<void> {
   );
 
   await runDatabaseBootstrap();
+  const removedPlans = await resetCloudPlansOnce();
+  if (removedPlans !== null) logger.warn({ removedPlans }, "Cloud VPS products removed once for the warranty category change");
 
   await telegramBot.api.setMyCommands([
     { command: "start", description: "Buka menu utama" },

@@ -36,6 +36,7 @@ const botConfigSchema = new Schema(
     vpsGlobalWallpaperUrl: { type: String, default: "", trim: true },
     cloudTosText: { type: String, default: "", trim: true, maxlength: 3500 },
     cloudTosVersion: { type: Number, default: 0 },
+    cloudPlansResetAt: { type: Date, default: null },
     paymentMerchantId: { type: String, default: "", trim: true },
     paymentGobizEmail: { type: String, default: "", trim: true },
     paymentGobizPasswordEncrypted: { type: String, default: "", select: false },
@@ -62,6 +63,7 @@ export interface BotConfigRecord {
   vpsGlobalWallpaperUrl: string;
   cloudTosText?: string;
   cloudTosVersion?: number;
+  cloudPlansResetAt?: Date | null;
   paymentMerchantId?: string;
   paymentGobizEmail?: string;
   paymentGobizPasswordEncrypted?: string;

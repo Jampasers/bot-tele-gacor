@@ -22,7 +22,7 @@ import type { Reachability } from "../../src/cloud/rules.js";
 import { CloudProviderError, type CloudAccountStatus, type CloudProvider, type CloudServerInfo } from "../../src/cloud/types.js";
 import { acceptReplacement, openClaim, resolveClaimByAdmin, runClaim } from "../../src/cloud/warranty.js";
 import { PaymentModel, UserModel, WalletLedgerModel } from "../../src/database/models/index.js";
-import { CloudClaimModel, CloudCredentialModel, CloudOrderModel, CloudPlanModel, CloudServerModel, type CloudOsChoice, type CloudPlanRecord } from "../../src/models/Cloud.js";
+import { CloudClaimModel, CloudCredentialModel, CloudOrderModel, CloudPlanModel, CloudServerModel, CloudWarrantyModel, type CloudOsChoice, type CloudPlanRecord, type CloudWarrantyRecord } from "../../src/models/Cloud.js";
 
 const DAY = 86_400_000;
 const LINUX: CloudOsChoice = { osFamily: "linux", osKey: "ubuntu24", osName: "Ubuntu 24.04" };
@@ -77,6 +77,7 @@ let posts: string[];
 let installs: number;
 let failInstall: boolean;
 let plan: CloudPlanRecord;
+let warranty: CloudWarrantyRecord;
 
 const deps: CloudDeps = {
   now: () => new Date(clock),
@@ -95,7 +96,7 @@ const deps: CloudDeps = {
 };
 
 const balance = async (): Promise<number> => (await UserModel.findOne({ telegramId: "77" }).lean())!.balance;
-const draft = (over: Partial<CloudDraft> = {}): CloudDraft => ({ telegramId: "77", idempotencyKey: "k" + Math.random(), plan, days: 30, region: "sgp1", os: LINUX, ...over });
+const draft = (over: Partial<CloudDraft> = {}): CloudDraft => ({ telegramId: "77", idempotencyKey: "k" + Math.random(), plan, days: 30, region: "sgp1", os: LINUX, warranty, ...over });
 async function buy(over: Partial<CloudDraft> = {}): Promise<{ orderId: string; serverId: string }> {
   const result = await createBalanceOrder(draft(over));
   if (!result.ok) throw new Error(result.reason);
@@ -123,15 +124,16 @@ describe.skipIf(!uri)("cloud VPS lifecycle on MongoDB", () => {
     await mongoose.disconnect();
   });
   beforeEach(async () => {
-    for (const model of [UserModel, PaymentModel, WalletLedgerModel, CloudCredentialModel, CloudOrderModel, CloudServerModel, CloudClaimModel, CloudPlanModel]) await model.deleteMany({});
+    for (const model of [UserModel, PaymentModel, WalletLedgerModel, CloudCredentialModel, CloudOrderModel, CloudServerModel, CloudClaimModel, CloudPlanModel, CloudWarrantyModel]) await model.deleteMany({});
     clock = Date.parse("2026-12-01T00:00:00Z");
     clouds = { main: new FakeCloud("main") };
     access = "open"; messages = []; adminMessages = []; progress = []; posts = []; installs = 0; failInstall = false;
     await UserModel.create({ telegramId: "77", firstName: "Budi", balance: 500_000 });
     plan = (await CloudPlanModel.create({
       provider: "digitalocean", size: "s-2vcpu-4gb", vcpus: 2, memoryMb: 4096, diskGb: 80, monthlyUsd: 24, regions: [{ slug: "sgp1", name: "Singapore" }, { slug: "nyc1", name: "New York" }],
-      prices: [{ days: 30, price: 150_000, warrantyDays: 7 }, { days: 1, price: 10_000, warrantyDays: 0 }], maxClaims: 1, windowsFee: 20_000, isActive: true,
+      prices: [{ days: 30, price: 150_000 }, { days: 1, price: 10_000 }], windowsFee: 20_000, isActive: true,
     })).toObject();
+    warranty = (await CloudWarrantyModel.create({ name: "Garansi 7 Hari", days: 7, maxClaims: 1, fee: 0 })).toObject();
     await addCredential(deps, { provider: "digitalocean", label: "Main", token: "main" });
   });
 

@@ -5,12 +5,12 @@ import type { CloudDeps } from "../../cloud/deps.js";
 import { escapeHtml, formatCredentials, formatDate, formatOrderSummary, formatSpec, rupiah } from "../../cloud/messages.js";
 import { applyCloudSettlement, cancelUnpaidCloudOrder, createBalanceOrder, createQrisOrder, draftTotal, type CloudDraft } from "../../cloud/orders.js";
 import { stageLabel } from "../../cloud/progress.js";
-import { canClaim, formatBytes, formatTimeLeft } from "../../cloud/rules.js";
+import { canClaim, describeWarranty, formatBytes, formatTimeLeft, warrantyFits } from "../../cloud/rules.js";
 import { acceptCloudTos, getCloudTos, hasAcceptedTos } from "../../cloud/tos.js";
 import { PROVIDER_LABELS } from "../../cloud/types.js";
 import { acceptReplacement, openClaim } from "../../cloud/warranty.js";
 import { PaymentModel, UserModel } from "../../database/models/index.js";
-import { CloudClaimModel, CloudOrderModel, CloudPlanModel, CloudServerModel, type CloudOrderRecord } from "../../models/Cloud.js";
+import { CloudClaimModel, CloudOrderModel, CloudPlanModel, CloudServerModel, CloudWarrantyModel, type CloudOrderRecord, type CloudWarrantyRecord } from "../../models/Cloud.js";
 import type { AdminContext } from "../../modules/admin/panel.js";
 import type { DynamicGoBizGateway } from "../../modules/payments/settings.js";
 import { activePlan, osChoices, show } from "./shared.js";
@@ -19,6 +19,8 @@ import { activePlan, osChoices, show } from "./shared.js";
 export interface CloudSelection {
   planId?: string;
   days?: number;
+  /** A category id, or "none" when no category could be offered. */
+  warrantyId?: string;
   claimId?: string;
   osButton?: string;
   region?: string;
@@ -34,6 +36,17 @@ const home = (): InlineKeyboard => new InlineKeyboard().text("☁️ Beli VPS/RD
 const EXPIRED_TEXT = "Pilihan ini sudah tidak berlaku. Mulai lagi dari menu.";
 
 type Gateway = Pick<DynamicGoBizGateway, "getActiveMerchantId" | "createInvoice" | "getPaymentStatus">;
+
+async function warrantyChoices(days: number): Promise<CloudWarrantyRecord[]> {
+  return (await CloudWarrantyModel.find({ isActive: true }).sort({ fee: 1, days: 1, _id: 1 }).limit(20).lean()).filter((item) => warrantyFits(item, days));
+}
+
+/** The category behind the selection as it stands now. Undefined when the choice is no longer valid. */
+async function chosenWarranty(days: number, warrantyId: string | undefined): Promise<CloudWarrantyRecord | null | undefined> {
+  const choices = await warrantyChoices(days);
+  if (!choices.length) return warrantyId === "none" ? null : undefined;
+  return choices.find((item) => String(item._id) === warrantyId);
+}
 
 /** True when the buyer still has to agree to the current terms, which are then on screen. */
 async function askTos(ctx: AdminContext): Promise<boolean> {
@@ -143,13 +156,15 @@ async function showSummary(ctx: AdminContext): Promise<void> {
   }
   const plan = (await activePlan(selection.planId))!;
   const price = plan.prices.find((item) => item.days === selection.days);
-  if (!price) return show(ctx, EXPIRED_TEXT, home());
-  selection.total = draftTotal(plan, price.days, os.osFamily);
+  const warranty = price && await chosenWarranty(price.days, selection.warrantyId);
+  if (!price || warranty === undefined) return show(ctx, EXPIRED_TEXT, home());
+  selection.total = draftTotal(plan, price.days, os.osFamily, warranty?.fee ?? 0);
   const user = await UserModel.findOne({ telegramId: String(ctx.from?.id) }).select("balance").lean();
   await show(ctx, [
     "🧾 <b>KONFIRMASI PESANAN</b>", "━━━━━━━━━━━━━━━━━━━━", "", ...common, `⏱️ Durasi: ${price.days} hari, dihitung sejak VPS siap`,
-    price.warrantyDays && plan.maxClaims ? `🛡️ Garansi: ${price.warrantyDays} hari, maksimal ${plan.maxClaims}x klaim` : "🛡️ Tanpa garansi",
+    warranty ? `🛡️ Garansi: ${escapeHtml(warranty.name)} (${describeWarranty(warranty)})` : "🛡️ Tanpa garansi",
     ...(os.osFamily === "windows" && plan.windowsFee ? [`🪟 Biaya Windows: ${rupiah(plan.windowsFee)}`] : []),
+    ...(warranty?.fee ? [`🛡️ Biaya garansi: ${rupiah(warranty.fee)}`] : []),
     "", `💰 Total: <b>${rupiah(selection.total)}</b>`, `👛 Saldo: ${rupiah(user?.balance ?? 0)}`, "",
     "⚠️ Tidak bisa diperpanjang. Saat masa aktif habis, server dan datanya dihapus permanen.",
   ].join("\n"), kb.text("👛 Bayar Saldo", "cv:pay:" + selection.nonce).text("📱 Bayar QRIS", "cv:qr:" + selection.nonce).row().text("⬅️ Batal", "cv:menu"));
@@ -162,8 +177,9 @@ async function confirmedDraft(ctx: AdminContext, nonce: string): Promise<CloudDr
   const plan = await activePlan(selection.planId);
   const os = plan && (await osChoices(plan)).find((item) => item.button === selection.osButton);
   if (!plan || !os || !plan.regions.some((item) => item.slug === selection.region) || !plan.prices.some((item) => item.days === selection.days)) return null;
-  if (draftTotal(plan, selection.days, os.osFamily) !== selection.total) return null;
-  return { telegramId: String(ctx.from?.id), idempotencyKey: nonce, plan, days: selection.days, region: selection.region!, os: { ...os, installChrome: selection.chrome === true } };
+  const warranty = await chosenWarranty(selection.days, selection.warrantyId);
+  if (warranty === undefined || draftTotal(plan, selection.days, os.osFamily, warranty?.fee ?? 0) !== selection.total) return null;
+  return { telegramId: String(ctx.from?.id), idempotencyKey: nonce, plan, days: selection.days, region: selection.region!, os: { ...os, installChrome: selection.chrome === true }, warranty };
 }
 
 export function registerCloudUser(bot: Bot<AdminContext>, deps: CloudDeps, gateway: Gateway): void {
@@ -189,14 +205,31 @@ export function registerCloudUser(bot: Bot<AdminContext>, deps: CloudDeps, gatew
     const plan = await activePlan(ctx.match[1]);
     if (!plan) return show(ctx, EXPIRED_TEXT, home());
     const kb = new InlineKeyboard();
-    for (const item of plan.prices) kb.text(`${item.days} hari · ${rupiah(item.price)}${item.warrantyDays && plan.maxClaims ? ` · garansi ${item.warrantyDays} hari` : ""}`, `cv:d:${String(plan._id)}:${item.days}`).row();
+    for (const item of plan.prices) kb.text(`${item.days} hari · ${rupiah(item.price)}`, `cv:d:${String(plan._id)}:${item.days}`).row();
     kb.text("⬅️ Kembali", "cv:menu");
     await show(ctx, `☁️ <b>${PROVIDER_LABELS[plan.provider]}</b>\n${formatSpec(plan)}\n\nPilih durasi:`, kb);
   });
   bot.callbackQuery(/^cv:d:([a-f\d]{24}):(\d{1,3})$/, async (ctx) => {
     await ctx.answerCallbackQuery();
     if (await askTos(ctx)) return;
-    ctx.session.cloud = { planId: ctx.match[1]!, days: Number(ctx.match[2]) };
+    const days = Number(ctx.match[2]);
+    ctx.session.cloud = { planId: ctx.match[1]!, days };
+    const choices = await warrantyChoices(days);
+    if (!choices.length) {
+      ctx.session.cloud.warrantyId = "none";
+      return showOs(ctx);
+    }
+    const kb = new InlineKeyboard();
+    for (const item of choices) kb.text(`🛡️ ${item.name} · ${item.fee ? "+" + rupiah(item.fee) : "gratis"}`, "cv:w:" + String(item._id)).row();
+    kb.text("⬅️ Kembali", "cv:p:" + ctx.match[1]);
+    await show(ctx, "🛡️ <b>Pilih garansi</b>\n\n" + choices.map((item) => `• <b>${escapeHtml(item.name)}</b>: ${describeWarranty(item)}${item.fee ? ", +" + rupiah(item.fee) : ""}`).join("\n")
+      + "\n\nGaransi berlaku kalau server terbukti tidak bisa diakses. Server pengganti tetap berakhir di tanggal yang sama.", kb);
+  });
+  bot.callbackQuery(/^cv:w:([a-f\d]{24})$/, async (ctx) => {
+    await ctx.answerCallbackQuery();
+    const selection = ctx.session.cloud;
+    if (!selection?.days || selection.claimId || (await chosenWarranty(selection.days, ctx.match[1])) === undefined) return show(ctx, EXPIRED_TEXT, home());
+    selection.warrantyId = ctx.match[1]!;
     await showOs(ctx);
   });
   bot.callbackQuery(/^cv:rp:([a-f\d]{24})$/, async (ctx) => {

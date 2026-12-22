@@ -6,11 +6,11 @@ import { escapeHtml, formatDate, formatOrderSummary, formatSpec, rupiah } from "
 import { stageLabel } from "../../cloud/progress.js";
 import { refundCloudOrder, terminateCloudOrder } from "../../cloud/orders.js";
 import { retryReviewedServer } from "../../cloud/provision.js";
-import { formatBytes, formatTimeLeft, parsePriceInput } from "../../cloud/rules.js";
+import { describeWarranty, formatBytes, formatTimeLeft, parsePriceInput, parseWarrantyInput } from "../../cloud/rules.js";
 import { getCloudTos, MAX_TOS_LENGTH, saveCloudTos } from "../../cloud/tos.js";
 import { CloudProviderError, PROVIDER_LABELS, type CloudProviderName, type CloudRegion, type CloudSize } from "../../cloud/types.js";
 import { resolveClaimByAdmin } from "../../cloud/warranty.js";
-import { CloudClaimModel, CloudCredentialModel, CloudOrderModel, CloudPlanModel, CloudServerModel, type CloudCredentialRecord } from "../../models/Cloud.js";
+import { CloudClaimModel, CloudCredentialModel, CloudOrderModel, CloudPlanModel, CloudServerModel, CloudWarrantyModel, type CloudCredentialRecord } from "../../models/Cloud.js";
 import { adminOnly, writeAdminAudit } from "../../modules/admin/auth.js";
 import type { AdminContext } from "../../modules/admin/panel.js";
 import { show } from "../cloud/shared.js";
@@ -18,8 +18,9 @@ import { show } from "../cloud/shared.js";
 export type CloudAdminAction =
   | { type: "cloud_key"; provider: CloudProviderName }
   | { type: "cloud_tos" }
+  | { type: "cloud_warranty"; warrantyId?: string }
   | { type: "cloud_limit"; credentialId: string }
-  | { type: "cloud_prices" | "cloud_claims" | "cloud_winfee"; planId: string };
+  | { type: "cloud_prices" | "cloud_winfee"; planId: string };
 
 const PAGE = 8;
 const ID = "([a-f\\d]{24})";
@@ -74,12 +75,32 @@ export function registerCloudAdmin(bot: Bot<AdminContext>, deps: CloudDeps): voi
       ...(credentials.length ? credentials.map((item) => `${item.enabled && !item.lastError && item.status !== "locked" ? "🟢" : "🔴"} <b>${escapeHtml(item.label)}</b> · ${PROVIDER_LABELS[item.provider]}\n   Server: ${limitText(item)}\n   Traffic: ${trafficText(item)}`) : ["<i>Belum ada API key.</i>"]),
       "", `🗄️ VPS aktif: <b>${active}</b> · dibuat: ${busy}`, `🔎 Perlu dicek: <b>${review}</b> · 🛡️ Klaim: <b>${claims}</b>`,
     ].join("\n"), new InlineKeyboard().text("🔑 API Key", "cvadm:acc").text("📦 Produk", "cvadm:prod").row()
-      .text("🧾 Pesanan", "cvadm:ord:1").text("🛡️ Klaim Garansi", "cvadm:claims").row().text("📈 Traffic VPS", "cvadm:traffic").text("📜 Edit TOS", "cvadm:tos").row().text("⬅️ Panel", "panel:home"));
+      .text("🧾 Pesanan", "cvadm:ord:1").text("🛡️ Klaim Garansi", "cvadm:claims").row().text("📈 Traffic VPS", "cvadm:traffic").text("📜 Edit TOS", "cvadm:tos").row().text("🛡️ Kategori Garansi", "cvadm:wcl").row().text("⬅️ Panel", "panel:home"));
   }
   async function showTos(ctx: AdminContext): Promise<void> {
     await show(ctx, "📜 <b>TOS VPS/RDP</b>\nIni yang harus disetujui buyer sebelum memilih spek:\n\n" + escapeHtml((await getCloudTos()).text),
       new InlineKeyboard().text("✏️ Ubah TOS", "cvadm:tosed").row().text("⬅️ Cloud VPS", "cvadm:home"));
   }
+  async function showWarranties(ctx: AdminContext): Promise<void> {
+    const items = await CloudWarrantyModel.find().sort({ fee: 1, days: 1, _id: 1 }).lean();
+    const kb = new InlineKeyboard();
+    for (const item of items.slice(0, 30)) kb.text(`${item.isActive ? "🟢" : "🔴"} ${item.name} · ${rupiah(item.fee)}`, "cvadm:wc:" + String(item._id)).row();
+    await show(ctx, [
+      "🛡️ <b>KATEGORI GARANSI</b>", "Berlaku untuk semua produk Cloud VPS. Buyer memilih salah satu setelah memilih durasi.", "",
+      ...(items.length ? items.map((item) => `${item.isActive ? "🟢" : "🔴"} <b>${escapeHtml(item.name)}</b>: ${describeWarranty(item)} · ${rupiah(item.fee)}`) : ["<i>Belum ada kategori. Tanpa kategori, semua order tidak bergaransi.</i>"]),
+      "", "<i>Kategori yang harinya lebih panjang dari durasi yang dibeli tidak ditampilkan ke buyer.</i>",
+    ].join("\n"), kb.text("➕ Tambah Kategori", "cvadm:wcadd").row().text("⬅️ Cloud VPS", "cvadm:home"));
+  }
+  async function showWarranty(ctx: AdminContext, id: string): Promise<void> {
+    const item = await CloudWarrantyModel.findById(id).lean();
+    if (!item) return show(ctx, "Kategori tidak ditemukan.", back("Kategori Garansi", "cvadm:wcl"));
+    await show(ctx, [
+      `🛡️ <b>${escapeHtml(item.name)}</b>`, "", `Garansi: ${describeWarranty(item)}`, `Biaya tambahan: ${rupiah(item.fee)}`, `Status: ${item.isActive ? "🟢 ditawarkan" : "🔴 disembunyikan"}`,
+      "", "<i>Perubahan hanya berlaku untuk order baru.</i>",
+    ].join("\n"), new InlineKeyboard().text("✏️ Ubah", "cvadm:wced:" + id).text(item.isActive ? "🔴 Sembunyikan" : "🟢 Tawarkan", "cvadm:wctg:" + id).row()
+      .text("🗑️ Hapus", "cvadm:wcdel:" + id).row().text("⬅️ Kategori Garansi", "cvadm:wcl"));
+  }
+  const WARRANTY_HELP = "Format: <code>nama | hari | maks klaim | biaya</code>\n\nContoh:\n<code>Tanpa Garansi | 0 | 0 | 0</code>\n<code>Garansi 7 Hari | 7 | 2 | 10000</code>\n<code>Full Garansi | full | 3 | 25000</code>\n\n<code>full</code> berarti garansi selama masa aktif.";
   async function showAccount(ctx: AdminContext, id: string): Promise<void> {
     const item = await CloudCredentialModel.findById(id).lean();
     if (!item) return show(ctx, "API key tidak ditemukan.", back("API Key", "cvadm:acc"));
@@ -94,13 +115,13 @@ export function registerCloudAdmin(bot: Bot<AdminContext>, deps: CloudDeps): voi
   async function showPlan(ctx: AdminContext, id: string): Promise<void> {
     const plan = await CloudPlanModel.findById(id).lean();
     if (!plan) return show(ctx, "Produk tidak ditemukan.", back("Produk", "cvadm:prod"));
-    const kb = new InlineKeyboard().text("💰 Durasi & Harga", "cvadm:pr:" + id).text("🔢 Maks. Klaim", "cvadm:mc:" + id).row();
+    const kb = new InlineKeyboard().text("💰 Durasi & Harga", "cvadm:pr:" + id).row();
     kb.text(plan.windowsEnabled ? "🪟 Windows: ON" : "🪟 Windows: OFF", "cvadm:wt:" + id).text("💵 Biaya Windows", "cvadm:wf:" + id).row()
       .text("📍 Region", `cvadm:rg:${id}`).row().text(plan.isActive ? "🔴 Berhenti Jual" : "🟢 Mulai Jual", "cvadm:ptg:" + id).text("🗑️ Hapus", "cvadm:pdel:" + id).row().text("⬅️ Produk", "cvadm:prod");
     await show(ctx, [
       `📦 <b>${PROVIDER_LABELS[plan.provider]}</b> · <code>${plan.size}</code>`, formatSpec(plan), `Modal provider: $${plan.monthlyUsd}/bulan`, `Status: ${plan.isActive ? "🟢 dijual" : "🔴 tidak dijual"}`, "",
-      "<b>Durasi & harga</b>", ...(plan.prices.length ? plan.prices.map((item) => `• ${item.days} hari · ${rupiah(item.price)} · garansi ${item.warrantyDays ? item.warrantyDays + " hari" : "tidak ada"}`) : ["<i>Belum diisi</i>"]), "",
-      `Maks. klaim garansi: ${plan.maxClaims}x per order`, plan.windowsEnabled ? `🪟 Windows dijual, biaya tambahan ${rupiah(plan.windowsFee)}` : "🪟 Windows tidak dijual",
+      "<b>Durasi & harga</b>", ...(plan.prices.length ? plan.prices.map((item) => `• ${item.days} hari · ${rupiah(item.price)}`) : ["<i>Belum diisi</i>"]), "",
+      "🛡️ Garansi: ikut Kategori Garansi", plan.windowsEnabled ? `🪟 Windows dijual, biaya tambahan ${rupiah(plan.windowsFee)}` : "🪟 Windows tidak dijual",
       ...(plan.provider === "linode" && !plan.windowsEnabled ? ["<i>Coba beli 1 RDP Linode sendiri dulu sebelum menjual Windows di sini.</i>"] : []), `Region: ${escapeHtml(plan.regions.map((item) => item.name).join(", ") || "belum dipilih")}`,
     ].join("\n"), kb);
   }
@@ -149,6 +170,28 @@ export function registerCloudAdmin(bot: Bot<AdminContext>, deps: CloudDeps): voi
   bot.callbackQuery("cvadm:home", showHome);
 
   bot.callbackQuery("cvadm:tos", showTos);
+  bot.callbackQuery("cvadm:wcl", showWarranties);
+  bot.callbackQuery("cvadm:wcadd", (ctx) => ask(ctx, { type: "cloud_warranty" }, "🛡️ <b>Tambah kategori garansi</b>\n\n" + WARRANTY_HELP, "cvadm:wcl"));
+  bot.callbackQuery(new RegExp(`^cvadm:wc:${ID}$`), (ctx) => showWarranty(ctx, ctx.match[1]!));
+  bot.callbackQuery(new RegExp(`^cvadm:wced:${ID}$`), async (ctx) => {
+    const item = await CloudWarrantyModel.findById(ctx.match[1]).lean();
+    if (!item) return show(ctx, "Kategori tidak ditemukan.", back("Kategori Garansi", "cvadm:wcl"));
+    const current = `${item.name} | ${item.fullTerm ? "full" : item.days} | ${item.maxClaims} | ${item.fee}`;
+    await ask(ctx, { type: "cloud_warranty", warrantyId: ctx.match[1]! }, `✏️ <b>Ubah kategori</b>\n\nSaat ini: <code>${escapeHtml(current)}</code>\n\n` + WARRANTY_HELP, "cvadm:wc:" + ctx.match[1]);
+  });
+  bot.callbackQuery(new RegExp(`^cvadm:wctg:${ID}$`), async (ctx) => {
+    const item = await CloudWarrantyModel.findById(ctx.match[1]).lean();
+    if (!item) return show(ctx, "Kategori tidak ditemukan.", back("Kategori Garansi", "cvadm:wcl"));
+    await CloudWarrantyModel.updateOne({ _id: item._id }, { $set: { isActive: !item.isActive } });
+    await audit(ctx, "CLOUD_WARRANTY_TOGGLED", "cloud_warranty", ctx.match[1]!, { active: !item.isActive });
+    await showWarranty(ctx, ctx.match[1]!);
+  });
+  bot.callbackQuery(new RegExp(`^cvadm:wcdel:${ID}$`), (ctx) => show(ctx, "🗑️ Hapus kategori ini? Order yang sudah dibeli tetap memakai garansinya.", new InlineKeyboard().text("Ya, hapus", "cvadm:wcdelok:" + ctx.match[1]).text("Batal", "cvadm:wc:" + ctx.match[1])));
+  bot.callbackQuery(new RegExp(`^cvadm:wcdelok:${ID}$`), async (ctx) => {
+    await CloudWarrantyModel.deleteOne({ _id: ctx.match[1] });
+    await audit(ctx, "CLOUD_WARRANTY_DELETED", "cloud_warranty", ctx.match[1]!);
+    await showWarranties(ctx);
+  });
   bot.callbackQuery("cvadm:tosed", (ctx) => ask(ctx, { type: "cloud_tos" }, `📜 Kirim teks TOS yang baru, maksimal ${MAX_TOS_LENGTH} karakter dalam satu pesan.\n\nSemua buyer akan diminta menyetujui ulang sebelum membeli lagi.`, "cvadm:tos"));
 
   // Accounts
@@ -211,8 +254,7 @@ export function registerCloudAdmin(bot: Bot<AdminContext>, deps: CloudDeps): voi
     } catch (error: unknown) { await fail(ctx, error, "cvadm:prod"); }
   });
   bot.callbackQuery(new RegExp(`^cvadm:plan:${ID}$`), (ctx) => showPlan(ctx, ctx.match[1]!));
-  bot.callbackQuery(new RegExp(`^cvadm:pr:${ID}$`), (ctx) => ask(ctx, { type: "cloud_prices", planId: ctx.match[1]! }, "💰 Kirim durasi, harga, dan garansi. Satu baris per pilihan:\n<code>hari:harga:garansi</code>\n\nContoh:\n<code>1:10000:1\n7:50000:3\n30:150000:7</code>\n\nGaransi 0 berarti tanpa garansi. Daftar lama akan diganti.", "cvadm:plan:" + ctx.match[1]));
-  bot.callbackQuery(new RegExp(`^cvadm:mc:${ID}$`), (ctx) => ask(ctx, { type: "cloud_claims", planId: ctx.match[1]! }, "🔢 Kirim maksimal klaim garansi per order (0 sampai 20).\nBerlaku untuk order baru.", "cvadm:plan:" + ctx.match[1]));
+  bot.callbackQuery(new RegExp(`^cvadm:pr:${ID}$`), (ctx) => ask(ctx, { type: "cloud_prices", planId: ctx.match[1]! }, "💰 Kirim durasi dan harga. Satu baris per pilihan:\n<code>hari:harga</code>\n\nContoh:\n<code>1:10000\n7:50000\n30:150000</code>\n\nGaransi diatur di Kategori Garansi. Daftar lama akan diganti.", "cvadm:plan:" + ctx.match[1]));
   bot.callbackQuery(new RegExp(`^cvadm:wt:${ID}$`), async (ctx) => {
     const plan = await CloudPlanModel.findByIdAndUpdate(ctx.match[1], [{ $set: { windowsEnabled: { $not: "$windowsEnabled" } } }], { new: true }).lean();
     if (plan) await audit(ctx, "CLOUD_PLAN_WINDOWS_TOGGLED", "cloud_plan", ctx.match[1]!, { enabled: plan.windowsEnabled });
@@ -359,6 +401,15 @@ export function registerCloudAdmin(bot: Bot<AdminContext>, deps: CloudDeps): voi
       await ctx.reply("✅ TOS disimpan.");
       return showTos(ctx);
     }
+    if (action.type === "cloud_warranty") {
+      const parsed = parseWarrantyInput(input);
+      if (!parsed.ok) return void await ctx.reply("⚠️ " + parsed.error, { parse_mode: "HTML" });
+      ctx.session.adminAction = undefined;
+      const id = action.warrantyId ?? String((await CloudWarrantyModel.create(parsed.value))._id);
+      if (action.warrantyId && (await CloudWarrantyModel.updateOne({ _id: id }, { $set: parsed.value })).matchedCount === 0) return show(ctx, "Kategori tidak ditemukan.", back("Kategori Garansi", "cvadm:wcl"));
+      await audit(ctx, action.warrantyId ? "CLOUD_WARRANTY_UPDATED" : "CLOUD_WARRANTY_CREATED", "cloud_warranty", id, { days: parsed.value.fullTerm ? "full" : parsed.value.days, maxClaims: parsed.value.maxClaims, fee: parsed.value.fee });
+      return showWarranty(ctx, id);
+    }
     if (action.type === "cloud_limit") {
       const limit = input === "-" ? null : /^\d{1,5}$/.test(input) ? Number(input) : undefined;
       if (limit === undefined) return void await ctx.reply("Kirim angka, atau - untuk mengosongkan.");
@@ -374,8 +425,8 @@ export function registerCloudAdmin(bot: Bot<AdminContext>, deps: CloudDeps): voi
       change = { prices: parsed.prices };
     } else {
       const value = /^\d{1,9}$/.test(input) ? Number(input) : NaN;
-      if (Number.isNaN(value) || (action.type === "cloud_claims" && value > 20)) return void await ctx.reply(action.type === "cloud_claims" ? "Kirim angka 0 sampai 20." : "Kirim angka Rupiah tanpa titik.");
-      change = action.type === "cloud_claims" ? { maxClaims: value } : { windowsFee: value };
+      if (Number.isNaN(value)) return void await ctx.reply("Kirim angka Rupiah tanpa titik.");
+      change = { windowsFee: value };
     }
     ctx.session.adminAction = undefined;
     await CloudPlanModel.updateOne({ _id: action.planId }, { $set: change });

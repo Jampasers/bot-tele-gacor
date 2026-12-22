@@ -13,17 +13,18 @@ vi.hoisted(() => {
 
 import type { CloudDeps } from "../../src/cloud/deps.js";
 import { provisionServer } from "../../src/cloud/provision.js";
+import { resetCloudPlansOnce } from "../../src/cloud/reset.js";
 import { CloudProviderError, type CloudProvider, type CloudServerInfo } from "../../src/cloud/types.js";
 import { AuditLogModel, PaymentModel, UserModel, VpsImageModel, WalletLedgerModel } from "../../src/database/models/index.js";
 import { BotConfigModel } from "../../src/models/BotConfig.js";
 import { sendCloudVpsTestimonial } from "../../src/services/testimonial-channel.js";
-import { CloudClaimModel, CloudCredentialModel, CloudOrderModel, CloudPlanModel, CloudServerModel } from "../../src/models/Cloud.js";
+import { CloudClaimModel, CloudCredentialModel, CloudOrderModel, CloudPlanModel, CloudServerModel, CloudWarrantyModel } from "../../src/models/Cloud.js";
 import type { AdminContext, AdminSession } from "../../src/modules/admin/panel.js";
 import { registerCloudAdmin } from "../../src/plugins/cloudadmin/index.js";
 import { registerCloudUser } from "../../src/plugins/cloud/index.js";
 
 const KEY = "dop_v1_0123456789abcdef0123456789";
-const models = [BotConfigModel, UserModel, PaymentModel, WalletLedgerModel, AuditLogModel, VpsImageModel, CloudCredentialModel, CloudOrderModel, CloudServerModel, CloudClaimModel, CloudPlanModel];
+const models = [BotConfigModel, UserModel, PaymentModel, WalletLedgerModel, AuditLogModel, VpsImageModel, CloudCredentialModel, CloudOrderModel, CloudServerModel, CloudClaimModel, CloudPlanModel, CloudWarrantyModel];
 interface Sent { method: string; text: string; buttons: { text: string; data: string }[] }
 let sent: Sent[];
 let servers: Map<string, CloudServerInfo>;
@@ -79,18 +80,21 @@ async function setUpStore(): Promise<string> {
   view = await press(1, button(view, "s-2vcpu-4gb"));
   const planId = button(view, "Durasi & Harga").split(":")[2]!;
   await press(1, "cvadm:pr:" + planId);
-  await write(1, "30:150000:7\n1:10000:0");
+  await write(1, "30:150000\n1:10000");
   await press(1, "cvadm:ptg:" + planId);
+  await press(1, "cvadm:wcadd");
+  await write(1, "Garansi 7 Hari | 7 | 1 | 0");
   return planId;
 }
 async function openCatalog(): Promise<Sent> {
   const view = await press(77, "cv:menu");
   return view.buttons.some((item) => item.text.includes("Saya Setuju")) ? press(77, button(view, "Saya Setuju")) : view;
 }
-async function buyerSummary(days = "30 hari", os = "Ubuntu 24.04"): Promise<Sent> {
+async function buyerSummary(days = "30 hari", os = "Ubuntu 24.04", warranty = "Garansi 7 Hari"): Promise<Sent> {
   let view = await openCatalog();
   view = await press(77, button(view, "2 vCPU"));
   view = await press(77, button(view, days));
+  if (view.text.includes("Pilih garansi")) view = await press(77, button(view, warranty));
   view = await press(77, button(view, os));
   return press(77, button(view, "Singapore"));
 }
@@ -140,7 +144,7 @@ describe.skipIf(!uri)("cloud VPS menus", () => {
     await setUpStore();
     const summary = await buyerSummary();
     expect(summary.text).toContain("Rp150.000");
-    expect(summary.text).toContain("maksimal 1x klaim");
+    expect(summary.text).toContain("Garansi 7 Hari (7 hari, maks 1x klaim)");
     const pay = button(summary, "Bayar Saldo");
     await press(77, pay);
     await press(77, pay);
@@ -189,13 +193,14 @@ describe.skipIf(!uri)("cloud VPS menus", () => {
     const image = { category: "windows-client", price: 1, minCpuCores: 1, minStorageGB: 25, biosUrl: "https://example.test/w.gz" };
     await VpsImageModel.create([{ ...image, name: "Windows Muat", minRamGB: 2 }, { ...image, name: "Windows Besar", minRamGB: 16 }, { ...image, name: "Windows Tanpa BIOS", minRamGB: 2, biosUrl: "", uefiUrl: "https://example.test/u.gz" }]);
     const planView = await press(77, button(await openCatalog(), "2 vCPU"));
-    const labels = (await press(77, button(planView, "30 hari"))).buttons.map((item) => item.text).join("|");
+    const osLabels = async (): Promise<string> => (await press(77, button(await press(77, button(planView, "30 hari")), "Garansi 7 Hari"))).buttons.map((item) => item.text).join("|");
+    const labels = await osLabels();
     expect(labels).toContain("Windows Muat");
     expect(labels).not.toContain("Windows Besar");
     expect(labels).not.toContain("Tanpa BIOS");
     const planId = button(planView, "30 hari").split(":")[2]!;
     expect((await press(1, button(await press(1, "cvadm:plan:" + planId), "Windows: ON"))).text).toContain("Windows tidak dijual");
-    expect((await press(77, button(planView, "30 hari"))).buttons.map((item) => item.text).join("|")).not.toContain("Windows Muat");
+    expect(await osLabels()).not.toContain("Windows Muat");
   });
 
   it("asks for the terms before showing plans, and again after the admin edits them", async () => {
@@ -257,6 +262,59 @@ describe.skipIf(!uri)("cloud VPS menus", () => {
     expect(post.text).toContain("Windows 10 + Chrome");
     expect(post.text).toContain("Budi &lt;b&gt;");
     expect(post.text).not.toContain("123456789");
+  });
+
+  it("lets the buyer pick a global warranty category that fits the duration, and charges its fee", async () => {
+    await setUpStore();
+    await press(1, "cvadm:wcadd");
+    expect((await write(1, "Full | full | 3")).text).toContain("4 bagian");
+    await write(1, "Full Garansi | full | 3 | 25.000");
+    const choices = await press(77, button(await press(77, button(await openCatalog(), "2 vCPU")), "30 hari"));
+    expect(choices.text).toContain("Pilih garansi");
+    expect(choices.text).toContain("selama masa aktif, maks 3x klaim");
+    // The 7-day category is longer than a 1-day rental; only the full-term one fits.
+    const short = await press(77, button(await press(77, button(await openCatalog(), "2 vCPU")), "1 hari"));
+    expect(short.buttons.map((item) => item.text).join("|")).not.toContain("Garansi 7 Hari");
+    expect(short.buttons.map((item) => item.text).join("|")).toContain("Full Garansi");
+    const summary = await buyerSummary("30 hari", "Ubuntu 24.04", "Full Garansi");
+    expect(summary.text).toContain("Biaya garansi: Rp25.000");
+    expect(summary.text).toContain("Total: <b>Rp175.000</b>");
+    // A fee change after the summary must not charge the old total.
+    const full = (await CloudWarrantyModel.findOne({ name: "Full Garansi" }).lean())!;
+    await press(1, "cvadm:wced:" + String(full._id));
+    await write(1, "Full Garansi | full | 3 | 30000");
+    expect((await press(77, button(summary, "Bayar Saldo"))).text).toContain("belum ada yang dibayar");
+    await press(77, button(await buyerSummary("30 hari", "Ubuntu 24.04", "Full Garansi"), "Bayar Saldo"));
+    expect((await UserModel.findOne({ telegramId: "77" }).lean())!.balance).toBe(20_000);
+    expect(await CloudOrderModel.findOne().lean()).toMatchObject({ warrantyName: "Full Garansi", warrantyDays: 30, maxClaims: 3, warrantyFee: 30_000, price: 180_000 });
+    await provisionServer(queued[0]!, deps);
+    const order = (await CloudOrderModel.findOne().lean())!;
+    expect(order.warrantyUntil!.getTime()).toBe(order.expiresAt!.getTime());
+  });
+
+  it("sells without warranty when no category fits, and hides categories the admin switched off", async () => {
+    await setUpStore();
+    const seven = (await CloudWarrantyModel.findOne().lean())!;
+    await press(1, button(await press(1, "cvadm:wc:" + String(seven._id)), "Sembunyikan"));
+    const summary = await buyerSummary();
+    expect(summary.text).toContain("Tanpa garansi");
+    await press(77, button(summary, "Bayar Saldo"));
+    await provisionServer(queued[0]!, deps);
+    expect(await CloudOrderModel.findOne().lean()).toMatchObject({ warrantyDays: 0, maxClaims: 0, warrantyUntil: null, warrantyName: "" });
+    expect((await press(77, button(await press(77, "cv:my"), "Ubuntu"))).buttons.some((item) => item.text.includes("Tidak Bisa Diakses"))).toBe(false);
+  });
+
+  it("removes Cloud VPS products once at startup and leaves orders alone", async () => {
+    const planId = await setUpStore();
+    await press(77, button(await buyerSummary(), "Bayar Saldo"));
+    expect(await resetCloudPlansOnce()).toBe(1);
+    expect(await CloudPlanModel.countDocuments()).toBe(0);
+    expect(await CloudOrderModel.countDocuments()).toBe(1);
+    expect(await CloudWarrantyModel.countDocuments()).toBe(1);
+    await setUpStore();
+    expect(await resetCloudPlansOnce()).toBeNull();
+    expect(await CloudPlanModel.countDocuments()).toBe(1);
+    expect(planId).not.toBe(String((await CloudPlanModel.findOne().lean())!._id));
   });
 
   it("stays silent about orders in group chats", async () => {

@@ -28,5 +28,6 @@ export function formatOrderSummary(order: CloudOrderRecord): string {
     `🖥️ OS: ${escapeHtml(order.osName)}${order.installChrome ? " + Chrome" : ""}`,
     `📍 Region: ${escapeHtml(order.regionName || order.region)}`,
     `⏱️ Durasi: ${order.days} hari`,
+    ...(order.warrantyName ? [`🛡️ Garansi: ${escapeHtml(order.warrantyName)}`] : []),
   ].join("\n");
 }

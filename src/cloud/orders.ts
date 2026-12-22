@@ -3,8 +3,9 @@ import mongoose, { type ClientSession, type Types } from "mongoose";
 import { AuditLogModel, PaymentModel, UserModel, WalletLedgerModel } from "../database/models/index.js";
 import {
   CloudClaimModel, CloudOrderModel, CloudServerModel,
-  type CloudOrderRecord, type CloudOsChoice, type CloudPlanRecord, type CloudServerRecord,
+  type CloudOrderRecord, type CloudOsChoice, type CloudPlanRecord, type CloudServerRecord, type CloudWarrantyRecord,
 } from "../models/Cloud.js";
+import { warrantyFits, warrantyFor } from "./rules.js";
 import { allocateUniqueAmount, type Settlement } from "../modules/payments/settlement.js";
 import { encryptSecret } from "../vps/crypto.js";
 import { generatePassword } from "../vps/windowsInstaller.js";
@@ -16,6 +17,8 @@ export interface CloudDraft {
   days: number;
   region: string;
   os: CloudOsChoice;
+  /** Null when the store has no warranty category the buyer could pick. */
+  warranty: CloudWarrantyRecord | null;
 }
 export type CheckoutResult =
   | { ok: true; order: CloudOrderRecord; serverId: string }
@@ -38,25 +41,28 @@ export async function transaction<T>(work: (session: ClientSession) => Promise<T
   }
 }
 
-export function draftTotal(plan: Pick<CloudPlanRecord, "prices" | "windowsFee">, days: number, family: "linux" | "windows"): number {
+export function draftTotal(plan: Pick<CloudPlanRecord, "prices" | "windowsFee">, days: number, family: "linux" | "windows", warrantyFee = 0): number {
   const price = plan.prices.find((item) => item.days === days)?.price;
   if (!price) throw new Error("Durasi tidak tersedia.");
-  return price + (family === "windows" ? plan.windowsFee : 0);
+  return price + (family === "windows" ? plan.windowsFee : 0) + warrantyFee;
 }
 
 function orderFields(draft: CloudDraft, userId: Types.ObjectId, paymentMethod: "balance" | "qris") {
   const { plan } = draft;
   const chosen = plan.prices.find((item) => item.days === draft.days);
   const region = plan.regions.find((item) => item.slug === draft.region);
-  if (!plan.isActive || !chosen || !region) throw new Error("Pilihan VPS sudah tidak tersedia.");
+  const { warranty } = draft;
+  if (!plan.isActive || !chosen || !region || (warranty && (!warranty.isActive || !warrantyFits(warranty, chosen.days)))) throw new Error("Pilihan VPS sudah tidak tersedia.");
+  const terms = warranty ? warrantyFor(warranty, chosen.days) : { warrantyDays: 0, maxClaims: 0 };
   return {
     orderNumber: "CVM-" + randomBytes(5).toString("hex").toUpperCase(),
     idempotencyKey: draft.idempotencyKey, userId, telegramId: draft.telegramId, planId: plan._id,
     provider: plan.provider, size: plan.size, vcpus: plan.vcpus, memoryMb: plan.memoryMb, diskGb: plan.diskGb,
     region: region.slug, regionName: region.name,
     osFamily: draft.os.osFamily, osKey: draft.os.osKey, osName: draft.os.osName, imageId: draft.os.imageId ?? null, installChrome: draft.os.osFamily === "windows" && draft.os.installChrome === true,
-    days: chosen.days, warrantyDays: chosen.warrantyDays, maxClaims: plan.maxClaims,
-    price: draftTotal(plan, draft.days, draft.os.osFamily), paymentMethod,
+    days: chosen.days, ...terms,
+    warrantyId: warranty?._id ?? null, warrantyName: warranty?.name ?? "", warrantyFee: warranty?.fee ?? 0,
+    price: draftTotal(plan, draft.days, draft.os.osFamily, warranty?.fee ?? 0), paymentMethod,
   };
 }
 

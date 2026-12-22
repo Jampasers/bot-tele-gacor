@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { activationDates, canClaim, decideWarranty, dueReminder, freeSlots, integrateMbps, parsePriceInput, planSupportsImage } from "../../src/cloud/rules.js";
+import { activationDates, canClaim, decideWarranty, describeWarranty, dueReminder, freeSlots, integrateMbps, parsePriceInput, parseWarrantyInput, planSupportsImage, warrantyFits, warrantyFor } from "../../src/cloud/rules.js";
 
 const DAY = 86_400_000;
 const start = new Date("2026-12-01T00:00:00Z");
@@ -84,10 +84,34 @@ describe("cloud calculations", () => {
   });
 
   it("parses prices and rejects unsafe input", () => {
-    expect(parsePriceInput("30:150000:7\n7:50000:3, 1:10000")).toEqual({ ok: true, prices: [
-      { days: 1, price: 10000, warrantyDays: 0 }, { days: 7, price: 50000, warrantyDays: 3 }, { days: 30, price: 150000, warrantyDays: 7 },
+    expect(parsePriceInput("30:150000\n7:50000, 1:10000")).toEqual({ ok: true, prices: [
+      { days: 1, price: 10000 }, { days: 7, price: 50000 }, { days: 30, price: 150000 },
     ] });
-    for (const bad of ["", "7:50000:8", "0:1000", "7:0", "7:1.5", "7:1000,7:2000", "abc"]) expect(parsePriceInput(bad).ok).toBe(false);
+    for (const bad of ["", "0:1000", "7:0", "7:1.5", "7:1000,7:2000", "abc"]) expect(parsePriceInput(bad).ok).toBe(false);
+    const old = parsePriceInput("30:150000:7");
+    expect(old.ok === false && old.error).toContain("Kategori Garansi");
+  });
+
+  it("parses warranty categories", () => {
+    expect(parseWarrantyInput("Garansi 7 Hari | 7 | 2 | 10.000")).toEqual({ ok: true, value: { name: "Garansi 7 Hari", days: 7, fullTerm: false, maxClaims: 2, fee: 10000 } });
+    expect(parseWarrantyInput("Full | FULL | 3 | 0")).toEqual({ ok: true, value: { name: "Full", days: 0, fullTerm: true, maxClaims: 3, fee: 0 } });
+    for (const bad of ["", "a | 7 | 2", " | 7 | 2 | 0", "a | 366 | 2 | 0", "a | 7 | 21 | 0", "a | 7 | 2 | -1", "a | x | 2 | 0", "x".repeat(41) + " | 1 | 1 | 0"]) {
+      expect(parseWarrantyInput(bad).ok).toBe(false);
+    }
+  });
+
+  it("offers only categories that fit the duration and caps nothing it offers", () => {
+    const seven = { days: 7, fullTerm: false, maxClaims: 2 };
+    expect(warrantyFits(seven, 7)).toBe(true);
+    expect(warrantyFits(seven, 6)).toBe(false);
+    expect(warrantyFits({ ...seven, fullTerm: true, days: 0 }, 1)).toBe(true);
+    expect(warrantyFits({ ...seven, days: 0 }, 1)).toBe(true);
+    expect(warrantyFor(seven, 30)).toEqual({ warrantyDays: 7, maxClaims: 2 });
+    expect(warrantyFor({ ...seven, fullTerm: true }, 30)).toEqual({ warrantyDays: 30, maxClaims: 2 });
+    expect(warrantyFor({ ...seven, days: 0 }, 30)).toEqual({ warrantyDays: 0, maxClaims: 0 });
+    expect(warrantyFor({ ...seven, maxClaims: 0 }, 30)).toEqual({ warrantyDays: 0, maxClaims: 0 });
+    expect(describeWarranty({ ...seven, maxClaims: 0 })).toBe("tanpa garansi");
+    expect(describeWarranty({ ...seven, fullTerm: true })).toBe("selama masa aktif, maks 2x klaim");
   });
 
   it("computes free slots and keeps an unknown limit unknown", () => {

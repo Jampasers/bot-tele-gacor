@@ -58,7 +58,6 @@ export interface CloudPlanRecord {
   monthlyUsd: number;
   regions: { slug: string; name: string }[];
   prices: PlanPrice[];
-  maxClaims: number;
   windowsFee: number;
   windowsEnabled: boolean;
   isActive: boolean;
@@ -74,14 +73,33 @@ const planSchema = new Schema({
   prices: { type: [new Schema({
     days: { type: Number, required: true, min: 1 },
     price: { type: Number, required: true, min: 1, validate: Number.isSafeInteger },
-    warrantyDays: { type: Number, default: 0, min: 0 },
   }, { _id: false })], default: [] },
-  maxClaims: { type: Number, default: 1, min: 0, max: 20 },
   windowsFee: { type: Number, default: 0, min: 0, validate: Number.isSafeInteger },
   windowsEnabled: { type: Boolean, default: true },
   isActive: { type: Boolean, default: false, index: true },
 }, { timestamps: true });
 planSchema.index({ provider: 1, size: 1 }, { unique: true });
+
+/** Global warranty options the buyer picks from. Orders copy the values, so edits only affect new orders. */
+export interface CloudWarrantyRecord {
+  _id: Types.ObjectId;
+  name: string;
+  /** 0 means no warranty, unless fullTerm is set. */
+  days: number;
+  /** Warranty for the whole active period, whatever duration was bought. */
+  fullTerm: boolean;
+  maxClaims: number;
+  fee: number;
+  isActive: boolean;
+}
+const warrantySchema = new Schema({
+  name: { type: String, required: true, trim: true, maxlength: 40 },
+  days: { type: Number, required: true, min: 0, max: 365, validate: Number.isSafeInteger },
+  fullTerm: { type: Boolean, default: false },
+  maxClaims: { type: Number, default: 0, min: 0, max: 20, validate: Number.isSafeInteger },
+  fee: { type: Number, default: 0, min: 0, validate: Number.isSafeInteger },
+  isActive: { type: Boolean, default: true },
+}, { timestamps: true });
 
 export const cloudOrderStatuses = ["PENDING_PAYMENT", "PAID", "ACTIVE", "REVIEW", "DELETING", "EXPIRED", "REFUNDED", "CANCELLED"] as const;
 export type CloudOrderStatus = (typeof cloudOrderStatuses)[number];
@@ -112,6 +130,9 @@ export interface CloudOrderRecord extends CloudOsChoice {
   days: number;
   warrantyDays: number;
   maxClaims: number;
+  warrantyId?: Types.ObjectId | null;
+  warrantyName?: string;
+  warrantyFee?: number;
   price: number;
   paymentMethod: "balance" | "qris";
   status: CloudOrderStatus;
@@ -140,6 +161,9 @@ const orderSchema = new Schema({
   days: { type: Number, required: true, min: 1 },
   warrantyDays: { type: Number, default: 0, min: 0 },
   maxClaims: { type: Number, default: 1, min: 0 },
+  warrantyId: { type: Schema.Types.ObjectId, ref: "CloudWarranty", default: null },
+  warrantyName: { type: String, default: "" },
+  warrantyFee: { type: Number, default: 0, min: 0 },
   price: { type: Number, required: true, min: 1, validate: Number.isSafeInteger },
   paymentMethod: { type: String, enum: ["balance", "qris"], required: true },
   status: { type: String, enum: cloudOrderStatuses, default: "PENDING_PAYMENT" },
@@ -271,6 +295,7 @@ claimSchema.index({ orderId: 1 }, { unique: true, partialFilterExpression: { ope
 
 export const CloudCredentialModel = mongoose.model<CloudCredentialRecord>("CloudCredential", credentialSchema);
 export const CloudPlanModel = mongoose.model<CloudPlanRecord>("CloudPlan", planSchema);
+export const CloudWarrantyModel = mongoose.model<CloudWarrantyRecord>("CloudWarranty", warrantySchema);
 export const CloudOrderModel = mongoose.model<CloudOrderRecord>("CloudOrder", orderSchema);
 export const CloudServerModel = mongoose.model<CloudServerRecord>("CloudServer", serverSchema);
 export const CloudClaimModel = mongoose.model<CloudClaimRecord>("CloudWarrantyClaim", claimSchema);
