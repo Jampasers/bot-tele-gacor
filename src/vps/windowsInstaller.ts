@@ -756,6 +756,7 @@ try {
                 $account.Put('UserFlags', (($flags -band (-bnot 2)) -bor 65536))
                 $account.SetInfo()
             }
+            & net accounts /lockoutthreshold:0 2>&1 | Out-Null
             exit 0
         } catch {
             $lastError = $_
@@ -912,6 +913,8 @@ rem Nonaktifkan keharusan tekan Ctrl+Alt+Del saat login
 reg add "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System" /v DisableCAD /t REG_DWORD /d 1 /f
 reg add "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon" /v DisableCAD /t REG_DWORD /d 1 /f
 reg add "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows NT\\Terminal Services" /v fDisableWallpaper /t REG_DWORD /d 0 /f >nul 2>&1
+rem Nonaktifkan Account Lockout agar akun Administrator tidak terkunci saat banyak percobaan login RDP gagal
+net accounts /lockoutthreshold:0 >nul 2>&1
 
 
 rem ========================================================

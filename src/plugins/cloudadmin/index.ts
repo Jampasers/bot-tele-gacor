@@ -5,7 +5,7 @@ import type { CloudDeps } from "../../cloud/deps.js";
 import { escapeHtml, formatDate, formatOrderSummary, formatSpec, rupiah } from "../../cloud/messages.js";
 import { stageLabel } from "../../cloud/progress.js";
 import { refundCloudOrder, terminateCloudOrder } from "../../cloud/orders.js";
-import { retryReviewedServer } from "../../cloud/provision.js";
+import { rebootCloudServer, retryReviewedServer } from "../../cloud/provision.js";
 import { describeWarranty, formatBytes, formatTimeLeft, parsePriceInput, parseWarrantyInput } from "../../cloud/rules.js";
 import { getCloudTos, MAX_TOS_LENGTH, saveCloudTos } from "../../cloud/tos.js";
 import { CloudProviderError, PROVIDER_LABELS, type CloudProviderName, type CloudRegion, type CloudSize } from "../../cloud/types.js";
@@ -156,7 +156,12 @@ export function registerCloudAdmin(bot: Bot<AdminContext>, deps: CloudDeps): voi
       if (["PAID", "REVIEW", "ACTIVE"].includes(order.status)) kb.text("🔁 Coba Lagi #" + server.sequence, "cvadm:retry:" + String(server._id)).row();
       else kb.text("✅ Server #" + server.sequence + " sudah dihapus manual", "cvadm:gone:" + String(server._id)).row();
     }
-    if (["PAID", "REVIEW", "ACTIVE"].includes(order.status)) kb.text("💸 Refund & Hapus Server", "cvadm:rf:" + id).row().text("🚫 Hapus Tanpa Refund", "cvadm:tm:" + id).row();
+    if (["PAID", "REVIEW", "ACTIVE"].includes(order.status)) {
+      for (const server of servers.filter((item) => ["READY", "REVIEW"].includes(item.status) && item.credentialId && item.providerServerId)) {
+        kb.text("🔄 Restart VPS #" + server.sequence, "cvadm:rb:" + String(server._id)).row();
+      }
+      kb.text("💸 Refund & Hapus Server", "cvadm:rf:" + id).row().text("🚫 Hapus Tanpa Refund", "cvadm:tm:" + id).row();
+    }
     const latest = servers.at(-1);
     const building = latest && ["QUEUED", "CREATING", "BOOTING", "INSTALLING"].includes(latest.status);
     const log = (latest?.events ?? []).slice(-8).map((event) => `<code>${event.at.toLocaleTimeString("id-ID", { timeZone: "Asia/Jakarta" })}</code> ${escapeHtml(event.text)}`);
@@ -328,6 +333,30 @@ export function registerCloudAdmin(bot: Bot<AdminContext>, deps: CloudDeps): voi
     if (!server) return showHome(ctx);
     await audit(ctx, "CLOUD_SERVER_MARKED_DELETED", "cloud_server", ctx.match[1]!);
     await showOrder(ctx, String(server.orderId));
+  });
+  bot.callbackQuery(new RegExp(`^cvadm:rb:${ID}$`), async (ctx) => {
+    const server = await CloudServerModel.findById(ctx.match[1]).lean();
+    if (!server) return show(ctx, "Server tidak ditemukan.", back("Pesanan", "cvadm:ord:1"));
+    await show(
+      ctx,
+      `🔄 <b>Restart VPS</b> <code>${escapeHtml(server.name)}</code> (IP <code>${escapeHtml(server.ip ?? "-")}</code>)?\n\nKoneksi SSH/RDP buyer akan terputus sementara saat server dimuat ulang.`,
+      new InlineKeyboard().text("Ya, restart", "cvadm:rbok:" + ctx.match[1]).text("Batal", "cvadm:o:" + String(server.orderId)),
+    );
+  });
+  bot.callbackQuery(new RegExp(`^cvadm:rbok:${ID}$`), async (ctx) => {
+    const server = await CloudServerModel.findById(ctx.match[1]).select("orderId").lean();
+    if (!server) return show(ctx, "Server tidak ditemukan.", back("Pesanan", "cvadm:ord:1"));
+    try {
+      const result = await rebootCloudServer(ctx.match[1]!, deps);
+      await audit(ctx, "CLOUD_SERVER_REBOOTED", "cloud_server", String(result.server._id), { orderId: String(result.server.orderId), action: result.action });
+      await show(
+        ctx,
+        `✅ Perintah ${result.action === "power_on" ? "menyalakan" : "restart"} dikirim ke <code>${escapeHtml(result.server.name)}</code> (IP <code>${escapeHtml(result.server.ip ?? "-")}</code>).\n\nTunggu 1–2 menit sampai server kembali aktif.`,
+        back("Detail Pesanan", "cvadm:o:" + String(result.server.orderId)),
+      );
+    } catch (error: unknown) {
+      await fail(ctx, error, "cvadm:o:" + String(server.orderId));
+    }
   });
   bot.callbackQuery(new RegExp(`^cvadm:rf:${ID}$`), async (ctx) => {
     const order = await CloudOrderModel.findById(ctx.match[1]).lean();

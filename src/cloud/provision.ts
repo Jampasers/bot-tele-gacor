@@ -309,3 +309,27 @@ export async function retryReviewedServer(serverId: string | Types.ObjectId, dep
   if (moved) await deps.enqueueProvision(String(server._id));
   return moved;
 }
+
+export interface AdminRebootResult {
+  server: CloudServerRecord;
+  action: "reboot" | "power_on";
+}
+
+/** Admin restart for an existing purchased VPS. Verifies provider identity before rebooting or powering on. */
+export async function rebootCloudServer(serverId: string | Types.ObjectId, deps: CloudDeps): Promise<AdminRebootResult> {
+  const server = await CloudServerModel.findOne({ _id: serverId, status: { $in: ["READY", "REVIEW"] } }).lean();
+  if (!server?.credentialId || !server.providerServerId) throw new Error("Server belum siap atau data provider tidak lengkap.");
+  const order = await CloudOrderModel.findById(server.orderId).select("status").lean();
+  if (!order || !["ACTIVE", "REVIEW", "PAID"].includes(order.status)) throw new Error("Pesanan sudah tidak aktif.");
+  const provider = await providerFor(deps, server.credentialId);
+  const remote = await provider.getServer(server.providerServerId);
+  if (!remote) throw new CloudProviderError("not_found");
+  if (remote.name !== server.name) throw new Error("Nama server di provider berbeda, restart dibatalkan demi keamanan.");
+  const action: "reboot" | "power_on" = remote.status === "off" ? "power_on" : "reboot";
+  if (action === "power_on") await provider.powerOn(server.providerServerId);
+  else await provider.reboot(server.providerServerId);
+  await CloudServerModel.updateOne({ _id: server._id }, { $set: { rebootedAt: deps.now() } });
+  await logEvent(server, action === "power_on" ? "Dinyalakan oleh admin" : "Direstart oleh admin", deps);
+  return { server, action };
+}
+

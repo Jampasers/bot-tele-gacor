@@ -87,6 +87,7 @@ describe("bot-tele Windows installer compatibility", () => {
     );
     expect(fixBatSection.indexOf("fDenyTSConnections") < fixBatSection.indexOf("windows-set-admin-password.bat")).toBe(true);
     expect(fixBatSection).toContain("call :BOT_TELE_APPLY_NETCONF");
+    expect(fixBatSection).toContain("net accounts /lockoutthreshold:0");
     expect(remoteScript).toContain('if exist "%SystemDrive%\\windows-rdp-register-task.bat" call "%SystemDrive%\\windows-rdp-register-task.bat"');
     expect(remoteScript).toContain('/TR "cmd.exe /c %SystemDrive%\\windows-fix-rdp.bat"');
     expect(remoteScript).toContain("EOF_BOT_TELE_UNATTEND");
