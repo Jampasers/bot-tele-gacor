@@ -11,6 +11,13 @@ import type { VpsUserAction } from "../../plugins/vps/contracts.js";
 import { addStock, addBulkDiscount, addOrUpdateBulkDiscount, deleteBulkDiscount, clearBulkDiscounts, clearStock, removeStock, resolveWarrantyClaim, getProductWithStock, getUnsoldStockPaginated, getSingleStockItem, takeStockItem, deleteStockItem, takeStockBulk, getAllProducts, getPlatformStats, getRestockSubscribers, clearRestockSubscribers } from "../products/service.js";
 import { WarrantyClaimModel } from "../../database/models/index.js";
 import { sendVpsInstallTestimonialPreview } from "../../services/testimonial-channel.js";
+import {
+  broadcastToRecipients,
+  getRegisteredUserTelegramIds,
+  isBroadcastRunning,
+  runExclusiveBroadcast,
+  type BroadcastPayload,
+} from "../../services/broadcast.js";
 
 export type AdminPanelAction =
   | { type: "add_product" }
@@ -27,6 +34,8 @@ export type AdminPanelAction =
   | { type: "search_order" }
   | { type: "add_promo" }
   | { type: "adjust_balance"; telegramId: string; mode: "inc" | "dec" }
+  | { type: "broadcast_compose" }
+  | { type: "broadcast_confirm"; payload: BroadcastPayload; targetCount: number }
   | { type: "force_sub_add" }
   | { type: "force_sub_remove"; targetId: string }
   | { type: "force_sub_toggle" }
@@ -118,6 +127,7 @@ function mainKeyboard(): InlineKeyboard {
     .text("💳 Payment / QRIS", "payadmin:settings")
     .row()
     .text("☁️ Cloud VPS (DO/Linode)", "cvadm:home")
+    .text("📢 Broadcast", "panel:broadcast")
     .row()
     .text("🔄 Refresh", "panel:home")
     .row()
@@ -1421,6 +1431,251 @@ bot.callbackQuery(/^panel:products:(\d+)$/i, adminOnly, async (ctx) => {
     }
 
     await renderProduct(ctx, id);
+  });
+
+  async function startBroadcastCompose(ctx: AdminContext): Promise<void> {
+    if (isBroadcastRunning()) {
+      await ctx.reply("⏳ Broadcast lain sedang berjalan. Tunggu sampai selesai.", {
+        reply_markup: new InlineKeyboard().text("⬅️ Panel", "panel:home"),
+      });
+      return;
+    }
+
+    const recipients = await getRegisteredUserTelegramIds();
+    if (recipients.length === 0) {
+      ctx.session.adminAction = undefined;
+      await ctx.reply("👥 Belum ada user terdaftar untuk dikirimi broadcast.", {
+        reply_markup: new InlineKeyboard().text("⬅️ Panel", "panel:home"),
+      });
+      return;
+    }
+
+    await ask(
+      ctx,
+      { type: "broadcast_compose" },
+      [
+        "📢 <b>BROADCAST KE USER TERDAFTAR</b>",
+        "━━━━━━━━━━━━━━━━━━━━",
+        "",
+        "👥 Target saat ini: <b>" + recipients.length.toLocaleString("id-ID") + "</b> user terdaftar",
+        "",
+        "Kirim pesan yang ingin di-broadcast sekarang.",
+        "Mendukung <b>teks</b> (format Telegram ikut terkirim), <b>foto</b>, <b>video</b>, <b>dokumen</b>, atau media lain.",
+        "",
+        "Kirim <code>/batal</code> atau klik tombol di bawah untuk membatalkan.",
+      ].join("\n"),
+    );
+  }
+
+  async function promptBroadcastConfirmation(
+    ctx: AdminContext,
+    payload: BroadcastPayload,
+    replyToMessageId?: number,
+  ): Promise<void> {
+    const recipients = await getRegisteredUserTelegramIds();
+    if (recipients.length === 0) {
+      ctx.session.adminAction = undefined;
+      await ctx.reply("👥 Belum ada user terdaftar untuk dikirimi broadcast.", {
+        reply_markup: new InlineKeyboard().text("⬅️ Panel", "panel:home"),
+      });
+      return;
+    }
+
+    ctx.session.adminAction = {
+      type: "broadcast_confirm",
+      payload,
+      targetCount: recipients.length,
+    };
+
+    const previewLines = payload.kind === "text"
+      ? ["", "📝 <b>Preview Pesan:</b>", escapeHtml(payload.text.slice(0, 1000))]
+      : ["", "📌 Pesan di atas akan disalin dan dikirim persis seperti aslinya."];
+
+    const text = [
+      "📢 <b>KONFIRMASI BROADCAST</b>",
+      "━━━━━━━━━━━━━━━━━━━━",
+      "",
+      "👥 Target penerima: <b>" + recipients.length.toLocaleString("id-ID") + "</b> user terdaftar",
+      ...previewLines,
+      "",
+      "Lanjut kirim broadcast sekarang?",
+    ].join("\n");
+
+    const keyboard = new InlineKeyboard()
+      .text("✅ Kirim Sekarang", "panel:broadcast:send")
+      .row()
+      .text("✏️ Ganti Pesan", "panel:broadcast")
+      .text("❌ Batal", "panel:cancel");
+
+    await ctx.reply(text, {
+      parse_mode: "HTML",
+      reply_markup: keyboard,
+      ...(replyToMessageId ? { reply_parameters: { message_id: replyToMessageId } } : {}),
+    });
+  }
+
+  bot.command("broadcast", adminOnly, async (ctx) => {
+    const rawText = ctx.match?.trim();
+    if (rawText) {
+      await promptBroadcastConfirmation(ctx, { kind: "text", text: rawText });
+      return;
+    }
+    await startBroadcastCompose(ctx);
+  });
+
+  bot.callbackQuery("panel:broadcast", adminOnly, async (ctx) => {
+    await ctx.answerCallbackQuery();
+    await startBroadcastCompose(ctx);
+  });
+
+  bot.callbackQuery("panel:broadcast:send", adminOnly, async (ctx) => {
+    const pending = ctx.session.adminAction;
+    if (!pending || pending.type !== "broadcast_confirm") {
+      await ctx.answerCallbackQuery({ text: "Sesi broadcast sudah berakhir. Silakan mulai ulang.", show_alert: true });
+      return;
+    }
+    if (isBroadcastRunning()) {
+      await ctx.answerCallbackQuery({ text: "Broadcast lain sedang berjalan.", show_alert: true });
+      return;
+    }
+
+    const recipients = await getRegisteredUserTelegramIds();
+    if (recipients.length === 0) {
+      ctx.session.adminAction = undefined;
+      await ctx.answerCallbackQuery({ text: "Belum ada user terdaftar.", show_alert: true });
+      return;
+    }
+
+    const actorId = String(ctx.from?.id ?? "unknown");
+    const chatId = ctx.chat?.id;
+    const payload = pending.payload;
+    ctx.session.adminAction = undefined;
+
+    await ctx.answerCallbackQuery({ text: "Memulai broadcast..." });
+
+    const statusText = [
+      "📢 <b>BROADCAST BERJALAN</b>",
+      "━━━━━━━━━━━━━━━━━━━━",
+      "",
+      "👥 Target: <b>" + recipients.length.toLocaleString("id-ID") + "</b> user",
+      "⏳ Progres: <b>0 / " + recipients.length.toLocaleString("id-ID") + "</b>",
+    ].join("\n");
+
+    let statusMessageId: number | undefined;
+    if (ctx.callbackQuery?.message && chatId !== undefined) {
+      try {
+        await ctx.editMessageText(statusText, { parse_mode: "HTML" });
+        statusMessageId = ctx.callbackQuery.message.message_id;
+      } catch {
+        const sent = await ctx.reply(statusText, { parse_mode: "HTML" });
+        statusMessageId = sent.message_id;
+      }
+    } else if (chatId !== undefined) {
+      const sent = await ctx.reply(statusText, { parse_mode: "HTML" });
+      statusMessageId = sent.message_id;
+    }
+
+    void runExclusiveBroadcast(async () => {
+      try {
+        const result = await broadcastToRecipients(bot.api, recipients, payload, {
+          onProgress: async (progress) => {
+            if (chatId === undefined || statusMessageId === undefined) return;
+            const progressText = [
+              "📢 <b>BROADCAST BERJALAN</b>",
+              "━━━━━━━━━━━━━━━━━━━━",
+              "",
+              "⏳ Progres: <b>" + progress.processed.toLocaleString("id-ID") + " / " + progress.total.toLocaleString("id-ID") + "</b>",
+              "✅ Terkirim: <b>" + progress.sent.toLocaleString("id-ID") + "</b>",
+              "🚫 Diblokir/Tidak Aktif: <b>" + progress.blocked.toLocaleString("id-ID") + "</b>",
+              "❌ Gagal Lainnya: <b>" + progress.failed.toLocaleString("id-ID") + "</b>",
+            ].join("\n");
+            await bot.api.editMessageText(chatId, statusMessageId, progressText, { parse_mode: "HTML" }).catch(() => undefined);
+          },
+        });
+
+        await writeAdminAudit({
+          actorId,
+          action: "BROADCAST_SENT",
+          resource: "broadcast",
+          resourceId: payload.kind === "copy" ? String(payload.messageId) : "text",
+          metadata: {
+            kind: payload.kind,
+            total: result.total,
+            sent: result.sent,
+            blocked: result.blocked,
+            failed: result.failed,
+            durationMs: result.durationMs,
+          },
+        }).catch((auditError: unknown) => {
+          console.error("[broadcast-audit] failed:", auditError);
+        });
+
+        const durationSec = (result.durationMs / 1000).toFixed(1);
+        const doneText = [
+          "✅ <b>BROADCAST SELESAI</b>",
+          "━━━━━━━━━━━━━━━━━━━━",
+          "",
+          "👥 Total Target: <b>" + result.total.toLocaleString("id-ID") + "</b>",
+          "✅ Terkirim: <b>" + result.sent.toLocaleString("id-ID") + "</b>",
+          "🚫 Diblokir / Tidak Aktif: <b>" + result.blocked.toLocaleString("id-ID") + "</b>",
+          "❌ Gagal Lainnya: <b>" + result.failed.toLocaleString("id-ID") + "</b>",
+          "⏱️ Durasi: <b>" + durationSec + " detik</b>",
+        ].join("\n");
+
+        const doneKeyboard = new InlineKeyboard()
+          .text("📢 Broadcast Lagi", "panel:broadcast")
+          .text("⬅️ Panel", "panel:home");
+
+        if (chatId !== undefined && statusMessageId !== undefined) {
+          await bot.api
+            .editMessageText(chatId, statusMessageId, doneText, { parse_mode: "HTML", reply_markup: doneKeyboard })
+            .catch(async () => {
+              await bot.api.sendMessage(chatId, doneText, { parse_mode: "HTML", reply_markup: doneKeyboard }).catch(() => undefined);
+            });
+        }
+      } catch (error: unknown) {
+        const reason = error instanceof Error ? error.message : String(error);
+        console.error("[broadcast] failed:", error);
+        if (chatId !== undefined) {
+          await bot.api.sendMessage(
+            chatId,
+            "❌ <b>BROADCAST GAGAL</b>\n\n" + escapeHtml(reason),
+            { parse_mode: "HTML", reply_markup: new InlineKeyboard().text("⬅️ Panel", "panel:home") },
+          ).catch(() => undefined);
+        }
+      }
+    }).catch((error: unknown) => {
+      console.error("[broadcast] exclusive runner error:", error);
+    });
+  });
+
+  bot.on("message", async (ctx, next) => {
+    if (!ctx.from || ctx.session.adminAction?.type !== "broadcast_compose") {
+      return next();
+    }
+
+    let authorized = false;
+    await adminOnly(ctx, async () => {
+      authorized = true;
+    });
+    if (!authorized) return;
+
+    const text = ctx.message.text?.trim();
+    if (text && text.startsWith("/")) {
+      if (text.toLowerCase() === "/batal" || text.toLowerCase() === "/cancel") {
+        ctx.session.adminAction = undefined;
+        await ctx.reply("❌ Broadcast dibatalkan.", {
+          reply_markup: new InlineKeyboard().text("⬅️ Panel", "panel:home"),
+        });
+      }
+      return;
+    }
+
+    await promptBroadcastConfirmation(
+      ctx,
+      { kind: "copy", fromChatId: ctx.chat.id, messageId: ctx.message.message_id },
+      ctx.message.message_id,
+    );
   });
 
   if (gateway) registerPaymentAdminPanel(bot, gateway);

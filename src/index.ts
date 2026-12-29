@@ -188,6 +188,7 @@ async function start(): Promise<void> {
       [
         { command: "start", description: "Buka menu utama" },
         { command: "panel", description: "Buka Admin Panel" },
+        { command: "broadcast", description: "Broadcast ke semua user terdaftar" },
       ],
       { scope: { type: "chat", chat_id: Number(adminTelegramId) } },
     );
